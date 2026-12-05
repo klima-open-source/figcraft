@@ -149,7 +149,7 @@ fn reachable(server: &Endpoint) -> Result<(), String> {
     }
     let secure_page = web_sys::window().and_then(|w| w.location().protocol().ok()).is_some_and(|p| p == "https:");
     if secure_page && !server.secure && !server.loopback() {
-        return Err("this page was loaded over https, and browsers block unencrypted ws:// connections; use a wss:// address (a server behind TLS), open Klima Kraft from an http:// address (like http://localhost:8767), or use the desktop app".into());
+        return Err("this page was loaded over https, and browsers block unencrypted ws:// connections; use a wss:// address (a server behind TLS), open Kligma from an http:// address (like http://localhost:8767), or use the desktop app".into());
     }
     Ok(())
 }

@@ -7,9 +7,9 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>FigCraft</string>
+  <string>Kligma</string>
   <key>CFBundleName</key>
-  <string>FigCraft</string>
+  <string>Kligma</string>
   <key>CFBundleExecutable</key>
   <string>FigCraft</string>
   <key>CFBundleIdentifier</key>
@@ -52,7 +52,7 @@
       <key>UTTypeIdentifier</key>
       <string>ai.storyteller.figcraft.document</string>
       <key>UTTypeDescription</key>
-      <string>FigCraft Document</string>
+      <string>Kligma Document</string>
       <key>UTTypeConformsTo</key>
       <array>
         <string>public.data</string>
@@ -109,7 +109,7 @@
   <array>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>FigCraft Document</string>
+      <string>Kligma Document</string>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>

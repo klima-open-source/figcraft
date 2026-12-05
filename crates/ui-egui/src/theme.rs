@@ -429,16 +429,23 @@ pub fn brand(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("brand".into()))
 }
 
-/// The two-tone Archivo wordmark used in the home sidebar and About window.
+/// Kligma's "magia" violet for the "ma" of the wordmark: deeper on light panels, lighter on dark
+/// ones so it keeps its contrast.
+const MAGIA_LIGHT: Color32 = Color32::from_rgb(0x7C, 0x3A, 0xED);
+const MAGIA_DARK: Color32 = Color32::from_rgb(0xA7, 0x8B, 0xFA);
+
+/// The two-tone Archivo wordmark used in the home sidebar and About window: "Klig" in the text
+/// colour and "ma" in Kligma's violet.
 pub fn paint_wordmark(painter: &egui::Painter, left_center: egui::Pos2, size: f32, t: &Tokens) {
     let font = brand(size);
-    let klima = painter.layout_no_wrap("Klima ".into(), font.clone(), t.text);
-    let klima_width = klima.size().x;
-    painter.galley(egui::pos2(left_center.x, left_center.y - klima.size().y / 2.0), klima, t.text);
-    painter.text(egui::pos2(left_center.x + klima_width, left_center.y), egui::Align2::LEFT_CENTER, "Kraft", font, t.accent_text);
+    let klig = painter.layout_no_wrap("Klig".into(), font.clone(), t.text);
+    let klig_width = klig.size().x;
+    painter.galley(egui::pos2(left_center.x, left_center.y - klig.size().y / 2.0), klig, t.text);
+    let magia = if t.dark { MAGIA_DARK } else { MAGIA_LIGHT };
+    painter.text(egui::pos2(left_center.x + klig_width, left_center.y), egui::Align2::LEFT_CENTER, "ma", font, magia);
 }
 
-/// Paint the Klima Kraft app icon: the light tile in the light theme and the dark one in the dark
+/// Paint the Kligma app icon: the light tile in the light theme and the dark one in the dark
 /// theme, so it follows a theme change at once.
 pub fn paint_app_icon(ui: &egui::Ui, rect: egui::Rect, dark: bool) {
     fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
@@ -448,7 +455,7 @@ pub fn paint_app_icon(ui: &egui::Ui, rect: egui::Rect, dark: bool) {
     static LIGHT: OnceLock<Option<egui::ColorImage>> = OnceLock::new();
     static DARK: OnceLock<Option<egui::ColorImage>> = OnceLock::new();
     let image = if dark {
-        DARK.get_or_init(|| decode(include_bytes!("../../../assets/app-icon/klima-dark-128.png")))
+        DARK.get_or_init(|| decode(include_bytes!("../../../assets/app-icon/kligma-dark-128.png")))
     } else {
         LIGHT.get_or_init(|| decode(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.figcraft.png")))
     };
@@ -457,7 +464,7 @@ pub fn paint_app_icon(ui: &egui::Ui, rect: egui::Rect, dark: bool) {
         crate::icons::paint(ui.painter(), rect.shrink(rect.width() * 0.22), crate::icons::Icon::Logo, ACCENT_ON);
         return;
     };
-    let name = if dark { "klima-app-icon-dark" } else { "klima-app-icon-light" };
+    let name = if dark { "kligma-app-icon-dark" } else { "kligma-app-icon-light" };
     let id = egui::Id::unique(name);
     let texture = ui.ctx().data(|data| data.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
         let texture = ui.ctx().load_texture(name, image.clone(), egui::TextureOptions::LINEAR);

@@ -11,7 +11,7 @@ const NIGHTLY_FLATPAK_ID: &str = "ai.storyteller.figcraft.nightly";
 /// The Linux wrapper's record of an XDG base it overrode (`FIGCRAFT_STABLE_XDG_CONFIG_HOME`, ...).
 const STABLE_XDG_KEY_PREFIX: &str = "FIGCRAFT_STABLE_";
 /// What a portable copy holds beside its marker.
-const PORTABLE_EXES: [&str; 3] = ["figcraft.exe", "figcraft", "FigCraft.app"];
+const PORTABLE_EXES: [&str; 4] = ["figcraft.exe", "figcraft", "Kligma.app", "FigCraft.app"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Platform {
@@ -153,6 +153,8 @@ fn forbidden_roots(platform: Platform, env: &impl Fn(&str) -> Option<OsString>, 
                 library.join("Preferences/FigCraft"),
                 library.join("Preferences/ai.storyteller.figcraft.plist"),
                 library.join("Saved Application State/ai.storyteller.figcraft.savedState"),
+                home.join("Applications/Kligma.app"),
+                PathBuf::from("/Applications/Kligma.app"),
                 home.join("Applications/FigCraft.app"),
                 PathBuf::from("/Applications/FigCraft.app"),
             ]

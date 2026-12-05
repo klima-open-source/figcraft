@@ -220,13 +220,13 @@ fn refusal_dialog(flavor: build_flavor::BuildFlavor, desktop_session: bool, maco
 /// X11/Wayland desktop (its release build has no console), and on standard error in every case (macOS
 /// included: a modal there before the event loop never appears). Always exits 2.
 fn report_launch_profile_error(error: &str) -> ! {
-    eprintln!("Klima Kraft launch profile: {error}");
+    eprintln!("Kligma launch profile: {error}");
     if refusal_dialog(build_flavor::COMPILED, desktop_session(), cfg!(target_os = "macos")) {
         if let Err(error) = initialize_nightly_identity() {
-            eprintln!("Klima Kraft launch profile: {error}");
+            eprintln!("Kligma launch profile: {error}");
         } else {
             let _ = rfd::MessageDialog::new()
-                .set_title("Klima Kraft Nightly")
+                .set_title("Kligma Nightly")
                 .set_description(error)
                 .set_level(rfd::MessageLevel::Error)
                 .set_buttons(rfd::MessageButtons::Ok)
@@ -248,7 +248,7 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
         // Before root validation, logging, the update helper, fonts or any window: a runner reads
         // this line and the process ends. Nothing else may be printed here.
         use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), "Klima Kraft {}", build_flavor::version(build_flavor::COMPILED, env!("FIGCRAFT_BUILT_VERSION")));
+        let _ = writeln!(std::io::stdout(), "Kligma {}", build_flavor::version(build_flavor::COMPILED, env!("FIGCRAFT_BUILT_VERSION")));
         return None;
     }
     let early = launch_profile::parse(argv)
@@ -317,7 +317,7 @@ fn main() -> eframe::Result {
     // answered before any startup effect (`prepare_launch`).
     if !nightly && args.iter().any(|a| a == "--version" || a == "-V") {
         println!(
-            "Klima Kraft {}{}",
+            "Kligma {}{}",
             env!("CARGO_PKG_VERSION"),
             option_env!("FIGCRAFT_BUILD_SHA").filter(|s| !s.is_empty()).map(|s| format!(" ({s})")).unwrap_or_default()
         );
@@ -326,7 +326,7 @@ fn main() -> eframe::Result {
     let args = args::parse(&args);
     if let Some(flag) = args.unknown.first() {
         eprintln!(
-            "Klima Kraft: unknown option {flag}\nUsage: figcraft [--control PORT] [--automation-read-root DIR]... [--automation-write-root DIR]... [FILE | figcraft://join?...]..."
+            "Kligma: unknown option {flag}\nUsage: figcraft [--control PORT] [--automation-read-root DIR]... [--automation-write-root DIR]... [FILE | figcraft://join?...]..."
         );
         std::process::exit(2);
     }
@@ -337,7 +337,7 @@ fn main() -> eframe::Result {
         (true, _) => None,
         (false, Ok(r)) => Some(Arc::new(r)),
         (false, Err(e)) => {
-            eprintln!("Klima Kraft: {e}");
+            eprintln!("Kligma: {e}");
             std::process::exit(2);
         }
     };
@@ -440,10 +440,10 @@ fn main() -> eframe::Result {
         match agents::serve_port(p, graphics::port_wait(), &mut |listener, token, roots| {
             control_server::serve_listener(listener, token, roots, q.clone(), slot.clone(), events.clone())
         }) {
-            Ok(_) => eprintln!("Klima Kraft control server listening on 127.0.0.1:{p}"),
+            Ok(_) => eprintln!("Kligma control server listening on 127.0.0.1:{p}"),
             Err(e) => {
                 log::error!("control server: {e}");
-                eprintln!("Klima Kraft control server on port {p}: {e}");
+                eprintln!("Kligma control server on port {p}: {e}");
             }
         }
     }
@@ -491,9 +491,9 @@ fn main() -> eframe::Result {
     let nightly_notice = Arc::new(std::sync::atomic::AtomicBool::new(false));
     if previous_unclean || health_warning {
         let message = if previous_unclean {
-            "The previous Klima Kraft Nightly session did not finish normally. You can report a problem from About. No diagnostics have been sent."
+            "The previous Kligma Nightly session did not finish normally. You can report a problem from About. No diagnostics have been sent."
         } else {
-            "Klima Kraft Nightly could not record its session health in its private profile. You can still edit, but detecting an abnormal exit is unavailable."
+            "Kligma Nightly could not record its session health in its private profile. You can still edit, but detecting an abnormal exit is unavailable."
         };
         with_app(|fig| fig.toast(message));
     }

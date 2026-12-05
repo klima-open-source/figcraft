@@ -94,12 +94,12 @@ fn request_timeout(v: &Value, default: Duration) -> Duration {
 fn timeout_message(failure: &WaitFailure, needs_frame: bool, waited: Duration) -> String {
     let secs = waited.as_secs_f64().ceil();
     match failure {
-        WaitFailure::Disconnected => "the Klima Kraft window closed before answering".into(),
+        WaitFailure::Disconnected => "the Kligma window closed before answering".into(),
         WaitFailure::StillRunning => format!(
             "the app is still running this request after {secs} s: it will take effect when it finishes, but its reply is lost. Check the document before retrying"
         ),
         WaitFailure::Timeout if needs_frame => {
-            "timed out waiting for the UI: screenshots and input need the Klima Kraft window on screen (is it minimised or covered?)".into()
+            "timed out waiting for the UI: screenshots and input need the Kligma window on screen (is it minimised or covered?)".into()
         }
         WaitFailure::Timeout => {
             format!("timed out after {secs} s before the app started this request (it was busy, or its window isn't drawing): it was not applied")
@@ -410,7 +410,7 @@ fn serve_with_events(
                         v.get("token").and_then(Value::as_str).zip(token).is_some_and(|(given, want)| craft_control::auth::tokens_match(given, want));
                     if !carries {
                         // Nothing is queued before the token: refused, and the connection ends.
-                        let error = "this Klima Kraft control channel needs its token: send `\"token\"` with the first request, read from the token file the app wrote (docs/control-protocol.md)";
+                        let error = "this Kligma control channel needs its token: send `\"token\"` with the first request, read from the token file the app wrote (docs/control-protocol.md)";
                         writeln!(out, "{}", json!({"id": id, "ok": false, "error": error}))?;
                         break;
                     }
