@@ -64,6 +64,7 @@ pub static MENU: &[MenuItem] = &[
     m!("Edit/Copy as", "Copy as SVG", "edit.copyAsSvg"),
     m!("Edit/Copy as", "Copy as PNG", "edit.copyAsPng"),
     m!("Edit/Copy as", "Copy link to selection", "edit.copyLink"),
+    m!("Edit/Copy as", "Copy for AI", "edit.copyForAi"),
     m!("Edit", "Cut", "edit.cut"),
     m!("Edit", "Copy", "edit.copy"),
     m!("Edit", "Paste", "edit.paste"),

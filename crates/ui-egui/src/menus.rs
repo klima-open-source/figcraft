@@ -45,6 +45,7 @@ pub const UI_COMMANDS: &[&str] = &[
     "edit.copyAsSvg",
     "edit.copyAsPng",
     "edit.copyLink",
+    "edit.copyForAi",
 ];
 
 /// Dev Mode (the Inspect tab) refuses command `id` from the menus, shortcuts, clipboard, the
@@ -75,6 +76,16 @@ pub fn record_recent(app: &mut FigApp, key: &str) {
 pub(crate) fn copy_link(app: &mut FigApp, id: figcraft_doc::NodeId) {
     app.clipboard_set_text(&format!("figcraft://node/{}", id.0));
     app.toast(tr("Link copied"));
+}
+
+/// Put a brief of the selection (the page with nothing selected) on the clipboard, to paste into
+/// an AI agent's chat: `inspect.designPrompt`, through the clipboard fence like the other copies.
+pub(crate) fn copy_for_ai(app: &mut FigApp) {
+    let Some(r) = app.run("inspect.designPrompt", json!({})) else { return };
+    let Some(text) = r.get("text").and_then(serde_json::Value::as_str) else { return };
+    app.clipboard_set_text(text);
+    let whole_page = r.get("source").and_then(serde_json::Value::as_str) == Some("page");
+    app.toast(if whole_page { tr("Nothing selected: copied the whole page for AI") } else { tr("Copied design for AI") });
 }
 
 /// Run a menu, shortcut or palette action by id: actions that need the UI (dialogs, panels, the
@@ -157,6 +168,7 @@ pub fn invoke(app: &mut FigApp, id: &str) {
             app.clipboard_set_text(&text.join("\n"));
             app.toast(tr("Copied as text"));
         }
+        "edit.copyForAi" => copy_for_ai(app),
         "edit.copyLink" => {
             // The selected layer's link, else the page's (#2507).
             if let Some(id) = app.session.selection().first().copied().or_else(|| app.session.page().ok()) {
@@ -607,6 +619,7 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                             (tr("Copy as SVG"), "edit.copyAsSvg"),
                             (tr("Copy as PNG"), "edit.copyAsPng"),
                             (&*copy_link, "edit.copyLink"),
+                            (tr("Copy for AI"), "edit.copyForAi"),
                         ];
                         let picked = submenu(ui, COPY_AS, label, &t, |ui| {
                             let mut picked = None;
