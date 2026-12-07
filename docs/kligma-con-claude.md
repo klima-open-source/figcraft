@@ -13,13 +13,28 @@ instaladas (por ejemplo `unergy-standards:frontend`), así que no hace falta una
    agrega **Claude Code** (y Claude Desktop si lo usas). Klima Hub añade una sola entrada llamada
    **`Klima`** a la configuración de cada cliente; a través de ella Claude llega a todas las apps
    instaladas, Kligma incluida.
-4. Reinicia Claude Code y comprueba que aparece:
+4. Si Kligma estaba abierta, ciérrala y ábrela de nuevo: lee el permiso al arrancar.
+5. Reinicia Claude Code y comprueba que aparece:
 
    ```bash
    claude mcp list
    ```
 
-   Debe listar `Klima` como conectado. Dentro de Claude Code, `/mcp` muestra sus herramientas.
+   Debe listar `Klima` como conectado. A través de `Klima`, Claude busca y usa las herramientas de
+   cada app (`craft_find_tools`, `craft_call_tool`); si Kligma está cerrada, la primera llamada la
+   abre y espera.
+
+### Opcional: los flujos como comandos
+
+La entrada `Klima` lleva las **herramientas** de Kligma, pero no sus **flujos** (`implement_design`,
+`landing_page`…). Para tenerlos como comandos `/` en Claude Code, agrega Kligma también como entrada
+propia (con el interruptor del hub activo, usa la ventana abierta):
+
+```bash
+claude mcp add kligma -- /Applications/Kligma.app/Contents/MacOS/figcraft-cli mcp
+```
+
+En Claude Code aparecen como `/mcp__kligma__implement_design`, `/mcp__kligma__landing_page`, etc.
 
 Activa el interruptor **solo en Klima Hub**. Si también tienes ArtCraft Launcher, deja su
 interruptor apagado: los dos escriben la misma lista de apps (`ArtCraft/mcp/apps.json`) y el último
@@ -28,8 +43,8 @@ en escribirla gana.
 ## Diseñar con Claude
 
 Con Kligma abierta, pídele a Claude Code lo que quieres diseñar; trabaja en vivo en la ventana y lo
-verás como un colaborador más ("Claude (agent)"). El servidor trae flujos listos que Claude puede
-usar:
+verás como un colaborador más ("Claude (agent)"). Si agregaste la entrada `kligma`, tienes además
+estos flujos listos:
 
 | Flujo | Para |
 |---|---|
