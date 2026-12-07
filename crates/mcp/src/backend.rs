@@ -1,5 +1,5 @@
 //! Where MCP tool calls end up: a control-channel method call, answered either by an in-process
-//! engine session ([`crate::Headless`]) or by a running FigCraft app ([`Attached`]).
+//! engine session ([`crate::Headless`]) or by a running Kligma app ([`Attached`]).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -8,7 +8,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use serde_json::{Value, json};
 
-/// Something that answers the FigCraft control-channel methods (`engine.execute`,
+/// Something that answers the Kligma control-channel methods (`engine.execute`,
 /// `engine.commands`, `document.inspect`, `node.get`, `ui.pointer`, `ui.key`, `ui.type`,
 /// `ui.render`, `ui.screenshot`, `ui.inspect`). See `docs/control-protocol.md`.
 pub trait Backend {
@@ -80,7 +80,7 @@ pub fn decode_data(v: &Value) -> Result<Vec<u8>, String> {
 /// 256 MiB as base64 (192 MiB PNGs); anything longer is refused without reading the rest.
 const MAX_REPLY: usize = 512 * 1024 * 1024;
 
-/// A running FigCraft app, reached through its loopback control port (`figcraft --control PORT`).
+/// A running Kligma app, reached through its loopback control port (`figcraft --control PORT`).
 /// Each request carries the app's control token ([`Attached::with_token`]), which the app checks on
 /// a connection's first request.
 pub struct Attached {
@@ -197,14 +197,14 @@ impl Backend for Attached {
         let line = line.to_string();
         if self.conn.is_none() || self.stale() {
             self.reconnect().map_err(|e| {
-                format!("FigCraft app at {} is not reachable: {e} (request was not sent; start it with `figcraft --control PORT`)", self.addr)
+                format!("Kligma app at {} is not reachable: {e} (request was not sent; start it with `figcraft --control PORT`)", self.addr)
             })?;
         }
         // A lost reply does not mean the app failed to apply the request.
         let reply = self.roundtrip(&line).map_err(|e| {
             self.conn = None;
             format!(
-                "FigCraft control call `{method}` at {} failed: {e}; the operation may have completed. Inspect the document before retrying.",
+                "Kligma control call `{method}` at {} failed: {e}; the operation may have completed. Inspect the document before retrying.",
                 self.addr
             )
         })?;
@@ -221,7 +221,7 @@ impl Backend for Attached {
     }
 
     fn describe(&self) -> String {
-        format!("attached to the FigCraft app at {}", self.addr)
+        format!("attached to the Kligma app at {}", self.addr)
     }
 }
 
