@@ -31,7 +31,7 @@ pub fn is_nightly() -> bool {
     channel().nightly
 }
 
-/// The app's name: the window title, About and the launcher's dialog say "FigCraft Nightly" for
+/// The app's name: the window title, About and the launcher's dialog say "Kligma Nightly" for
 /// the Nightly build, so a window is never mistaken for the stable app's.
 pub fn name() -> &'static str {
     if is_nightly() { "Kligma Nightly" } else { "Kligma" }

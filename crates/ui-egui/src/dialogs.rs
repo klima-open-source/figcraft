@@ -41,7 +41,7 @@ pub mod variables_panel;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Where a report goes.
-const ISSUES: &str = "https://github.com/storytold/figcraft/issues";
+const ISSUES: &str = "https://github.com/klima-open-source/figcraft/issues";
 
 /// What the desktop app says when its window couldn't open with `error` (no frame was drawn: the
 /// language is the one [`i18n::set`] picked from the preferences). `backend_set`: `WGPU_BACKEND`
@@ -154,20 +154,21 @@ fn about_body(ui: &mut egui::Ui, t: &Tokens) {
             if crate::channel::is_nightly() {
                 let build = crate::channel::describe();
                 ui.label(RichText::new(build).color(t.text_secondary).font(regular(11.0)));
-                ui.hyperlink_to("Report a problem", "https://github.com/storytold/figcraft/issues/new/choose");
+                ui.hyperlink_to("Report a problem", "https://github.com/klima-open-source/figcraft/issues/new");
             }
         });
     });
     ui.add_space(12.0);
     ui.label(tr(
-        "Interface design and prototyping. A free, open-source, clean-room design tool written from scratch in Rust, part of the ArtCraft Crafting Apps.",
+        "Interface design and prototyping, by Klima. Based on FigCraft, a free, open-source, clean-room design tool written from scratch in Rust by the ArtCraft team.",
     ));
     ui.add_space(8.0);
-    ui.hyperlink_to("getartcraft.com/apps/figcraft", "https://getartcraft.com/apps/figcraft");
-    ui.hyperlink_to(tr("Join us on Discord"), "https://discord.gg/artcraft");
+    ui.hyperlink_to("github.com/klima-open-source/figcraft", "https://github.com/klima-open-source/figcraft");
     ui.add_space(8.0);
     ui.label(
-        RichText::new(tr("Dual-licensed MIT OR Apache-2.0. Made by the ArtCraft team and community.")).color(t.text_secondary).font(regular(11.0)),
+        RichText::new(tr("Dual-licensed MIT OR Apache-2.0. Made by Klima, on the work of the ArtCraft team and community."))
+            .color(t.text_secondary)
+            .font(regular(11.0)),
     );
 }
 

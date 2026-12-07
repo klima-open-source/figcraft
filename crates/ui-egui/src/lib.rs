@@ -5,13 +5,15 @@
 //! below this crate knows about egui, so the frontend can be replaced.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-/// FigCraft as craft-update knows it, with its 128 px icon and accent colour: the update
-/// prompt shows both, and an AppImage's menu entry gets the icon.
+/// Kligma as craft-update knows it: its own name, maker, icon and violet, and Klima's repository,
+/// the only place its updates come from (never storytold/figcraft, whose builds would replace
+/// Kligma with FigCraft). The id stays `figcraft`: release assets, binary and bundle id keep it.
 #[cfg(not(target_arch = "wasm32"))]
 pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
     icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.figcraft.png")),
-    accent: Some([0x02, 0xda, 0x96]),
-    ..craft_update::suite::FIGCRAFT
+    accent: Some([0x8b, 0x5c, 0xf6]),
+    developer: "Klima",
+    ..craft_update::app::App::new("figcraft", "Kligma", "Interface design and prototyping", "klima-open-source/figcraft")
 };
 
 pub mod a11y;
