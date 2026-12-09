@@ -14,7 +14,7 @@ use super::{FigApp, Tokens, regular, semibold, tr, trf, window};
 pub struct OrgsUi {
     pub server: String,
     /// Shown as the Organizations window (opened from Preferences); otherwise the home screen's
-    /// Organization section shows it ([`crate::home::org_admin`]).
+    /// Organization page draws it its own way ([`crate::home::org_admin`]).
     pub window: bool,
     /// The organizations (`org.list`'s `orgs`), once the server answered.
     pub orgs: Option<Vec<Value>>,
@@ -126,7 +126,7 @@ fn reload(app: &mut FigApp, ctx: &Context, show: Option<String>) {
 }
 
 /// Show organization `org` (asks the server who is in it).
-fn select(app: &mut FigApp, ctx: &Context, org: &str) {
+pub(crate) fn select(app: &mut FigApp, ctx: &Context, org: &str) {
     let Some(state) = app.ui.orgs.as_mut() else { return };
     state.selected = Some(org.to_string());
     state.detail = None;
@@ -157,14 +157,14 @@ fn groups_shown(app: &mut FigApp, _: &Context, v: Value) {
 }
 
 /// Run group command `cmd` with `params`; the groups come back shown.
-fn group_change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value) {
+pub(crate) fn group_change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value) {
     let Some(o) = app.ui.orgs.as_ref() else { return };
     params["server"] = json!(o.server);
     app.run_background(ctx, cmd, params, Box::new(groups_shown));
 }
 
 /// Ask for what was done in `org` lately.
-fn load_audit(app: &mut FigApp, ctx: &Context, org: &str) {
+pub(crate) fn load_audit(app: &mut FigApp, ctx: &Context, org: &str) {
     let Some(server) = app.ui.orgs.as_ref().map(|o| o.server.clone()) else { return };
     app.run_background(
         ctx,
@@ -246,7 +246,7 @@ fn open_project(app: &mut FigApp, ctx: &Context, project: &str) {
 }
 
 /// Run project command `cmd` with `params`; then the projects (and the one shown) again.
-fn project_change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value) {
+pub(crate) fn project_change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value) {
     let Some(o) = app.ui.orgs.as_ref() else { return };
     params["server"] = json!(o.server);
     let opens = cmd.ends_with(".open");
@@ -270,7 +270,7 @@ fn project_change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value)
     );
 }
 
-fn access_label(a: &str) -> String {
+pub(crate) fn access_label(a: &str) -> String {
     match a {
         "edit" => tr("Can edit"),
         "comment" => tr("Can comment"),
@@ -281,7 +281,7 @@ fn access_label(a: &str) -> String {
 }
 
 /// An organization the server sent back (after any change to it): show it.
-fn shown(app: &mut FigApp, _: &Context, v: Value) {
+pub(crate) fn shown(app: &mut FigApp, _: &Context, v: Value) {
     if let Some(o) = app.ui.orgs.as_mut()
         && o.selected.as_deref() == v["org"].as_str()
     {
@@ -290,7 +290,7 @@ fn shown(app: &mut FigApp, _: &Context, v: Value) {
 }
 
 /// Run org command `cmd` with `params` on the window's server; the organization comes back shown.
-fn change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value) {
+pub(crate) fn change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value) {
     let Some(o) = app.ui.orgs.as_ref() else { return };
     params["server"] = json!(o.server);
     let reload_after = matches!(cmd, "org.create" | "org.leave" | "org.delete" | "org.rename");
@@ -309,7 +309,7 @@ fn change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value) {
     );
 }
 
-fn role_label(r: Role) -> String {
+pub(crate) fn role_label(r: Role) -> String {
     match r {
         Role::Owner => tr("Owner"),
         Role::Admin => tr("Admin"),
@@ -360,7 +360,7 @@ const WAITS: &[&str] = &[
 ];
 
 /// Whether a command the window runs is on its way, and your email address on its server.
-fn context(app: &FigApp) -> (bool, String) {
+pub(crate) fn context(app: &FigApp) -> (bool, String) {
     let waiting = WAITS.iter().any(|c| app.session.waiting_for(c));
     let me = app.ui.orgs.as_ref().and_then(|o| app.session.signed_in(&o.server)).map(|a| a.email.to_lowercase()).unwrap_or_default();
     (waiting, me)
@@ -384,18 +384,6 @@ pub(super) fn orgs_dialog(app: &mut FigApp, ctx: &Context) {
         return;
     }
     apply(app, ctx, acts);
-}
-
-/// The organizations in `ui`, outside the window: the home screen's Organization section. The
-/// state must be there ([`start`]).
-pub(crate) fn embedded(app: &mut FigApp, ui: &mut egui::Ui) {
-    let ctx = ui.ctx().clone();
-    let t = Tokens::get(&ctx);
-    let mut acts = Actions::default();
-    let (waiting, me) = context(app);
-    let Some(state) = app.ui.orgs.as_mut() else { return };
-    draw(ui, &t, state, waiting, &me, &mut acts);
-    apply(app, &ctx, acts);
 }
 
 /// The organizations, their people, projects and groups, and the file being shared.

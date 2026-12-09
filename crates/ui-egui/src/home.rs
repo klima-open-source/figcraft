@@ -69,6 +69,8 @@ pub struct Home {
     pub recents: crate::home_recents::Recents,
     /// Whether the account manages an organization (the Organization section shows).
     pub orgs: org_admin::OrgCheck,
+    /// The Organization page's tab, search and forms.
+    pub org_page: org_admin::OrgPage,
 }
 
 const SIDEBAR: f32 = 240.0;

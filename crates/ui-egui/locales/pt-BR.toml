@@ -2519,6 +2519,7 @@ status = "draft — needs native review"
 "The drawing can't be read. Clear it and draw again." = "Não é possível ler o desenho. Limpe-o e desenhe de novo."
 "Getting the icons ready to compare with your drawing…" = "Preparando os ícones para comparar com seu desenho…"
 "None of these icons could be compared with a drawing. Search them by name instead." = "Nenhum destes ícones pôde ser comparado com um desenho. Pesquise-os pelo nome."
+"{n} people" = { one = "{n} pessoa", many = "{n} de pessoas", other = "{n} pessoas" }
 
 [commands]
 "file.refresh" = "Recarregar arquivos salvos"
