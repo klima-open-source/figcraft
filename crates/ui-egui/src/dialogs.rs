@@ -18,7 +18,7 @@ mod batch_rename;
 mod color_profile;
 mod export;
 mod menu_input;
-mod orgs_ui;
+pub(crate) mod orgs_ui;
 
 pub use batch_rename::BatchRenameUi;
 use batch_rename::batch_rename_dialog;
@@ -31,7 +31,7 @@ pub(crate) use export::{fig_exported, file_saved};
 use menu_input::menu_input_dialog;
 pub use menu_input::{MenuInput, SIMPLIFY_DEFAULT, simplify_tolerance};
 pub use orgs_ui::OrgsUi;
-pub(crate) use orgs_ui::{embedded as orgs_embedded, start as orgs_start};
+pub(crate) use orgs_ui::start as orgs_start;
 use orgs_ui::{open_orgs, orgs_dialog};
 pub mod branch_ui;
 pub mod credits;

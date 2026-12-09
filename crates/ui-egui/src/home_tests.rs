@@ -1065,3 +1065,50 @@ fn the_organization_section_shows_only_for_an_organizations_owners_and_admins() 
     assert!(has_text(&s, "Sign in to the server for online sharing in Preferences to manage your organization."));
     assert!(u.app.ui.orgs.is_none());
 }
+
+/// Signed in as the owner of an organization with an admin and a pending member: the Organization
+/// page lists the people under tabs a screen reader reads as tabs, lets the owner change everyone's
+/// role but their own (a named menu per other person), marks the pending invitation, and its
+/// search narrows the rows.
+#[test]
+fn the_organization_page_lists_people_under_tabs_and_searches_them() {
+    let mut u = first_run();
+    let server = "ws://127.0.0.1:9/".to_string();
+    u.app.session.prefs.publish_server = server.clone();
+    u.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
+        server: server.clone(),
+        email: "ada@example.com".into(),
+        name: "Ada".into(),
+        ..Default::default()
+    });
+    let org = json!({"org": "o1", "name": "Studio", "role": "owner", "server": server, "people": [
+        {"email": "ada@example.com", "name": "Ada", "role": "owner", "added": 1},
+        {"email": "carol@example.com", "name": "", "role": "admin", "added": 1},
+        {"email": "bob@example.com", "name": "", "role": "member", "pending": true, "added": 1},
+    ]});
+    u.app.ui.orgs = Some(crate::dialogs::OrgsUi {
+        server: server.clone(),
+        orgs: Some(vec![org.clone()]),
+        selected: Some("o1".into()),
+        detail: Some(org),
+        groups: Some(vec![]),
+        projects: Some(vec![]),
+        ..Default::default()
+    });
+    u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", true);
+    u.app.ui.home_view.section = Section::Organization;
+    u.ctx.enable_accesskit();
+    let s = settle(&mut u);
+    assert!(has_text(&s, "carol@example.com") && has_text(&s, "bob@example.com") && has_text(&s, "Pending"));
+    let nodes: Vec<_> = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
+    let tab = |label: &str| nodes.iter().find(|n| n.role() == Role::Tab && n.label() == Some(label)).unwrap_or_else(|| panic!("no tab {label}"));
+    for label in ["People", "Groups", "Projects", "Activity", "Settings"] {
+        assert_eq!(tab(label).is_selected(), Some(label == "People"), "{label}");
+    }
+    let named = |label: &str| nodes.iter().any(|n| n.label() == Some(label));
+    assert!(named("Actions for carol@example.com") && named("Actions for bob@example.com"), "a named menu for each other person");
+    assert!(!named("Actions for Ada"), "no menu on your own row");
+    u.app.ui.home_view.org_page.query = "bob".into();
+    let s = settle(&mut u);
+    assert!(has_text(&s, "bob@example.com") && !has_text(&s, "carol@example.com"), "the search keeps the matching rows");
+}
