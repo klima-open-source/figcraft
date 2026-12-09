@@ -59,6 +59,10 @@ pub struct Prefs {
     pub language: String,
     /// The name comments are signed with (and whose comments count as yours).
     pub user_name: String,
+    /// Your picture on this computer (`account.setPhoto`): a square PNG, base64 encoded; empty for
+    /// none (your initials show instead).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub profile_photo: String,
     /// This profile signed as the default name ("You") before a real name replaced it, so messages,
     /// reads and reactions under the default are its own (`cmd::comment::legacy_default`). Off for a
     /// profile that never was the default, so a shared file's "You" messages aren't someone else's to
@@ -262,6 +266,7 @@ impl Default for Prefs {
             pages_height: None,
             language: "system".into(),
             user_name: cmd::comment::DEFAULT_AUTHOR.into(),
+            profile_photo: String::new(),
             was_default_name: false,
             reduce_motion: false,
             nav_bar_auto_hide: false,

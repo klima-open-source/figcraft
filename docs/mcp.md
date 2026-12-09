@@ -2330,7 +2330,9 @@ only: a host stops hosting it, a guest leaves it.
   no owner token, and `account.files {server?}` → `{server, files: [{file, name, created, updated,
   people, bytes}]}` lists them from any computer. `account.status {server?}` → `{server, signedIn,
   account, accounts}` (no network); `account.signOut {server?}` → `{signedIn: false, wasSignedIn,
-  revoked}`. Tokens never appear in results.
+  revoked}`. Tokens never appear in results. `account.setPhoto {path? | data? (base64) | clear?}` → `{photo,
+  side?}` sets your picture on this computer (the middle square of the image at 128 × 128; it
+  shows in the Home sidebar).
 - Organizations on a server you are signed in to ([server.md](server.md#organizations)), each
   with `server?`: `org.list` → `{server, orgs: [{org, name, role, members, created}]}`;
   `org.create {name}`, `org.info {org}`, `org.rename {org, name}`, `org.invite {org, email, role?

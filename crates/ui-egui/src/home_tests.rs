@@ -1165,3 +1165,45 @@ fn projects_show_as_folders_that_open_on_their_files() {
     press(&mut u, Key::Escape);
     assert_eq!(u.app.ui.home_view.org_page.folder, None, "Escape goes back to the folders");
 }
+
+/// The sidebar's foot shows your account: signed out, a Sign in button; signed in, your name and
+/// that you are signed in to the server, as a named menu button.
+#[test]
+fn the_sidebar_shows_sign_in_and_then_who_you_are() {
+    let mut u = first_run();
+    let server = "ws://127.0.0.1:9/".to_string();
+    u.app.session.prefs.publish_server = server.clone();
+    u.ctx.enable_accesskit();
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Sign in"), "signed out: the call to sign in");
+    let named = |u: &mut Ui, role: Role, label: &str| {
+        let nodes: Vec<_> = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
+        nodes.iter().any(|n| n.role() == role && n.label() == Some(label))
+    };
+    assert!(named(&mut u, Role::Button, "Sign in"));
+
+    u.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
+        server: server.clone(),
+        email: "ada@example.com".into(),
+        name: "Ada".into(),
+        ..Default::default()
+    });
+    u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", false);
+    // With a picture too: it is drawn round, from a texture.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 40, 90, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    use base64::Engine as _;
+    u.app.session.prefs.profile_photo = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Ada") && has_text(&s, "Signed in · 127.0.0.1:9") && !has_text(&s, "Sign in"));
+    assert!(s.iter().any(|sh| matches!(sh, Shape::Mesh(m) if m.texture_id != egui::TextureId::default())), "the picture is drawn");
+    let menu = u
+        .frame_output(vec![])
+        .platform_output
+        .accesskit_update
+        .unwrap()
+        .nodes
+        .into_iter()
+        .any(|(_, n)| n.label() == Some("Ada, signed in to 127.0.0.1:9"));
+    assert!(menu, "your account is a menu button named with your name and server");
+}
