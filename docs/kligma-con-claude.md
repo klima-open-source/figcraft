@@ -31,8 +31,16 @@ La entrada `Klima` lleva las **herramientas** de Kligma, pero no sus **flujos** 
 propia (con el interruptor del hub activo, usa la ventana abierta):
 
 ```bash
-claude mcp add kligma -- /Applications/Kligma.app/Contents/MacOS/figcraft-cli mcp
+A="$HOME/Documents/ArtCraft/Agents/FigCraft"
+claude mcp add kligma -s user -- /Applications/Kligma.app/Contents/MacOS/figcraft-cli mcp \
+  --automation-read-root "$A" --automation-write-root "$A"
 ```
+
+Desde la 0.20, `figcraft-cli mcp` no arranca sin `--automation-read-root` y
+`--automation-write-root`: las carpetas que el agente puede leer y escribir. Usa las carpetas de
+agentes de Kligma (Preferencias › Agentes de IA; por defecto `Documentos/ArtCraft/Agents/FigCraft`)
+o unas que las contengan; si no, la ventana rechaza al agente. Si ya lo habías agregado sin ellas,
+`claude mcp remove kligma -s user` y vuelve a agregarlo.
 
 En Claude Code aparecen como `/mcp__kligma__implement_design`, `/mcp__kligma__landing_page`, etc.
 
@@ -82,6 +90,9 @@ componentes de código existentes, para que Claude los reutilice en lugar de cre
 
 ## Problemas comunes
 
+- **`kligma` sale como "Failed to connect"** (desde la 0.20): le faltan las carpetas de agentes;
+  vuelve a agregarlo como arriba. La entrada `Klima` de Klima Hub tiene el mismo problema hasta que
+  el hub pase esas carpetas al registrar Kligma.
 - **`claude mcp list` no muestra `Klima`**: revisa que el interruptor esté activo en Klima Hub y
   reinicia Claude Code.
 - **Claude dice que no encuentra la ventana**: abre Kligma; si estaba cerrada, la primera llamada
