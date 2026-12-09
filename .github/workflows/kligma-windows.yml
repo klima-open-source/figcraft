@@ -1,0 +1,99 @@
+# Kligma for Windows: when a Kligma release is published (macOS builds are made and uploaded by
+# hand, packaging/macos/package.sh), build the x64 installer and portable zip on a Windows runner
+# and add them to that release, with their lines in SHA256SUMS.txt. Unsigned: Kligma has no
+# Authenticode certificate yet, so Windows SmartScreen asks before the first start.
+# Run it again by hand for a release that already exists (Actions > Kligma for Windows > tag).
+name: Kligma for Windows
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload to, e.g. v0.19.1"
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: kligma-windows-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  package:
+    name: package x64 (unsigned)
+    runs-on: windows-latest
+    # A cold build of the whole app; the shared ARM64 job allows as much.
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Refuse a tag without the Kligma installer
+        # Tags before it still build FigCraft's MSI, which would replace an installed FigCraft.
+        shell: pwsh
+        run: |
+          if (-not (Select-String -Quiet -SimpleMatch 'Package Name="Kligma"' packaging/windows/figcraft.wxs)) {
+            throw "$env:TAG predates the Kligma Windows installer (packaging/windows/figcraft.wxs); release a newer version"
+          }
+      - name: Check out craft-i18n
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - id: rust
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          targets: ${{ steps.rust.outputs.targets }}
+          components: ${{ steps.rust.outputs.components }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: kligma-windows-x64
+      - name: Install WiX
+        uses: storytold/craft-common-actions/actions/install-wix@main
+        with:
+          wix-version: "5.0.2"
+      - name: Set up the shared signing script
+        # No signing secrets: the script leaves the files unsigned and, with
+        # CRAFT_ALLOW_UNSIGNED=1, says so instead of failing.
+        uses: storytold/craft-common-actions/actions/setup-windows-signing@main
+        with:
+          product-name: Kligma
+          product-url: https://github.com/klima-open-source/figcraft
+      - name: Build and package
+        shell: pwsh
+        env:
+          DIST: ${{ github.workspace }}\dist\x64
+          CRAFT_ALLOW_UNSIGNED: '1'
+        run: ./packaging/windows/package.ps1 -Arch x64
+      - name: Add to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = Get-ChildItem dist\x64 -File | Where-Object { $_.Name -match '^figcraft(-cli)?-.*-windows-x64.*\.(msi|zip)$' }
+          if (-not $files) { throw 'package.ps1 left no installer or zip in dist\x64' }
+          # The release's SHA256SUMS.txt gets these files' lines (replacing older ones for them).
+          $sums = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
+          gh release download $env:TAG --pattern SHA256SUMS.txt --dir $env:RUNNER_TEMP --clobber 2>$null
+          $lines = if (Test-Path $sums) { @(Get-Content $sums) } else { @() }
+          $names = $files.Name
+          $lines = @($lines | Where-Object { $_ -and ($names -notcontains ($_ -split '\s+', 2)[1]) })
+          foreach ($f in $files) { $lines += "$((Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())  $($f.Name)" }
+          [IO.File]::WriteAllLines($sums, $lines)
+          gh release upload $env:TAG @($files.FullName) $sums --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+          $files | Format-Table Name, Length
