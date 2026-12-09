@@ -279,7 +279,7 @@ fn a_plugin_that_enables_team_libraries_shows_them_before_it_installs() {
         "It asks permission to enable team libraries from:",
         "ws://127.0.0.1:7878/, file f1",
         "any library on ws://127.0.0.1:7879/",
-        "FigCraft connects to these servers for it",
+        "Kligma connects to these servers for it",
         "SHA-256:",
         "From ws://127.0.0.1:9/",
     ];

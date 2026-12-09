@@ -939,7 +939,7 @@ fn decimal_counts_without_a_fraction_keep_the_integer_rule() {
 
 #[test]
 fn decimal_counts_pick_the_catalog_form() {
-    let key = "the page hosting FigCraft didn't confirm it within {n} seconds";
+    let key = "the page hosting Kligma didn't confirm it within {n} seconds";
     let at = |code: &str| LANGS.iter().position(|l| l.code == code).unwrap();
     let pick = |code: &str, n: f64| counted_by(at(code), key, |c| Decimal::new(n, 1).plural(c));
     assert!(pick("en", 1.5).ends_with("{n} seconds"));
@@ -954,10 +954,10 @@ fn decimal_counts_pick_the_catalog_form() {
 
 #[test]
 fn decimal_counts_are_filled_in_the_languages_separator() {
-    let key = "the page hosting FigCraft didn't confirm it within {n} seconds";
+    let key = "the page hosting Kligma didn't confirm it within {n} seconds";
     let at = |code: &str| LANGS.iter().position(|l| l.code == code).unwrap();
-    assert_eq!(decimal_in(at("en"), key, 1.5, 1, &[]), "the page hosting FigCraft didn't confirm it within 1.5 seconds");
-    assert_eq!(decimal_in(at("en"), key, 30.0, 1, &[]), "the page hosting FigCraft didn't confirm it within 30 seconds");
+    assert_eq!(decimal_in(at("en"), key, 1.5, 1, &[]), "the page hosting Kligma didn't confirm it within 1.5 seconds");
+    assert_eq!(decimal_in(at("en"), key, 30.0, 1, &[]), "the page hosting Kligma didn't confirm it within 30 seconds");
     assert!(decimal_in(at("fr"), key, 1.5, 1, &[]).ends_with(" 1,5 seconde"));
     assert!(decimal_in(at("cs"), key, 2.25, 2, &[]).ends_with(" 2,25 sekundy"));
     assert_eq!(decimal_in(at("en"), "{n} of {total}", 0.5, 1, &[("total", &2)]), "0.5 of 2");

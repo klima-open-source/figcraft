@@ -255,7 +255,7 @@ fn every_interface_size_keeps_the_dialogs_inside_the_window() {
     for (w, h, native) in [(1366.0_f32, 728.0_f32, 1.0_f32), (1280.0, 680.0, 1.0), (1920.0, 1040.0, 1.25), (1920.0, 1040.0, 1.5)] {
         for size in SIZES {
             for (title, open) in
-                [("Preferences", (|app: &mut FigApp| app.ui.preferences = true) as fn(&mut FigApp)), ("About FigCraft", |app| app.ui.about = true)]
+                [("Preferences", (|app: &mut FigApp| app.ui.preferences = true) as fn(&mut FigApp)), ("About Kligma", |app| app.ui.about = true)]
             {
                 let case = format!("{title} in {w}x{h} px at {native}x, size {size}");
                 let mut app = FigApp::new(Session::new(), Box::new(NoServices));
@@ -280,7 +280,7 @@ fn a_short_dialog_keeps_its_own_height() {
     use crate::{FigApp, NoServices};
     let mut app = FigApp::new(Session::new(), Box::new(NoServices));
     app.ui.about = true;
-    let (dialog, screen) = dialog_in_window(&mut app, "About FigCraft", egui::vec2(2560.0, 1400.0), 1.0);
+    let (dialog, screen) = dialog_in_window(&mut app, "About Kligma", egui::vec2(2560.0, 1400.0), 1.0);
     let dialog = dialog.expect("About is drawn");
     assert!(dialog.height() < screen.height() / 2.0, "About is {} pt tall in a {} pt window", dialog.height(), screen.height());
 }

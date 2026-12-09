@@ -151,10 +151,7 @@ impl Config {
                 // Every key and no `..`: a key left out of the list below doesn't compile here.
                 let Config { $($key),+ } = self;
                 $(
-                    let name = concat!("FIGCRAFT_SERVER_", stringify!($key)).to_ascii_uppercase();
-                    if let Some(value) = var(&name).filter(|v| !v.trim().is_empty()) {
-                        EnvValue::set($key, value.trim()).map_err(|what| format!("`{name}` must be {what}, not `{value}`"))?;
-                    }
+                    from_var(&var, &concat!("FIGCRAFT_SERVER_", stringify!($key)).to_ascii_uppercase(), $key)?;
                 )+
             }};
         }
@@ -474,6 +471,14 @@ impl Config {
 }
 
 /// A setting read from an environment variable: what it must be, when the text isn't one.
+/// Set `setting` from environment variable `name` when `var` has it and it isn't empty.
+fn from_var(var: &impl Fn(&str) -> Option<String>, name: &str, setting: &mut impl EnvValue) -> Result<(), String> {
+    match var(name).filter(|v| !v.trim().is_empty()) {
+        Some(value) => setting.set(value.trim()).map_err(|what| format!("`{name}` must be {what}, not `{value}`")),
+        None => Ok(()),
+    }
+}
+
 trait EnvValue {
     fn set(&mut self, text: &str) -> Result<(), &'static str>;
 }

@@ -20,6 +20,17 @@ fn with_agents(h: &mut Harness, mcp_flag: bool) {
 fn agents_window(h: &mut Harness) -> Vec<Shape> {
     h.app.ui.preferences = true;
     let shapes = h.frames(3);
+    // Preferences scroll: turn the wheel over them until AI agents… is in view (the account row
+    // under the server for online sharing can push it below the fold).
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        source: egui::MouseWheelSource::Unknown,
+        delta: egui::vec2(0.0, -2000.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(vec![Event::PointerMoved(text_center(&shapes, "Nudge amount")), wheel]);
+    let shapes = h.frames(30);
     h.click(text_center(&shapes, "AI agents…"));
     h.frames(3)
 }
