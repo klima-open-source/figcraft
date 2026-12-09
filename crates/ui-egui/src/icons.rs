@@ -260,6 +260,8 @@ icons! {
     PopIn,
     /// People in an organization: two heads and shoulders, one behind the other.
     People,
+    /// A folder (an organization's project): a body with a tab on its top left.
+    Folder,
 }
 
 /// Points along a circular arc from angle `a0` to `a1` (radians, y down: increasing is clockwise).

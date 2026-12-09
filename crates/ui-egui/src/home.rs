@@ -2,7 +2,7 @@
 //! recent files ([`crate::home_recents`]), and templates to start from on a first run), Online (your online files:
 //! [`crate::online`]) and Templates (the starter templates as cards with thumbnails rendered from
 //! the documents themselves, searched and filtered by kind); for owners and admins of an
-//! organization, Organization ([`org_admin`]).
+//! organization, Organization, and for everyone in one, Projects ([`org_admin`]).
 
 use std::collections::BTreeMap;
 
@@ -30,14 +30,17 @@ pub enum Section {
     Templates,
     /// Only in the sidebar for an organization's owners and admins ([`org_admin`]).
     Organization,
+    /// Only in the sidebar for people in an organization who see its projects ([`org_admin`]).
+    Projects,
 }
 
 impl Section {
     /// The sidebar, top to bottom.
-    const ALL: [(Section, Icon, &str); 4] = [
+    const ALL: [(Section, Icon, &str); 5] = [
         (Section::Recents, Icon::Home, tr_noop("Recents")),
         (Section::Online, Icon::Online, tr_noop("Online")),
         (Section::Templates, Icon::Assets, tr_noop("Templates")),
+        (Section::Projects, Icon::Folder, tr_noop("Projects")),
         (Section::Organization, Icon::People, tr_noop("Organization")),
     ];
 
@@ -48,6 +51,7 @@ impl Section {
             Section::Online => "online",
             Section::Templates => "templates",
             Section::Organization => "organization",
+            Section::Projects => "projects",
         }
     }
 
@@ -192,6 +196,7 @@ pub fn show(app: &mut FigApp, ui: &mut Ui) {
                             match app.ui.home_view.section {
                                 Section::Templates => templates(app, ui, &t),
                                 Section::Organization => org_admin::section(app, ui, &t),
+                                Section::Projects => org_admin::projects_section(app, ui, &t),
                                 _ => recents(app, ui, &t),
                             }
                         } else {
@@ -244,7 +249,8 @@ fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, left: Rect) {
     });
     y += widgets::FIELD_H + 12.0;
     for (section, icon, label) in Section::ALL {
-        if section == Section::Organization && !app.ui.home_view.orgs.manages {
+        let check = &app.ui.home_view.orgs;
+        if (section == Section::Organization && !check.manages) || (section == Section::Projects && !check.member) {
             continue;
         }
         let r = Rect::from_min_size(pos2(left.min.x + 8.0, y), vec2(SIDEBAR - 16.0, 32.0));

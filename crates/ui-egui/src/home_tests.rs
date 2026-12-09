@@ -1102,7 +1102,7 @@ fn the_organization_page_lists_people_under_tabs_and_searches_them() {
     assert!(has_text(&s, "carol@example.com") && has_text(&s, "bob@example.com") && has_text(&s, "Pending"));
     let nodes: Vec<_> = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
     let tab = |label: &str| nodes.iter().find(|n| n.role() == Role::Tab && n.label() == Some(label)).unwrap_or_else(|| panic!("no tab {label}"));
-    for label in ["People", "Groups", "Projects", "Activity", "Settings"] {
+    for label in ["People", "Groups", "Activity", "Settings"] {
         assert_eq!(tab(label).is_selected(), Some(label == "People"), "{label}");
     }
     let named = |label: &str| nodes.iter().any(|n| n.label() == Some(label));
@@ -1111,4 +1111,57 @@ fn the_organization_page_lists_people_under_tabs_and_searches_them() {
     u.app.ui.home_view.org_page.query = "bob".into();
     let s = settle(&mut u);
     assert!(has_text(&s, "bob@example.com") && !has_text(&s, "carol@example.com"), "the search keeps the matching rows");
+}
+
+/// Home ▸ Projects shows the organization's projects as folders, each a button named after its
+/// project with its files' names on its tiles; a click opens the folder on its files, and Escape
+/// goes back. The section is in the sidebar for a member, not only for owners and admins.
+#[test]
+fn projects_show_as_folders_that_open_on_their_files() {
+    let mut u = first_run();
+    let server = "ws://127.0.0.1:9/".to_string();
+    u.app.session.prefs.publish_server = server.clone();
+    u.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
+        server: server.clone(),
+        email: "ada@example.com".into(),
+        name: "Ada".into(),
+        ..Default::default()
+    });
+    let org = json!({"org": "o1", "name": "Studio", "role": "member", "server": server, "people": [
+        {"email": "ada@example.com", "name": "Ada", "role": "member", "added": 1},
+    ]});
+    let projects = vec![
+        json!({"project": "p1", "org": "o1", "name": "Mobile app", "access": "edit", "files": 1, "created": 1}),
+        json!({"project": "p2", "org": "o1", "name": "Brand", "access": "view", "files": 0, "created": 1}),
+    ];
+    u.app.ui.orgs = Some(crate::dialogs::OrgsUi {
+        server: server.clone(),
+        orgs: Some(vec![org.clone()]),
+        selected: Some("o1".into()),
+        detail: Some(org),
+        groups: Some(vec![]),
+        projects: Some(projects),
+        ..Default::default()
+    });
+    u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", false);
+    u.app.ui.home_view.section = Section::Projects;
+    let page = &mut u.app.ui.home_view.org_page;
+    page.previews.insert("p1".into(), vec![json!({"file": "f1", "name": "Sign-in screen", "updated": 1})]);
+    page.previews.insert("p2".into(), vec![]);
+    page.previewed.insert("p1".into(), 1);
+    page.previewed.insert("p2".into(), 0);
+    u.ctx.enable_accesskit();
+    let s = settle(&mut u);
+    assert!(texts(&s).iter().any(|(t, _, _)| t.starts_with("Sign-in")), "a folder's tile names its file (cut to fit)");
+    assert!(!has_text(&s, "Organization") && has_text(&s, "Projects"), "a member gets Projects, not Organization");
+    let nodes: Vec<_> = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
+    for name in ["Mobile app", "Brand"] {
+        assert!(nodes.iter().any(|n| n.role() == Role::Button && n.label() == Some(name)), "a button for folder {name}");
+    }
+    click(&mut u, text_center(&s, "Mobile app"));
+    assert_eq!(u.app.ui.home_view.org_page.folder.as_deref(), Some("p1"));
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Sign-in screen") && !has_text(&s, "Brand"), "the open folder shows its own files");
+    press(&mut u, Key::Escape);
+    assert_eq!(u.app.ui.home_view.org_page.folder, None, "Escape goes back to the folders");
 }
