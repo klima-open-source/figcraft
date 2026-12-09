@@ -96,7 +96,17 @@ impl Guest {
             // which stopping takes away again.
             let shared = job.share.then(|| {
                 let owner = published.owner.as_deref().unwrap_or_default();
-                let made = manage::share(&job.server, job.key.as_deref(), &published.file, owner, &[], true, &cfg.limits, cfg.connect_timeout);
+                let made = manage::share(
+                    &job.server,
+                    job.key.as_deref(),
+                    job.account.as_deref(),
+                    &published.file,
+                    owner,
+                    &[],
+                    true,
+                    &cfg.limits,
+                    cfg.connect_timeout,
+                );
                 made.and_then(|s| s.ok_or_else(|| "the server didn't make the links".to_string()))
             });
             if let Some(h) = hosting {
@@ -178,15 +188,17 @@ struct Conn {
 pub(crate) fn upload_file(
     server: &Endpoint,
     key: Option<&str>,
+    account: Option<&str>,
     name: &str,
     doc: &Document,
     limits: &NetLimits,
     timeout: Duration,
 ) -> Result<(Invite, Published, Option<HostInfo>), String> {
     let publish = vec![requests::upload(name, doc)?];
-    let (replies, hosting) = match key {
-        Some(key) => (manage::request(server, key, publish, limits, timeout)?, None),
-        None => {
+    let (replies, hosting) = match (key, account) {
+        (Some(key), _) => (manage::request(server, key, publish, limits, timeout)?, None),
+        (None, Some(token)) => (manage::account(server, token, publish, limits, timeout)?.1, None),
+        (None, None) => {
             let (info, replies) = manage::hosting(server, "", "", publish, limits, timeout)?;
             (replies, Some(info))
         }
@@ -197,7 +209,8 @@ pub(crate) fn upload_file(
 
 /// Upload the document; the join settings for the new file, its links and the server's hosting.
 fn upload(job: &Publish, mut cfg: GuestConfig) -> Result<(GuestConfig, Published, Option<HostInfo>), String> {
-    let (edit, published, hosting) = upload_file(&job.server, job.key.as_deref(), &job.name, &job.doc, &cfg.limits, cfg.connect_timeout)?;
+    let (edit, published, hosting) =
+        upload_file(&job.server, job.key.as_deref(), job.account.as_deref(), &job.name, &job.doc, &cfg.limits, cfg.connect_timeout)?;
     cfg.invite = edit;
     Ok((cfg, published, hosting))
 }

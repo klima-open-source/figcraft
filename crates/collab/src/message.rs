@@ -81,10 +81,15 @@ pub const PLUGIN_TEAM_LIBRARIES: &str = "plugin-team-libraries";
 /// server, which couldn't show the team libraries the plugin enables.
 pub const NO_PLUGIN_TEAM_LIBRARIES: &str = "this server's plugin directory can't show the team libraries a plugin enables";
 
+/// The word a client puts in its [`Hello::client_version`] (or its account connection's) when it
+/// reads [`ServerMsg::Accounts`] and [`AdminReply::Mine`]. Account connections are new, so only
+/// apps that say this open one; the word lets a later server tell them apart.
+pub const ACCOUNTS: &str = "accounts";
+
 /// The `client_version` this build announces: its version, then what it reads beyond the protocol.
 pub fn client_version() -> String {
     format!(
-        "{} {SIGNALS} {HOSTING} {COMMENTS} {PACKED} {DESIGN_REVIEW} {BRANCHES} {DELTA_SNAPSHOT} {LIBRARY_NOTICES} {BRANCH_VERSIONS} {PLUGIN_HOSTS} {PLUGIN_TEAM_LIBRARIES}",
+        "{} {SIGNALS} {HOSTING} {COMMENTS} {PACKED} {DESIGN_REVIEW} {BRANCHES} {DELTA_SNAPSHOT} {LIBRARY_NOTICES} {BRANCH_VERSIONS} {PLUGIN_HOSTS} {PLUGIN_TEAM_LIBRARIES} {ACCOUNTS}",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -538,6 +543,230 @@ pub enum Admin {
     /// [`AdminReply::Team`]; they are joined with [`ResolveTeam`]. Servers older than this request
     /// can't read it.
     Team,
+    /// On an account connection signed in: the files this account published here (it owns them
+    /// and manages them from any computer it signs in on, without their owner tokens):
+    /// [`AdminReply::Mine`]. Servers older than accounts can't read this request.
+    Mine,
+    /// On an account connection: the organizations the account is in ([`AdminReply::Orgs`]); the
+    /// invitations to its email address become its memberships. Servers older than organizations
+    /// can't read this request, nor the ones after it.
+    Orgs,
+    /// Make an organization; the account is its owner ([`AdminReply::Org`]).
+    CreateOrg { name: String },
+    /// An organization and who is in it ([`AdminReply::Org`]; its members only).
+    OrgDetail { org: String },
+    /// Rename an organization (owners and admins).
+    RenameOrg { org: String, name: String },
+    /// Invite `email` with `role` (owners and admins; only owners make owners).
+    Invite { org: String, email: String, role: Role },
+    /// Change the role of the member with `email` (owners and admins; one owner is always kept).
+    SetRole { org: String, email: String, role: Role },
+    /// Remove the member with `email`, or leave (your own address): [`AdminReply::Org`], or `Done`
+    /// for whoever left.
+    RemoveMember { org: String, email: String },
+    /// Delete an organization (owners): `Done`.
+    DeleteOrg { org: String },
+    /// The projects of an organization you see ([`AdminReply::Projects`]; none for guests).
+    Projects { org: String },
+    /// Make a project in an organization (not guests); `access`: what its members may do with its
+    /// files (`None`: nothing; its owners and admins always edit).
+    CreateProject { org: String, name: String, access: Option<Access> },
+    /// Rename a project, change its members' access, or both (the organization's owners and admins,
+    /// or whoever made it). A new access revokes the files' project links.
+    UpdateProject { org: String, project: String, name: Option<String>, access: Option<Option<Access>> },
+    /// Delete a project: its files leave it and stay their owners'.
+    DeleteProject { org: String, project: String },
+    /// Put `file` in `project` of `org` (an empty `project`: out of its project). Its owner (a
+    /// member) or the organization's admins: `Done`.
+    MoveFile { file: String, org: String, project: String },
+    /// A project's files ([`AdminReply::Files`]).
+    ProjectFiles { org: String, project: String },
+    /// The link to open a project's file with, for the access you have there ([`AdminReply::Link`]).
+    OpenProjectFile { file: String },
+    /// Who a file is shared with ([`AdminReply::Sharing`]; anyone who may open it).
+    FileSharing { file: String },
+    /// Share a file with `email` (`access` `None`: stop sharing it with them). Its owner and editors.
+    ShareWith { file: String, email: String, access: Option<Access> },
+    /// A file's general access: `None` restricted, else anyone signed in to the server with `access`.
+    SetGeneralAccess { file: String, access: Option<Access> },
+    /// Your personal link to a file, for the most you may do with it now ([`AdminReply::Link`]).
+    OpenFile { file: String },
+    /// The files shared with you ([`AdminReply::Files`]).
+    SharedWithMe,
+    /// Give a file to the account signed in with `email` (its owner only; the new owner must have
+    /// signed in to the server before). The old owner keeps editing it: `Done`.
+    TransferFile { file: String, email: String },
+    /// What was done in an organization lately, newest first ([`AdminReply::Audit`]; its owners
+    /// and admins).
+    Audit { org: String },
+    /// An organization's groups ([`AdminReply::Groups`]; its members).
+    Groups { org: String },
+    /// Make a group in an organization (its owners and admins): [`AdminReply::Groups`].
+    CreateGroup { org: String, name: String },
+    /// Set who is in a group, by email address (its organization's owners and admins); people
+    /// taken out lose what the group gave them at once: [`AdminReply::Groups`].
+    SetGroupMembers { org: String, group: String, emails: Vec<String> },
+    /// Delete a group: what was shared with it goes: [`AdminReply::Groups`].
+    DeleteGroup { org: String, group: String },
+    /// Share a file with a group of an organization (`access` `None`: stop): [`AdminReply::Sharing`].
+    ShareWithGroup { file: String, org: String, group: String, access: Option<Access> },
+}
+
+/// Something done in an organization ([`Admin::Audit`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    /// Seconds since 1970.
+    pub at: u64,
+    /// Who did it (their email address).
+    pub by: String,
+    /// What: the request's name (`invite`, `setRole`, `shareWith`…).
+    pub action: String,
+    /// The file it was about, if any, and the rest of what was asked (never a token).
+    pub file: String,
+    pub detail: String,
+}
+
+/// A group of an organization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupInfo {
+    pub id: String,
+    pub org: String,
+    pub name: String,
+    /// Its members' email addresses.
+    pub members: Vec<String>,
+}
+
+/// Someone a file is shared with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileGrant {
+    /// A person's email address, or for a group (`group` set) the group's name.
+    pub email: String,
+    /// The group shared with: `<org id>/<group id>` (empty: a person).
+    pub group: String,
+    pub name: String,
+    pub access: Access,
+    /// Not opened since it was shared with them.
+    pub pending: bool,
+    pub added: u64,
+}
+
+/// Who a file is shared with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileSharing {
+    pub file: String,
+    pub name: String,
+    /// Its owner's email address.
+    pub owner: String,
+    /// Anyone signed in to the server may do this (`None`: restricted).
+    pub general: Option<Access>,
+    pub people: Vec<FileGrant>,
+    /// What the asker may do with it, and whether they may change who it is shared with.
+    pub yours: Option<Access>,
+    pub can_share: bool,
+}
+
+/// A project of an organization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    pub id: String,
+    pub org: String,
+    pub name: String,
+    /// What the organization's members may do with its files (`None`: nothing).
+    pub access: Option<Access>,
+    /// What the asker may do with them (`None`: nothing).
+    pub yours: Option<Access>,
+    pub files: u32,
+    pub created: u64,
+}
+
+/// What someone may do in an organization. New roles go at the end: the binary form numbers them;
+/// one this build doesn't know reads as [`Guest`](Role::Guest).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Role {
+    Owner,
+    Admin,
+    #[default]
+    Member,
+    Guest,
+}
+
+impl Role {
+    pub const ALL: [Role; 4] = [Role::Owner, Role::Admin, Role::Member, Role::Guest];
+
+    /// Its name in commands and files: `owner`, `admin`, `member`, `guest`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Role::Owner => "owner",
+            Role::Admin => "admin",
+            Role::Member => "member",
+            Role::Guest => "guest",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Role> {
+        Role::ALL.into_iter().find(|r| r.id().eq_ignore_ascii_case(s))
+    }
+}
+
+/// Reads what [`Role`]'s derived `Serialize` writes (a number in the binary form, a name in JSON);
+/// an unknown one reads as [`Role::Guest`], the least a member may do.
+impl<'de> Deserialize<'de> for Role {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        enum Known {
+            Owner,
+            Admin,
+            Member,
+            Guest,
+            #[serde(other)]
+            Other,
+        }
+        Ok(match Known::deserialize(d)? {
+            Known::Owner => Role::Owner,
+            Known::Admin => Role::Admin,
+            Known::Member => Role::Member,
+            Known::Guest | Known::Other => Role::Guest,
+        })
+    }
+}
+
+/// Most organizations one account owns, and most members (invitations too) in one.
+pub const MAX_ORGS: usize = 50;
+pub const MAX_ORG_MEMBERS: usize = 1_000;
+
+/// An organization as one of its members sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgInfo {
+    pub id: String,
+    pub name: String,
+    /// The asker's role in it.
+    pub role: Role,
+    pub members: u32,
+    /// Seconds since 1970.
+    pub created: u64,
+}
+
+/// Someone in an organization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgMember {
+    /// Their account's id (empty while invited).
+    pub id: String,
+    pub email: String,
+    pub name: String,
+    pub role: Role,
+    /// Invited, not signed in since.
+    pub pending: bool,
+    /// Seconds since 1970.
+    pub added: u64,
+}
+
+/// An organization and who is in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgDetail {
+    pub info: OrgInfo,
+    pub members: Vec<OrgMember>,
 }
 
 /// The most files an [`AdminReply::Team`] lists (the most recently changed ones).
@@ -670,7 +899,25 @@ pub enum AdminReply {
         web: String,
         files: Vec<TeamFile>,
     },
+    /// The answer to [`Admin::Mine`]: the files the signed-in account owns here, most recently
+    /// changed first (at most [`MAX_MINE`]).
+    Mine(Vec<FileInfo>),
+    /// The answer to [`Admin::Orgs`]: by name.
+    Orgs(Vec<OrgInfo>),
+    /// One organization (the answer to the other organization requests).
+    Org(Box<OrgDetail>),
+    /// An organization's projects, by name.
+    Projects(Vec<ProjectInfo>),
+    /// Who a file is shared with.
+    Sharing(Box<FileSharing>),
+    /// The answer to [`Admin::Audit`].
+    Audit(Vec<AuditEntry>),
+    /// An organization's groups, by name.
+    Groups(Vec<GroupInfo>),
 }
+
+/// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).
+pub const MAX_MINE: usize = 1_000;
 
 /// A file with what its operator moderates by.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -712,6 +959,42 @@ pub struct OpenHosting {
     pub client_version: String,
     pub file: String,
     pub owner: String,
+}
+
+/// Opens an account connection (instead of [`Hello`]): with an empty `token` it only asks whether
+/// the server takes accounts and where people sign in; with an access token from that identity
+/// provider (an OAuth 2.1 access token, a JWT for the server's resource) the connection is that
+/// person's, and its [`Admin`] requests act as them: a publish makes a file they own, and the files
+/// they own are managed without their owner tokens. Answered with [`ServerMsg::Accounts`] or
+/// `Refused` (a server without accounts, a token that isn't valid). Servers older than accounts
+/// can't read it and refuse the connection.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpenAccount {
+    pub protocol: u32,
+    pub client_version: String,
+    pub token: String,
+}
+
+/// A person signed in with the server's identity provider.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// The provider's id for them (the token's `sub`): stable, unlike the email address.
+    pub id: String,
+    pub email: String,
+    /// Their name as the provider has it (the email address when it has none).
+    pub name: String,
+}
+
+/// What a server says about its accounts ([`ServerMsg::Accounts`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Accounts {
+    /// The identity provider people sign in with (its issuer URL, where its
+    /// `/.well-known/oauth-authorization-server` metadata is).
+    pub issuer: String,
+    /// What the access tokens must be for (the OAuth `resource`, their `aud`).
+    pub resource: String,
+    /// Who this connection is, when it was opened with a valid token.
+    pub me: Option<Account>,
 }
 
 /// Asks a server which file a join code opens (the first message on a connection, instead of
@@ -1459,6 +1742,8 @@ pub enum ClientMsg {
     /// Shared branch version history changes (only to a server that sent
     /// [`BranchVersionEvent::Ready`]).
     BranchVersion(Box<BranchVersionReq>),
+    /// Open an account connection (the first message on a connection, instead of `Hello`).
+    OpenAccount(OpenAccount),
 }
 
 /// Server → client.
@@ -1544,6 +1829,9 @@ pub enum ServerMsg {
     },
     /// A shared branch history update, sent to clients announcing [`BRANCH_VERSIONS`].
     BranchVersion(Box<BranchVersionEvent>),
+    /// The answer to [`ClientMsg::OpenAccount`]: the server's identity provider and who the
+    /// connection is.
+    Accounts(Box<Accounts>),
 }
 
 /// (days since 1970-01-01, seconds-of-day, nanos) → (proleptic Gregorian year, the same wall-clock

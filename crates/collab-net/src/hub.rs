@@ -31,8 +31,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use figcraft_collab::message::{
-    self, Access, Admin, AdminReply, ClientMsg, Hello, HostInfo, LibraryReply, LibraryReq, Manage, OpenHosting, OpenLibrary, OpenPlugins, PROTOCOL,
-    PluginReply, PluginReq, Presence, Resolve, ResolveTeam, ServerMsg, reads_hosting,
+    self, Access, Account, Admin, AdminReply, ClientMsg, Hello, HostInfo, LibraryReply, LibraryReq, Manage, OpenAccount, OpenHosting, OpenLibrary,
+    OpenPlugins, PROTOCOL, PluginReply, PluginReq, Presence, Resolve, ResolveTeam, ServerMsg, reads_hosting,
 };
 use figcraft_collab::{Outgoing, Server};
 use figcraft_engine::live::{Event, MAX_NAME, PEOPLE, sanitize};
@@ -67,6 +67,12 @@ use queue::{Charges, HubIn, InFlight, Line, Out, Push};
 /// adds).
 const BURST: usize = 256;
 
+/// What an account connection that didn't sign in is told when it asks for something.
+const NOT_SIGNED_IN: &str = "sign in first: this connection only asked where people sign in";
+
+/// What an account is told about a file it doesn't own.
+const NOT_YOURS: &str = "that file isn't yours: an account manages only the files it published";
+
 /// What a connection is for.
 enum Kind {
     /// In `file`'s session as client `id`, through link `link`; `notices`: its client reads
@@ -82,6 +88,9 @@ enum Kind {
     /// Publishing without the key, or managing the file `owns` with its owner token; `comments`:
     /// its client reads comment links.
     Hosting { owns: Option<String>, comments: bool },
+    /// An account connection: signed in as `me` (`None`: it only asked about the server's
+    /// accounts); `comments`: its client reads comment links.
+    Account { me: Option<Account>, comments: bool },
 }
 
 /// A connection whose first message the hub is looking at.
@@ -235,6 +244,7 @@ impl<B: Backend> Hub<B> {
                     ClientMsg::OpenHosting(o) => self.open_hosting(conn, &o, c),
                     ClientMsg::Resolve(r) => self.resolve(&r, &c),
                     ClientMsg::ResolveTeam(r) => self.resolve_team(&r, &c),
+                    ClientMsg::OpenAccount(o) => self.open_account(conn, &o, c),
                     _ => refuse(&c.out, "say hello first"),
                 }
             }
@@ -308,6 +318,28 @@ impl<B: Backend> Hub<B> {
                 }
                 ClientMsg::Ping => self.answer(conn, &ServerMsg::Pong),
                 _ => self.kick(&[conn], "only publishing and managing your own files are spoken on this connection"),
+            },
+            Some(Kind::Account { me, .. }) => match (msg, me.clone()) {
+                (ClientMsg::Ping, _) => self.answer(conn, &ServerMsg::Pong),
+                (ClientMsg::Admin(_), None) => {
+                    let reply = AdminReply::Failed { reason: NOT_SIGNED_IN.into() };
+                    self.answer(conn, &ServerMsg::Admin(Box::new(reply)));
+                }
+                (ClientMsg::Admin(Admin::RemovePeer { file, client }), Some(me)) => {
+                    let reply = if self.backend.account_owns(&me, &file) {
+                        self.removed_reply(&file, client)
+                    } else {
+                        AdminReply::Failed { reason: NOT_YOURS.into() }
+                    };
+                    self.answer(conn, &ServerMsg::Admin(Box::new(reply)));
+                }
+                (ClientMsg::Admin(req), Some(me)) => {
+                    let rooms = &self.rooms;
+                    let open = |file: &str| rooms.get(file).map(Room::info);
+                    let handled = self.backend.account(ip, &me, req, &open);
+                    self.handled(conn, handled);
+                }
+                _ => self.kick(&[conn], "only requests about your account's files are spoken on this connection"),
             },
             Some(Kind::Managing { .. }) => match msg {
                 ClientMsg::Admin(Admin::RemovePeer { file, client }) => {
@@ -587,6 +619,24 @@ impl<B: Backend> Hub<B> {
         self.take_in(conn, c, Kind::Hosting { owns, comments }, &ServerMsg::Hosting(Box::new(info)));
     }
 
+    /// An account connection: who it is (a valid access token) or, without a token, only where
+    /// people sign in; then requests that act as that person.
+    fn open_account(&mut self, conn: u64, o: &OpenAccount, c: Pending) {
+        if o.protocol != PROTOCOL {
+            return refuse(&c.out, &unsupported(o.protocol));
+        }
+        let info = match self.backend.open_account(c.ip, &o.token) {
+            Ok(i) => i,
+            Err(why) => {
+                log::info!("event=refused ip={} reason={why:?}", c.ip);
+                return refuse(&c.out, &why);
+            }
+        };
+        let comments = message::reads_comments(&o.client_version);
+        let me = info.me.clone();
+        self.take_in(conn, c, Kind::Account { me, comments }, &ServerMsg::Accounts(Box::new(info)));
+    }
+
     /// A join code: the file it opens and the token to join it with, then the connection closes
     /// (it was never taken in).
     fn resolve(&mut self, r: &Resolve, c: &Pending) {
@@ -637,8 +687,9 @@ impl<B: Backend> Hub<B> {
     /// Answer a managing or hosting request (as its client reads it), and disconnect whoever it
     /// affects.
     fn handled(&mut self, conn: u64, handled: Handled) {
-        let comments =
-            self.conns.get(&conn).is_some_and(|c| matches!(c.kind, Kind::Managing { comments: true } | Kind::Hosting { comments: true, .. }));
+        let comments = self.conns.get(&conn).is_some_and(|c| {
+            matches!(c.kind, Kind::Managing { comments: true } | Kind::Hosting { comments: true, .. } | Kind::Account { comments: true, .. })
+        });
         self.answer(conn, &ServerMsg::Admin(Box::new(handled.reply.for_reader(comments))));
         for (file, link) in handled.revoked {
             let with = |joined: bool| -> Vec<u64> {

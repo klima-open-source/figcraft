@@ -55,6 +55,13 @@ pub fn handshake(stream: &TcpStream, host: &str) -> Result<Tls, String> {
     client_handshake(stream, conn).map_err(|e| explain(host, &e))
 }
 
+/// A TLS client stream over `stream` to `host` (`name:port`) for one plain request and its answer
+/// ([`crate::http`]), verifying the certificate as [`handshake`] does.
+pub fn client_stream(stream: TcpStream, host: &str) -> Result<rustls::StreamOwned<ClientConnection, TcpStream>, String> {
+    let conn = ClientConnection::new(config()?, server_name(host)?).map_err(|e| e.to_string())?;
+    Ok(rustls::StreamOwned::new(conn, stream))
+}
+
 /// Set up TLS on `stream`, connected to `host`, accepting only the certificate whose SHA-256 is
 /// `expected` (an invite's `cert=`): no authority is asked, and any other certificate (someone in
 /// between) is refused before anything is sent.

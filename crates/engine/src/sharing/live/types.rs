@@ -1,3 +1,5 @@
+use figcraft_collab::message::Accounts;
+
 use super::{
     Access, Admin, AdminReply, Arc, ClientMsg, Code, Document, HostInfo, IpAddr, LibraryReply, LibraryReq, NO_TEAM_LIBRARIES, Peer, PluginReply,
     PluginReq, Presence, Resume, Serialize, ServerMsg, Signal, code,
@@ -370,7 +372,8 @@ pub enum NetRequest {
     /// Change who else gets into `file` on the server at `server` (its address, with `?key=…`, or
     /// the file's `owner` token): revoke the links with these ids, then, to `create`, make a new
     /// edit link and view link with their join codes ([`LiveLink::share`]).
-    Share { server: String, file: String, owner: String, revoke: Vec<String>, create: bool },
+    /// With `account` (an access token), as the person signed in, who owns the file.
+    Share { server: String, file: String, owner: String, revoke: Vec<String>, create: bool, account: Option<String> },
     /// Ask the server at `server` about its hosting and, with a file's owner token, manage that
     /// file ([`LiveLink::hosting`]).
     Hosting { server: String, file: String, owner: String, req: Option<Admin> },
@@ -380,6 +383,35 @@ pub enum NetRequest {
     /// A plugin's request to an address its manifest allows (`https`, `GET` or `HEAD`), with no
     /// redirects followed ([`LiveLink::http`]).
     Http { url: String, method: String },
+    /// Open an account connection to the server at `server`: where people sign in (an empty
+    /// `token`), or as the person an access token names, with their answer to `req`.
+    Account { server: String, token: String, req: Option<Admin> },
+    /// Sign in with the identity provider at `issuer` for the server `resource` names, as client
+    /// `client_id` (empty: register this app first). The browser opens on the provider's page and
+    /// the answer waits for the person (minutes at most).
+    SignIn { issuer: String, resource: String, client_id: String },
+    /// New tokens for `resource` from refresh token `refresh`.
+    Refresh { issuer: String, resource: String, client_id: String, refresh: String },
+    /// Tell the provider refresh token `refresh` is no longer used (signing out).
+    Revoke { issuer: String, client_id: String, refresh: String },
+}
+
+/// What signing in or refreshing gives: the client id the app is registered with at the provider,
+/// an access token for the server (it expires in `expires_in` seconds) and a refresh token (empty:
+/// none; signing in again is the only way after the access token expires). Passwords, both: never
+/// logged or shown.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Tokens {
+    pub client_id: String,
+    pub access: String,
+    pub refresh: String,
+    pub expires_in: u64,
+}
+
+impl std::fmt::Debug for Tokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tokens").field("client_id", &self.client_id).field("expires_in", &self.expires_in).finish_non_exhaustive()
+    }
 }
 
 impl NetRequest {
@@ -391,6 +423,7 @@ impl NetRequest {
             NetRequest::Hosting { .. } | NetRequest::Share { .. } => NO_HOSTING,
             NetRequest::Web { .. } => NO_WEB,
             NetRequest::Http { .. } => NO_HTTP,
+            NetRequest::Account { .. } | NetRequest::SignIn { .. } | NetRequest::Refresh { .. } | NetRequest::Revoke { .. } => NO_ACCOUNTS,
         }
     }
 
@@ -404,6 +437,9 @@ impl NetRequest {
             NetRequest::Share { .. } => |why| NetReply::Share(Err(why)),
             NetRequest::Web { .. } => |why| NetReply::Web(Err(why)),
             NetRequest::Http { .. } => |why| NetReply::Http(Err(why)),
+            NetRequest::Account { .. } => |why| NetReply::Account(Err(why)),
+            NetRequest::SignIn { .. } | NetRequest::Refresh { .. } => |why| NetReply::Tokens(Err(why)),
+            NetRequest::Revoke { .. } => |why| NetReply::Revoked(Err(why)),
         }
     }
 
@@ -423,6 +459,13 @@ impl NetRequest {
             }
             (NetRequest::Web { url: a }, NetRequest::Web { url: b }) => a == b,
             (NetRequest::Http { url: a, method: x }, NetRequest::Http { url: b, method: y }) => a == b && x == y,
+            // Asking where to sign in and acting signed in are different answers.
+            (NetRequest::Account { server: a, token: s, req: x }, NetRequest::Account { server: b, token: t, req: y }) => {
+                a == b && s.is_empty() == t.is_empty() && x.as_ref().map(discriminant) == y.as_ref().map(discriminant)
+            }
+            (NetRequest::SignIn { issuer: a, resource: r, .. }, NetRequest::SignIn { issuer: b, resource: s, .. })
+            | (NetRequest::Refresh { issuer: a, resource: r, .. }, NetRequest::Refresh { issuer: b, resource: s, .. }) => a == b && r == s,
+            (NetRequest::Revoke { issuer: a, .. }, NetRequest::Revoke { issuer: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -440,7 +483,16 @@ pub enum NetReply {
     Hosting(std::result::Result<(HostInfo, Option<AdminReply>), String>),
     Web(std::result::Result<WebPage, String>),
     Http(std::result::Result<HttpResponse, String>),
+    /// What the server says about its accounts, and its answer to the request, if one was sent.
+    Account(std::result::Result<(Accounts, Option<AdminReply>), String>),
+    /// New tokens (signing in, refreshing).
+    Tokens(std::result::Result<Tokens, String>),
+    /// The provider forgot the refresh token (or couldn't be told).
+    Revoked(std::result::Result<(), String>),
 }
+
+/// What a session without the network says about accounts.
+pub const NO_ACCOUNTS: &str = "signing in needs the desktop app or the MCP server";
 
 /// What a session without the network says about servers' hosting.
 pub const NO_HOSTING: &str = "publishing to a server needs the desktop app or the MCP server";
@@ -521,6 +573,9 @@ pub struct PublishOptions {
     /// Share the file once it is there: links and join codes for others ([`Event::Shared`];
     /// `collab.share`).
     pub share: bool,
+    /// An access token for the server: without its key, the file is published as the person
+    /// signed in, who owns it ([`crate::account`]). Never logged.
+    pub account: Option<String>,
 }
 
 /// The networking behind live sessions, installed by the app ([`Lives::install`]). It carries
@@ -605,6 +660,32 @@ pub trait LiveLink: Send {
     ) -> std::result::Result<(HostInfo, Option<AdminReply>), String> {
         Err(NO_HOSTING.into())
     }
+    /// [`share`](Self::share) as the person access token `token` names (a file their account owns).
+    fn share_as_account(
+        &mut self,
+        _server: &str,
+        _token: &str,
+        _file: &str,
+        _revoke: &[String],
+        _create: bool,
+    ) -> std::result::Result<Option<Shared>, String> {
+        Err(NO_ACCOUNTS.into())
+    }
+    /// See [`NetRequest::Account`]; waits for the server. Errors never echo the token.
+    fn account(&mut self, _server: &str, _token: &str, _req: Option<Admin>) -> std::result::Result<(Accounts, Option<AdminReply>), String> {
+        Err(NO_ACCOUNTS.into())
+    }
+    /// See [`NetRequest::SignIn`], [`NetRequest::Refresh`] and [`NetRequest::Revoke`]; wait for the
+    /// provider (and, signing in, for the person).
+    fn sign_in(&mut self, _issuer: &str, _resource: &str, _client_id: &str) -> std::result::Result<Tokens, String> {
+        Err(NO_ACCOUNTS.into())
+    }
+    fn refresh(&mut self, _issuer: &str, _resource: &str, _client_id: &str, _refresh: &str) -> std::result::Result<Tokens, String> {
+        Err(NO_ACCOUNTS.into())
+    }
+    fn revoke(&mut self, _issuer: &str, _client_id: &str, _refresh: &str) -> std::result::Result<(), String> {
+        Err(NO_ACCOUNTS.into())
+    }
     /// See [`NetRequest::Share`]; waits for the server. Errors never echo the key or the token.
     fn share(&mut self, _server: &str, _file: &str, _owner: &str, _revoke: &[String], _create: bool) -> std::result::Result<Option<Shared>, String> {
         Err(NO_HOSTING.into())
@@ -612,13 +693,22 @@ pub trait LiveLink: Send {
     /// Send `req` and wait for the answer (through the methods above).
     fn request(&mut self, req: NetRequest) -> NetReply {
         match req {
-            NetRequest::Share { server, file, owner, revoke, create } => NetReply::Share(self.share(&server, &file, &owner, &revoke, create)),
+            NetRequest::Share { server, file, revoke, create, account: Some(token), .. } => {
+                NetReply::Share(self.share_as_account(&server, &token, &file, &revoke, create))
+            }
+            NetRequest::Share { server, file, owner, revoke, create, account: None } => {
+                NetReply::Share(self.share(&server, &file, &owner, &revoke, create))
+            }
             NetRequest::Plugins { server, req } => NetReply::Plugins(self.plugins(&server, req)),
             NetRequest::Library { link, req } => NetReply::Library(self.library(&link, req)),
             NetRequest::Upload(o) => NetReply::Upload(self.upload(o)),
             NetRequest::Hosting { server, file, owner, req } => NetReply::Hosting(self.hosting(&server, &file, &owner, req)),
             NetRequest::Web { url } => NetReply::Web(self.web(&url)),
             NetRequest::Http { url, method } => NetReply::Http(self.http(&url, &method)),
+            NetRequest::Account { server, token, req } => NetReply::Account(self.account(&server, &token, req)),
+            NetRequest::SignIn { issuer, resource, client_id } => NetReply::Tokens(self.sign_in(&issuer, &resource, &client_id)),
+            NetRequest::Refresh { issuer, resource, client_id, refresh } => NetReply::Tokens(self.refresh(&issuer, &resource, &client_id, &refresh)),
+            NetRequest::Revoke { issuer, client_id, refresh } => NetReply::Revoked(self.revoke(&issuer, &client_id, &refresh)),
         }
     }
     /// Send `req` on a thread of its own and return at once: the answer arrives as [`Event::Net`]

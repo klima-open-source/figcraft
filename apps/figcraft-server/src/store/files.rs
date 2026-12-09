@@ -8,7 +8,7 @@ use super::{
 impl Store {
     /// Keep a document (its snapshot) as a new file with an edit link and a view link.
     pub fn publish(&mut self, name: &str, snapshot: &[Change]) -> Result<(FileInfo, NewLink, NewLink), String> {
-        self.keep(name, snapshot, None, false, &|_| Ok(())).map(|(info, edit, view, _)| (info, edit, view))
+        self.keep(name, snapshot, None, false, None, &|_| Ok(())).map(|(info, edit, view, _)| (info, edit, view))
     }
 
     /// Keep a document published without the key by someone who reaches a server whose team list
@@ -18,7 +18,7 @@ impl Store {
         if !self.cfg.hosting.team_publish {
             return Err(KEY_ONLY.into());
         }
-        let (info, edit, view, owner) = self.keep(name, snapshot, None, true, &|_| Ok(()))?;
+        let (info, edit, view, owner) = self.keep(name, snapshot, None, true, None, &|_| Ok(()))?;
         Ok((info, edit, view, owner.unwrap_or_default()))
     }
 
@@ -82,19 +82,20 @@ impl Store {
             }
             Ok(())
         };
-        let (info, edit, view, owner) = self.keep(name, snapshot, Some(ip), false, &fits)?;
+        let (info, edit, view, owner) = self.keep(name, snapshot, Some(ip), false, None, &fits)?;
         Ok((info, edit, view, owner.unwrap_or_default()))
     }
 
     /// Keep a document as a new file: published without the key from `ip` (it gets an owner
-    /// token), else by the operator, or for the team list (`team`). `fits` checks its size against
-    /// the caps that apply.
-    fn keep(
+    /// token), else by the operator, or for the team list (`team`), or, with `account`, by that
+    /// person signed in (they own it). `fits` checks its size against the caps that apply.
+    pub(super) fn keep(
         &mut self,
         name: &str,
         snapshot: &[Change],
         ip: Option<IpAddr>,
         team: bool,
+        account: Option<&figcraft_collab::message::Account>,
         fits: &dyn Fn(u64) -> Result<(), String>,
     ) -> Result<(FileInfo, NewLink, NewLink, Option<String>), String> {
         if self.files.len() >= self.cfg.max_files {
@@ -131,6 +132,7 @@ impl Store {
         let (edit, edit_token) = new_link(Access::Edit, "Published (edit)", t)?;
         let (view, view_token) = new_link(Access::View, "Published (view)", t)?;
         let owner = (ip.is_some() || team).then(token::secret).transpose()?;
+        let account = account.map(|a| super::AccountOwner { id: a.id.clone(), email: a.email.clone() });
         let meta = Meta {
             name,
             created: t,
@@ -139,6 +141,10 @@ impl Store {
             library: None,
             owner: owner.as_deref().map(hash),
             ip: ip.map(|i| i.to_string()),
+            account,
+            project: None,
+            people: Vec::new(),
+            general: None,
             opened: 0,
             team,
         };
@@ -162,9 +168,10 @@ impl Store {
         let entry = Entry { meta, links, log: None, bytes: bytes_kept, forced: 0, parked: None, opened_written };
         self.files.insert(id.clone(), entry);
         let info = self.files.get(&id).map(|e| self.info(&id, e, None)).ok_or("the file vanished")?;
-        match ip {
-            Some(ip) => log::info!("event=published file={id} bytes={} ip={ip} by=public", bytes.len()),
-            None => log::info!("event=published file={id} bytes={} by={}", bytes.len(), if team { "team" } else { "key" }),
+        match (ip, &self.files.get(&id).and_then(|e| e.meta.account.clone())) {
+            (Some(ip), _) => log::info!("event=published file={id} bytes={} ip={ip} by=public", bytes.len()),
+            (None, Some(a)) => log::info!("event=published file={id} bytes={} by=account account={}", bytes.len(), a.id),
+            (None, None) => log::info!("event=published file={id} bytes={} by={}", bytes.len(), if team { "team" } else { "key" }),
         }
         Ok((info, NewLink { link: edit.info(&id), token: edit_token }, NewLink { link: view.info(&id), token: view_token }, owner))
     }

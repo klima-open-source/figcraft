@@ -1,0 +1,217 @@
+//! Signing in from the app, end to end: an identity provider on this machine (its metadata, app
+//! registration, a PKCE-checked code and rotating refresh tokens, as an OAuth 2.1 provider does),
+//! a browser that comes back to the app with the code, the server checking the tokens. The app
+//! signs in, publishes a file that is then its account's, finds it again by account after its
+//! access token expired (renewed with the refresh token, which rotates), and signs out.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use figcraft_collab_net::NetLink;
+use figcraft_collab_net::http;
+use figcraft_engine::Session;
+use serde_json::{Value, json};
+
+use crate::accounts_tests::{RESOURCE, token_from, verifier_for};
+use crate::test_util::{TempDir, config, live, pump, quick};
+
+/// What the provider remembers.
+#[derive(Default)]
+struct Idp {
+    challenge: String,
+    /// The refresh token it takes now (each use rotates it).
+    refresh: String,
+    rotations: u32,
+    revoked: bool,
+}
+
+/// Start a provider on a free loopback port: its issuer URL and its memory.
+fn provider() -> (String, Arc<Mutex<Idp>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let issuer = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let state = Arc::new(Mutex::new(Idp::default()));
+    let (iss, st) = (issuer.clone(), state.clone());
+    std::thread::spawn(move || {
+        for sock in listener.incoming().flatten() {
+            serve(sock, &iss, &st);
+        }
+    });
+    (issuer, state)
+}
+
+fn serve(mut sock: TcpStream, issuer: &str, st: &Mutex<Idp>) {
+    sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 8192];
+    // Headers, then the body its Content-Length announces.
+    loop {
+        let n = sock.read(&mut buf).unwrap_or(0);
+        raw.extend_from_slice(&buf[..n]);
+        let text = String::from_utf8_lossy(&raw).to_string();
+        if let Some(end) = text.find("\r\n\r\n") {
+            let len = text.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()));
+            if raw.len() >= end + 4 + len.unwrap_or(0) || n == 0 {
+                break;
+            }
+        } else if n == 0 {
+            return;
+        }
+    }
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let path = head.split(' ').nth(1).unwrap().to_string();
+    let form = |k: &str| body.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == k).map(|(_, v)| http::decode(v)).unwrap_or_default();
+    let mut s = st.lock().unwrap();
+    let (status, answer) = match path.as_str() {
+        "/.well-known/oauth-authorization-server" => (
+            200,
+            json!({"issuer": issuer, "authorization_endpoint": format!("{issuer}/authorize"), "token_endpoint": format!("{issuer}/token"),
+                   "registration_endpoint": format!("{issuer}/register"), "revocation_endpoint": format!("{issuer}/revoke")}),
+        ),
+        "/register" => (201, json!({"client_id": "klima-kraft-test"})),
+        "/token" if form("grant_type") == "authorization_code" => {
+            let verified = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, form("code_verifier").as_bytes())) == s.challenge;
+            if form("code") != "the-code" || !verified || form("client_id") != "klima-kraft-test" || form("resource") != RESOURCE {
+                (400, json!({"error": "invalid_grant"}))
+            } else {
+                s.refresh = "refresh-0".into();
+                // An access token that is about to expire: the next use renews it.
+                (200, json!({"access_token": token_from(issuer, "ada", json!({})), "refresh_token": s.refresh, "expires_in": 30}))
+            }
+        }
+        "/token" if form("grant_type") == "refresh_token" => {
+            if form("refresh_token") != s.refresh || s.refresh.is_empty() {
+                (400, json!({"error": "invalid_grant"}))
+            } else {
+                s.rotations += 1;
+                s.refresh = format!("refresh-{}", s.rotations);
+                (200, json!({"access_token": token_from(issuer, "ada", json!({})), "refresh_token": s.refresh, "expires_in": 3600}))
+            }
+        }
+        "/revoke" => {
+            s.revoked = form("token") == s.refresh;
+            s.refresh.clear();
+            (200, json!({}))
+        }
+        _ => (404, json!({})),
+    };
+    let body = answer.to_string();
+    let _ =
+        write!(sock, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+}
+
+/// A browser where the person signs in at once: it goes back to the app with the provider's code.
+fn browser(st: Arc<Mutex<Idp>>) -> figcraft_collab_net::oauth::Browser {
+    Arc::new(move |url: &str| {
+        let query = url.split_once('?').unwrap().1.to_string();
+        let get = |k: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == k).map(|(_, v)| http::decode(v)).unwrap();
+        assert_eq!(get("code_challenge_method"), "S256");
+        assert_eq!(get("resource"), RESOURCE);
+        st.lock().unwrap().challenge = get("code_challenge");
+        let back = format!("{}?code=the-code&state={}", get("redirect_uri"), http::encode(&get("state")));
+        std::thread::spawn(move || {
+            let page = http::get(&back).unwrap();
+            assert_eq!(page.status, 200, "the app thanks the browser");
+        });
+        Ok(())
+    })
+}
+
+fn ex(s: &mut Session, cmd: &str, p: Value) -> Value {
+    s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"))
+}
+
+#[test]
+fn the_app_signs_in_publishes_as_its_account_and_signs_out() {
+    let (issuer, idp) = provider();
+    let dir = TempDir::new("sign-in");
+    let server = crate::start_with(&config(dir.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+
+    let mut a = Session::new();
+    a.live.install(Box::new(NetLink::new(Arc::new(|| {})).with_guest_config(quick).with_browser(browser(idp.clone()))));
+    assert_eq!(ex(&mut a, "account.status", json!({"server": url}))["signedIn"], false);
+
+    let signed = ex(&mut a, "account.signIn", json!({"server": url}));
+    assert_eq!(signed["account"]["email"], "ada@example.test");
+    assert_eq!(ex(&mut a, "account.status", json!({"server": url}))["signedIn"], true);
+    let kept = serde_json::to_string(&a.prefs).unwrap();
+    assert!(kept.contains("refresh-0"), "the refresh token is kept with the preferences");
+    assert!(!format!("{:?}", a.prefs).contains("refresh-0"), "and never shown in debug output");
+    assert!(!ex(&mut a, "account.status", json!({"server": url})).to_string().contains("refresh-0"), "nor in a result");
+
+    // Published signed in, the file is the account's (no owner token is handed out).
+    ex(&mut a, "shape.rectangle", json!({"x": 10, "y": 10, "width": 40, "height": 30}));
+    ex(&mut a, "collab.publish", json!({"server": url, "name": "Ada's poster"}));
+    pump(&mut [&mut a], "the publish", |s| live(s[0]) && s[0].live().published.is_some());
+    let published = a.live().published.clone().unwrap();
+    assert!(published.owner.is_none(), "an account's file needs no owner token");
+
+    // The access token expired meanwhile: it is renewed (the refresh token rotates) and the file listed.
+    let files = ex(&mut a, "account.files", json!({"server": url}));
+    assert_eq!(files["files"][0]["file"], published.file.as_str());
+    assert_eq!(idp.lock().unwrap().rotations, 1);
+    assert!(serde_json::to_string(&a.prefs).unwrap().contains("refresh-1"), "the rotated refresh token replaces the old one");
+
+    // Shared with codes signed in, then stopped: both act as the account (there is no owner token).
+    ex(&mut a, "file.new", json!({}));
+    ex(&mut a, "pref.publishServer", json!({"url": url}));
+    ex(&mut a, "collab.share", json!({}));
+    pump(&mut [&mut a], "the share", |s| live(s[0]) && s[0].live().share.as_ref().is_some_and(|sh| sh.links.is_some()));
+    let stopped = ex(&mut a, "collab.stop", json!({}));
+    assert_eq!(stopped["shared"], false, "stopping sharing an account's file works: {stopped}");
+    assert_eq!(ex(&mut a, "account.files", json!({"server": url}))["files"].as_array().unwrap().len(), 2);
+
+    organizations_projects_and_sharing(&mut a, &url, &published.file);
+
+    let out = ex(&mut a, "account.signOut", json!({"server": url}));
+    assert_eq!(out["revoked"], true);
+    assert!(idp.lock().unwrap().revoked, "the provider was told");
+    assert_eq!(ex(&mut a, "account.status", json!({"server": url}))["signedIn"], false);
+    assert!(a.execute("account.files", &json!({"server": url})).is_err(), "signed out, the files aren't listed");
+}
+
+/// Signed in to `url` and owning `file` there: an organization, a project the file goes into and
+/// is opened from, sharing it with a person, everyone and a group, and the organization's activity.
+fn organizations_projects_and_sharing(a: &mut Session, url: &str, file: &str) {
+    // Organizations, as the account: made, someone invited, listed with your role.
+    let made = ex(a, "org.create", json!({"server": url, "name": "Unergy"}));
+    assert_eq!(made["role"], "owner");
+    let invited = ex(a, "org.invite", json!({"server": url, "org": made["org"], "email": "bob@example.test", "role": "admin"}));
+    assert!(invited["people"].as_array().unwrap().iter().any(|p| p["email"] == "bob@example.test" && p["pending"] == true && p["role"] == "admin"));
+    assert_eq!(ex(a, "org.list", json!({"server": url}))["orgs"][0]["name"], "Unergy");
+    assert!(a.execute("org.invite", &json!({"server": url, "org": made["org"], "email": "x@example.test", "role": "boss"})).is_err());
+
+    // A project of the organization, the published file moved into it and opened from there.
+    let made_project = ex(a, "project.create", json!({"server": url, "org": made["org"], "name": "Plantas", "access": "view"}));
+    let project = made_project["projects"][0]["project"].clone();
+    assert_eq!(made_project["projects"][0]["access"], "view");
+    ex(a, "project.moveFile", json!({"server": url, "file": file, "org": made["org"], "project": project}));
+    assert_eq!(ex(a, "project.files", json!({"server": url, "org": made["org"], "project": project}))["files"][0]["file"], file);
+    let opened = ex(a, "project.open", json!({"server": url, "file": file}));
+    assert_eq!(opened["access"], "edit", "the file's owner edits it in the project");
+    pump(&mut [a], "the project file", |s| live(s[0]));
+
+    // Shared with someone by email, and with everyone signed in; opened as its owner.
+    let shared = ex(a, "sharing.add", json!({"server": url, "file": file, "email": "bob@example.test", "access": "view"}));
+    assert_eq!((shared["people"][0]["email"].as_str(), shared["people"][0]["access"].as_str()), (Some("bob@example.test"), Some("view")));
+    assert_eq!(ex(a, "sharing.general", json!({"server": url, "file": file, "access": "comment"}))["general"], "comment");
+    let info = ex(a, "sharing.info", json!({"server": url, "file": file}));
+    assert_eq!((info["yours"].as_str(), info["canShare"].as_bool()), (Some("edit"), Some(true)));
+    assert_eq!(ex(a, "sharing.remove", json!({"server": url, "file": file, "email": "bob@example.test"}))["people"], json!([]));
+    assert_eq!(ex(a, "sharing.open", json!({"server": url, "file": file}))["access"], "edit");
+    assert_eq!(ex(a, "sharing.withMe", json!({"server": url}))["files"], json!([]), "your own files aren't shared with you");
+
+    // A group of the organization the file is shared with, and the record of what was done.
+    let groups = ex(a, "group.create", json!({"server": url, "org": made["org"], "name": "Ingeniería"}));
+    let group = groups["groups"][0]["group"].clone();
+    ex(a, "group.setMembers", json!({"server": url, "org": made["org"], "group": group, "emails": ["bob@example.test"]}));
+    let with_group = ex(a, "sharing.addGroup", json!({"server": url, "file": file, "group": group, "access": "view"}));
+    assert!(with_group["people"].as_array().unwrap().iter().any(|p| p["group"] == group && p["email"] == "Ingeniería"));
+    let activity = ex(a, "org.audit", json!({"server": url, "org": made["org"]}));
+    assert!(activity["entries"].as_array().unwrap().iter().any(|e| e["action"] == "shareWithGroup"));
+}

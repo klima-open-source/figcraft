@@ -18,6 +18,7 @@ mod batch_rename;
 mod color_profile;
 mod export;
 mod menu_input;
+mod orgs_ui;
 
 pub use batch_rename::BatchRenameUi;
 use batch_rename::batch_rename_dialog;
@@ -29,6 +30,8 @@ use export::export_dialog;
 pub(crate) use export::{fig_exported, file_saved};
 use menu_input::menu_input_dialog;
 pub use menu_input::{MenuInput, SIMPLIFY_DEFAULT, simplify_tolerance};
+pub use orgs_ui::OrgsUi;
+use orgs_ui::{open_orgs, orgs_dialog};
 pub mod branch_ui;
 pub mod credits;
 pub mod import_report;
@@ -209,6 +212,7 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
     let u = &mut app.ui;
     if u.menu_input.take().is_some()
         || u.color_profile.take().is_some()
+        || u.orgs.take().is_some()
         || u.find.take().is_some()
         || u.batch_rename.take().is_some()
         || u.import_report.take().is_some()
@@ -230,6 +234,7 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
 /// Whether one of the dialogs Escape closes ([`keys`]) is open.
 pub(crate) fn open(u: &crate::UiState) -> bool {
     u.color_profile.is_some()
+        || u.orgs.is_some()
         || u.menu_input.is_some()
         || u.find.is_some()
         || u.batch_rename.is_some()
@@ -352,6 +357,8 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
                 });
                 if prefs.publish_server.is_empty() {
                     crate::widgets::label(ui, tr("Online sharing is off: files are shared on the local network only."), t.text_secondary);
+                } else {
+                    account_row(app, ui, &prefs.publish_server);
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -478,6 +485,7 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
         export_dialog(app, ctx);
     }
     color_profile_dialog(app, ctx);
+    orgs_dialog(app, ctx);
     crate::plugins_ui::show(app, ctx);
     crate::live::join_dialog(app, ctx);
     crate::live::publish_dialog(app, ctx);
@@ -637,4 +645,52 @@ fn interface_size(app: &mut FigApp, ui: &mut egui::Ui, chosen: f64) {
         );
         crate::widgets::label(ui, &note, t.text_secondary);
     }
+}
+
+/// Who you are on the server for online sharing: signed in (with Sign out), or Sign in, which
+/// opens the server's sign-in page in the browser and waits for you there.
+fn account_row(app: &mut FigApp, ui: &mut egui::Ui, server: &str) {
+    const SIGN_IN: &str = "account.signIn";
+    let t = Tokens::get(ui.ctx());
+    let who = app
+        .session
+        .signed_in(server)
+        .map(|a| if a.name.is_empty() || a.name == a.email { a.email.clone() } else { format!("{} ({})", a.name, a.email) });
+    ui.horizontal(|ui| {
+        ui.label(tr("Account"));
+        match who {
+            Some(who) => {
+                crate::widgets::label(ui, &trf("Signed in as {who}", &[("who", &who)]), t.text);
+                if crate::widgets::button(ui, tr("Organizations…"), false, true).clicked() {
+                    let ctx = ui.ctx().clone();
+                    open_orgs(app, &ctx, server);
+                }
+                if crate::widgets::button(ui, tr("Sign out"), false, true).clicked() {
+                    let ctx = ui.ctx().clone();
+                    app.run_background(&ctx, "account.signOut", json!({"server": server}), Box::new(|app, _, _| app.toast(tr("Signed out"))));
+                }
+            }
+            None if app.session.waiting_for(SIGN_IN) => {
+                crate::widgets::label(ui, tr("Finish signing in in your browser…"), t.text_secondary);
+                if crate::widgets::button(ui, tr("Cancel"), false, true).clicked() {
+                    app.cancel_background(SIGN_IN);
+                }
+            }
+            None => {
+                let hint = tr("Files you publish while signed in are yours on the server, on any computer you sign in on.");
+                if crate::widgets::button(ui, tr("Sign in…"), false, true).on_hover_text(hint).clicked() {
+                    let ctx = ui.ctx().clone();
+                    app.run_background(
+                        &ctx,
+                        SIGN_IN,
+                        json!({"server": server}),
+                        Box::new(|app, _, v| {
+                            let who = v["account"]["email"].as_str().unwrap_or_default().to_string();
+                            app.toast(trf("Signed in as {who}", &[("who", &who)]));
+                        }),
+                    );
+                }
+            }
+        }
+    });
 }

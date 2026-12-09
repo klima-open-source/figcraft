@@ -1,0 +1,158 @@
+//! Accounts in the store ([`crate::accounts`]): a person signed in publishes files they own, lists
+//! them from any computer, and manages them (links, codes, renaming, removal) without owner tokens.
+//! A file's owner is the identity provider's id for them (`meta.json`'s `account`), never their
+//! email address, which can change.
+
+use figcraft_collab::message::{Account, Accounts, Admin, AdminReply, FileInfo, MAX_MINE};
+use figcraft_collab_net::hub::{Handled, OpenFile};
+
+use super::{IpAddr, Store, now};
+use crate::abuse::Action;
+use crate::accounts::Verifier;
+
+/// What an account connection is told on a server without accounts.
+pub const NO_ACCOUNTS: &str = "this server doesn't take accounts (its operator can turn them on with accounts_issuer)";
+
+impl Store {
+    /// Check sign-ins with `verifier`: the server takes accounts from now on.
+    pub fn set_accounts(&mut self, verifier: Verifier) {
+        self.accounts = Some(verifier);
+    }
+
+    /// An account connection with `token` (empty: it only asks where people sign in).
+    pub(super) fn open_account(&mut self, ip: IpAddr, token: &str) -> Result<Accounts, String> {
+        let v = self.accounts.as_ref().ok_or(NO_ACCOUNTS)?;
+        let (issuer, resource) = (v.config().issuer.clone(), v.config().resource.clone());
+        if token.trim().is_empty() {
+            return Ok(Accounts { issuer, resource, me: None });
+        }
+        // A wrong token costs the address as a refused admin request does.
+        let me = v.verify(token, now()).inspect_err(|_| {
+            self.abuse.allow(ip, Action::Admin, self.clock());
+        })?;
+        log::info!("event=signed_in ip={ip} account={}", me.id);
+        Ok(Accounts { issuer, resource, me: Some(me) })
+    }
+
+    /// Whether `me` published `file`.
+    pub(super) fn account_owns(&self, me: &Account, file: &str) -> bool {
+        self.files.get(file).and_then(|e| e.meta.account.as_ref()).is_some_and(|a| a.id == me.id)
+    }
+
+    /// The files `me` published, most recently changed first.
+    pub(super) fn mine(&self, me: &Account, open: &dyn Fn(&str) -> Option<OpenFile>) -> Vec<FileInfo> {
+        let mut files: Vec<FileInfo> = self
+            .files
+            .iter()
+            .filter(|(_, e)| e.meta.account.as_ref().is_some_and(|a| a.id == me.id))
+            .map(|(id, e)| self.info(id, e, open(id)))
+            .collect();
+        files.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.name.cmp(&b.name)));
+        files.truncate(MAX_MINE);
+        files
+    }
+
+    /// A request on an account connection signed in as `me`.
+    pub(super) fn as_account(&mut self, ip: IpAddr, me: &Account, req: Admin, open: &dyn Fn(&str) -> Option<OpenFile>) -> Handled {
+        // What it changes, worked out before (a file moved out still counts where it was).
+        let what = self.before_change(&req);
+        let handled = self.as_account_inner(ip, me, req, open);
+        if let Some(mut w) = what
+            && !matches!(handled.reply, AdminReply::Failed { .. })
+        {
+            // A new organization's id is known only now.
+            if let AdminReply::Org(d) = &handled.reply
+                && w.1.is_empty()
+            {
+                w.1.clone_from(&d.info.id);
+            }
+            self.record(me, w);
+        }
+        handled
+    }
+
+    fn as_account_inner(&mut self, ip: IpAddr, me: &Account, req: Admin, open: &dyn Fn(&str) -> Option<OpenFile>) -> Handled {
+        let failed = |reason: String| Handled::from(AdminReply::Failed { reason });
+        let file = match &req {
+            Admin::Publish { name, snapshot } => {
+                if !self.abuse.allow(ip, Action::Publish, self.clock()) {
+                    return failed("too many files published from your address lately: try again in an hour".into());
+                }
+                return match self.keep(name, snapshot, None, false, Some(me), &|_| Ok(())) {
+                    Ok((file, edit, view, _)) => AdminReply::Published { file, edit, view }.into(),
+                    Err(e) => {
+                        log::info!("event=publish_refused ip={ip} account={} reason={e:?}", me.id);
+                        failed(e)
+                    }
+                };
+            }
+            Admin::Mine => return AdminReply::Mine(self.mine(me, open)).into(),
+            Admin::Orgs => return self.orgs_of(me).into(),
+            Admin::CreateOrg { name } => {
+                if !self.abuse.allow(ip, Action::Admin, self.clock()) {
+                    return failed(super::BUSY_ADMIN.into());
+                }
+                return self.create_org(me, name).into();
+            }
+            Admin::OrgDetail { org } => return self.org_detail(me, org).into(),
+            Admin::RenameOrg { org, name } => return self.rename_org(me, org, name).into(),
+            Admin::Invite { org, email, role } => return self.invite(me, org, email, *role).into(),
+            // Someone's role or membership changes what the organization's files let them do.
+            Admin::SetRole { org, email, role } => {
+                let reply = self.set_role(me, org, email, *role);
+                let revoked = self.recheck_org(org);
+                return Handled { reply, revoked, removed: None, blocked: None };
+            }
+            Admin::RemoveMember { org, email } => {
+                let reply = self.remove_member(me, org, email);
+                let revoked = self.recheck_org(org);
+                return Handled { reply, revoked, removed: None, blocked: None };
+            }
+            Admin::DeleteOrg { org } => {
+                let files = self.org_files(org);
+                let reply = self.delete_org(me, org);
+                if !matches!(reply, AdminReply::Done) {
+                    return reply.into();
+                }
+                // Its files leave its projects, and their project links go.
+                let mut revoked = Vec::new();
+                for file in files {
+                    revoked.extend(self.unplace(&file).into_iter().map(|l| (file.clone(), l)));
+                }
+                return Handled { reply, revoked, removed: None, blocked: None };
+            }
+            Admin::Projects { org } => return self.projects(me, org),
+            Admin::CreateProject { org, name, access } => return self.create_project(me, org, name, *access),
+            Admin::UpdateProject { org, project, name, access } => return self.update_project(me, org, project, name.as_deref(), *access),
+            Admin::DeleteProject { org, project } => return self.delete_project(me, org, project),
+            Admin::MoveFile { file, org, project } => return self.move_file(me, file, org, project),
+            Admin::ProjectFiles { org, project } => return self.project_files(me, org, project, open),
+            Admin::OpenProjectFile { file } => return self.open_project_file(me, file),
+            Admin::FileSharing { file } => return self.sharing(me, file),
+            Admin::ShareWith { file, email, access } => return self.share_with(me, file, email, *access),
+            Admin::SetGeneralAccess { file, access } => return self.set_general(me, file, *access),
+            Admin::OpenFile { file } => return self.open_file(me, file),
+            Admin::SharedWithMe => return self.shared_with(me, open),
+            Admin::TransferFile { file, email } => return self.transfer(me, file, email),
+            Admin::Audit { org } => return self.audit(me, org),
+            Admin::Groups { org } => return self.groups(me, org),
+            Admin::CreateGroup { org, name } => return self.create_group(me, org, name),
+            Admin::SetGroupMembers { org, group, emails } => return self.set_group_members(me, org, group, emails),
+            Admin::DeleteGroup { org, group } => return self.delete_group(me, org, group),
+            Admin::ShareWithGroup { file, org, group, access } => return self.share_with_group(me, file, org, group, *access),
+            Admin::Team => return self.team(open).into(),
+            Admin::Owned { files } => return self.owned(files).into(),
+            Admin::Links { file }
+            | Admin::CreateLink { file, .. }
+            | Admin::Revoke { file, .. }
+            | Admin::Rename { file, .. }
+            | Admin::Code { file, .. }
+            | Admin::Remove { file } => file.clone(),
+            _ => return failed("that needs the server key".into()),
+        };
+        if !self.account_owns(me, &file) {
+            return failed("that file isn't yours: an account manages only the files it published".into());
+        }
+        <Self as figcraft_collab_net::hub::Backend>::admin(self, ip, req, open)
+    }
+}

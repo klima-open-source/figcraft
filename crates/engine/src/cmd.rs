@@ -128,6 +128,10 @@ fn registry() -> &'static Registry {
         list.extend(crate::live::specs());
         list.extend(crate::agent::specs());
         list.extend(crate::online::specs());
+        list.extend(crate::account::specs());
+        list.extend(crate::orgs::specs());
+        list.extend(crate::projects::specs());
+        list.extend(crate::people::specs());
         list.extend(crate::invite_links::specs());
         list.extend(crate::templates::specs());
         list.extend(crate::restore::specs());

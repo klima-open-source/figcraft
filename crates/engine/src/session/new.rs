@@ -33,6 +33,7 @@ impl Session {
             live: live::Lives::default(),
             background: background::Background::default(),
             restore: crate::restore::State::default(),
+            access_tokens: crate::account::AccessTokens::default(),
             events: Arc::new(events::EventLog::default()),
             pending_events: Vec::new(),
             save_gates: Vec::new(),

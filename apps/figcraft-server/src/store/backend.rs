@@ -233,6 +233,18 @@ impl Backend for Store {
         self.admin(ip, req, open)
     }
 
+    fn open_account(&mut self, ip: IpAddr, token: &str) -> Result<figcraft_collab::message::Accounts, String> {
+        Store::open_account(self, ip, token)
+    }
+
+    fn account(&mut self, ip: IpAddr, me: &figcraft_collab::message::Account, req: Admin, open: &dyn Fn(&str) -> Option<OpenFile>) -> Handled {
+        self.as_account(ip, me, req, open)
+    }
+
+    fn account_owns(&mut self, me: &figcraft_collab::message::Account, file: &str) -> bool {
+        Store::account_owns(self, me, file)
+    }
+
     fn report(&mut self, file: &str, link: Option<&str>, ip: IpAddr, reason: &str) -> Result<(), String> {
         self.keep_report(file, link, ip, reason)
     }
@@ -264,6 +276,35 @@ impl Backend for Store {
             Admin::Code { file, token } => self.set_code(&file, &token).map_or_else(failed, |code| AdminReply::Code { code }.into()),
             Admin::Owned { files } => self.owned(&files).into(),
             Admin::Team => self.team(open).into(),
+            // An operator has no account; it lists every file with `Files`.
+            Admin::Mine => failed("only someone signed in has files of their own: list them all with `Files`".into()),
+            Admin::Orgs
+            | Admin::CreateOrg { .. }
+            | Admin::OrgDetail { .. }
+            | Admin::RenameOrg { .. }
+            | Admin::Invite { .. }
+            | Admin::SetRole { .. }
+            | Admin::RemoveMember { .. }
+            | Admin::DeleteOrg { .. }
+            | Admin::Projects { .. }
+            | Admin::CreateProject { .. }
+            | Admin::UpdateProject { .. }
+            | Admin::DeleteProject { .. }
+            | Admin::MoveFile { .. }
+            | Admin::ProjectFiles { .. }
+            | Admin::OpenProjectFile { .. }
+            | Admin::FileSharing { .. }
+            | Admin::ShareWith { .. }
+            | Admin::SetGeneralAccess { .. }
+            | Admin::OpenFile { .. }
+            | Admin::SharedWithMe
+            | Admin::TransferFile { .. }
+            | Admin::Audit { .. }
+            | Admin::Groups { .. }
+            | Admin::CreateGroup { .. }
+            | Admin::SetGroupMembers { .. }
+            | Admin::DeleteGroup { .. }
+            | Admin::ShareWithGroup { .. } => failed("organizations are their members': sign in to manage one".into()),
             // The hub removes people itself (it knows who is connected); it never asks the store.
             Admin::RemovePeer { .. } => failed("removing someone from a file is done by the server's hub".into()),
             Admin::Remove { file } => {

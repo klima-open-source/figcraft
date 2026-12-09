@@ -2959,12 +2959,14 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
+ "serde",
  "serde_json",
  "tungstenite",
  "ureq",
  "wasm-bindgen",
  "web-sys",
  "web-time",
+ "webbrowser",
  "webpki-roots",
  "windows-registry",
 ]
@@ -3166,6 +3168,7 @@ dependencies = [
 name = "figcraft-server"
 version = "0.19.1"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "crc32fast",
  "ctrlc",
@@ -3177,6 +3180,7 @@ dependencies = [
  "figcraft-format",
  "figcraft-plugin",
  "log",
+ "ring",
  "rustix 1.1.6",
  "serde",
  "serde_json",

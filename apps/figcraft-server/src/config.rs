@@ -84,6 +84,15 @@ pub struct Config {
     /// Where the browser build is served for this server (`https://figcraft.example.com/app/`): the
     /// team list's browser links point there. Empty: none.
     pub web_url: String,
+    /// Accounts: the identity provider people sign in with, its issuer URL
+    /// (`https://auth.example.com`; it serves `/.well-known/oauth-authorization-server`). Empty
+    /// (the default): no accounts.
+    pub accounts_issuer: String,
+    /// What the provider's access tokens must be for (their `aud`, the OAuth `resource` the app
+    /// asks for): this server's address as registered with the provider (`https://kligma.example.com/`).
+    pub accounts_resource: String,
+    /// A scope the tokens must carry (empty: any token for the resource).
+    pub accounts_scope: String,
 }
 
 impl Default for Config {
@@ -118,6 +127,9 @@ impl Default for Config {
             team_files: String::new(),
             team_publish: false,
             web_url: String::new(),
+            accounts_issuer: String::new(),
+            accounts_resource: String::new(),
+            accounts_scope: String::new(),
         }
     }
 }
@@ -176,6 +188,9 @@ impl Config {
             team_files,
             team_publish,
             web_url,
+            accounts_issuer,
+            accounts_resource,
+            accounts_scope,
         );
         Ok(())
     }
@@ -271,6 +286,27 @@ impl Config {
         Err("`web_url` must be a web address without a query (https://figcraft.example.com/app/), at most 500 characters".into())
     }
 
+    /// The accounts' settings, when the server takes accounts.
+    pub fn accounts(&self) -> Result<Option<crate::accounts::AccountsConfig>, String> {
+        let issuer = self.accounts_issuer.trim().trim_end_matches('/');
+        let resource = self.accounts_resource.trim();
+        let scope = self.accounts_scope.trim();
+        if issuer.is_empty() && resource.is_empty() {
+            return Ok(None);
+        }
+        if issuer.is_empty() || resource.is_empty() {
+            return Err("`accounts_issuer` and `accounts_resource` go together: set both, or neither".into());
+        }
+        let url = figcraft_collab_net::http::Url::parse(issuer).map_err(|e| format!("`accounts_issuer`: {e}"))?;
+        if url.path != "/" && issuer.contains('?') {
+            return Err("`accounts_issuer` can't have a query".into());
+        }
+        if resource.len() > 500 || resource.chars().any(|c| c.is_whitespace() || c.is_control()) || scope.chars().any(|c| c.is_whitespace()) {
+            return Err("`accounts_resource` is one address of at most 500 characters, and `accounts_scope` one word".into());
+        }
+        Ok(Some(crate::accounts::AccountsConfig { issuer: issuer.to_string(), resource: resource.to_string(), scope: scope.to_string() }))
+    }
+
     /// The trusted proxy's address or range of addresses, when set.
     pub fn proxy(&self) -> Result<Option<ProxyRange>, String> {
         let Some(p) = self.trusted_proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) else { return Ok(None) };
@@ -289,6 +325,7 @@ impl Config {
         if self.team_publish && (self.open_publish || self.team()? != Some(Access::Edit)) {
             return Err("`team_publish` needs `team_files = \"edit\"` and a server that isn't open to the public (`open_publish`)".into());
         }
+        self.accounts()?;
         if !self.idle_days.is_finite() || !(0.0..=3650.0).contains(&self.idle_days) {
             return Err("`idle_days` must be from 0 to 3650".into());
         }

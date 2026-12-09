@@ -22,6 +22,8 @@ pub struct Publish {
     /// Share the file once it is there: links and join codes for others
     /// ([`Event::Shared`](figcraft_engine::live::Event::Shared)).
     pub share: bool,
+    /// An access token: publish (and share) as the person signed in (without a key).
+    pub account: Option<String>,
 }
 
 /// How an error starts when the server said no (then its reason), rather than not answering.

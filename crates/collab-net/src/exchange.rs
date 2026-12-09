@@ -179,7 +179,7 @@ fn not_published(e: &str) -> Next {
 /// Publish `job` (see the module docs): [`Event::Hosting`] (published without the key),
 /// [`Event::Published`] and, to share, [`Event::Shared`], then the join.
 pub(crate) fn publish(job: Publish) -> Next {
-    let Publish { server, key, name, doc, share } = job;
+    let Publish { server, key, name, doc, share, .. } = job;
     let upload = match requests::upload(&name, &doc) {
         Ok(r) => r,
         Err(e) => return not_published(&e),
@@ -346,7 +346,7 @@ pub(crate) fn background(job: u64, req: NetRequest) -> Option<Next> {
                 )
             }
         },
-        NetRequest::Share { server, file, owner, revoke, create } => match Endpoint::parse(&server) {
+        NetRequest::Share { server, file, owner, revoke, create, .. } => match Endpoint::parse(&server) {
             Err(e) => answer(NetReply::Share(Err(e))),
             // As the server's operator when the address carries its key, else as the file's owner.
             Ok((server, query)) => {
@@ -366,6 +366,14 @@ pub(crate) fn background(job: u64, req: NetRequest) -> Option<Next> {
                 )
             }
         },
-        NetRequest::Upload(_) | NetRequest::Web { .. } | NetRequest::Http { .. } => return None,
+        // Signing in needs the desktop app for now (the browser build would sign in through a page
+        // of its own).
+        NetRequest::Upload(_)
+        | NetRequest::Web { .. }
+        | NetRequest::Http { .. }
+        | NetRequest::Account { .. }
+        | NetRequest::SignIn { .. }
+        | NetRequest::Refresh { .. }
+        | NetRequest::Revoke { .. } => return None,
     })
 }

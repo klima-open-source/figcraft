@@ -2322,6 +2322,41 @@ only: a host stops hosting it, a guest leaves it.
   `?key=…` in `server`) → `{files: [{file, name, created, updated, people, bytes}]}`; each `file`
   goes to `collab.manageFile` with the same server and key. Home ▸ Online ▸ Files on a server… is
   the same in the app.
+- Accounts ([server.md](server.md#accounts)): on a server that takes them, `account.signIn
+  {server?}` (default: the server in Preferences) opens the identity provider's sign-in page in
+  the browser and waits for the person (up to 5 minutes) → `{signedIn: true, account: {server,
+  issuer, id, email, name, since}}`; ask the person to finish signing in there. While signed in,
+  `collab.publish` and `collab.share` to that server (without its key) make files the account owns:
+  no owner token, and `account.files {server?}` → `{server, files: [{file, name, created, updated,
+  people, bytes}]}` lists them from any computer. `account.status {server?}` → `{server, signedIn,
+  account, accounts}` (no network); `account.signOut {server?}` → `{signedIn: false, wasSignedIn,
+  revoked}`. Tokens never appear in results.
+- Organizations on a server you are signed in to ([server.md](server.md#organizations)), each
+  with `server?`: `org.list` → `{server, orgs: [{org, name, role, members, created}]}`;
+  `org.create {name}`, `org.info {org}`, `org.rename {org, name}`, `org.invite {org, email, role?
+  (owner|admin|member|guest, default member)}`, `org.setRole {org, email, role}` and `org.remove
+  {org, email}` → the organization `{org, name, role (yours), members, created, server, people:
+  [{id, email, name, role, pending, added}]}`; `org.leave {org}` and `org.delete {org}` → `{server,
+  done}`. Owners and admins manage people; only owners make or change owners and delete.
+- Projects ([server.md](server.md#projects)), each with `server?`: `project.list {org}`,
+  `project.create {org, name, access? (edit|comment|view|none; default edit)}`, `project.update
+  {org, project, name?, access?}` and `project.delete {org, project}` → `{server, projects:
+  [{project, org, name, access, yours, files, created}]}`; `project.files {org, project}` →
+  `{server, files: [...]}`; `project.moveFile {file, org?, project? (null: out)}`; `project.open
+  {file}` joins the file with the access your role gives → the session plus `access`.
+- Sharing a file with people ([server.md](server.md#sharing-a-file-with-people)), each with
+  `server?`: `sharing.info {file}`, `sharing.add {file, email, access? (edit|comment|view; default
+  edit)}`, `sharing.remove {file, email}` and `sharing.general {file, access (edit|comment|view|
+  none)}` → `{server, file, name, owner, general, yours, canShare, people: [{email, name, access,
+  pending, added}]}`; `sharing.open {file}` joins it with the most you may do → the session plus
+  `access`; `sharing.withMe` → `{server, files: [...]}`. Lowering or removing someone's access
+  disconnects them at once.
+- Groups and activity, each with `server?`: `group.list {org}`, `group.create {org, name}`,
+  `group.setMembers {org, group, emails}` and `group.delete {org, group}` → `{server, groups:
+  [{group (org/id), id, org, name, members}]}`; `sharing.addGroup {file, group, access?}` and
+  `sharing.removeGroup {file, group}` → as `sharing.info` (people rows for groups have `group` set);
+  `sharing.transfer {file, email}` → `{server, file, owner}`; `org.audit {org}` → `{server, entries:
+  [{at, by, action, file, detail}]}` (owners and admins).
 - `collab.report {reason}` (at most 500 characters) reports the file you joined on a server to its
   operator → `{sent}`; the session's message says when the server kept it, or why not (ten an hour
   per address). Servers older than this version don't take reports (`hosting` is null).

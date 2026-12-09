@@ -91,6 +91,7 @@ pub use selection::selection_colors;
 pub use selection::selection_reorder;
 pub use selection::selection_spacing;
 pub use selection::tidy;
+pub use sharing::account;
 pub use sharing::agent;
 pub use sharing::background;
 pub use sharing::branches;
@@ -98,6 +99,9 @@ pub use sharing::collab;
 pub use sharing::invite_links;
 pub use sharing::live;
 pub use sharing::online;
+pub use sharing::orgs;
+pub use sharing::people;
+pub use sharing::projects;
 pub use sharing::team;
 
 pub use batch::{BatchScope, BatchStep};
@@ -180,6 +184,8 @@ pub struct Session {
     pub background: background::Background,
     /// Session restore: the last run's session while it is on offer, online files on their way.
     pub restore: restore::State,
+    /// Access tokens for the servers you are signed in to (in memory only; [`account`]).
+    pub(crate) access_tokens: account::AccessTokens,
     /// Live agent events (comment changes), shared with the control channel's `events.poll`.
     pub events: Arc<events::EventLog>,
     /// Events recorded inside a group: (kind, document, path, data).

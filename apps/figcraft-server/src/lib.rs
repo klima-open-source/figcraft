@@ -9,6 +9,7 @@
 //! links are the access, and the server key manages files.
 
 pub mod abuse;
+pub mod accounts;
 pub mod cli;
 pub mod codes;
 pub mod config;
@@ -59,7 +60,17 @@ impl Running {
 /// Start serving `cfg.data` on `cfg.listen`. Files that can't be read are skipped and logged.
 pub fn start(cfg: &Config) -> Result<Running, String> {
     cfg.check()?;
-    let store = Store::open(&cfg.data, cfg.store())?;
+    start_with(cfg, cfg.accounts()?.map(accounts::Verifier::start))
+}
+
+/// [`start`], checking sign-ins with `accounts` (its keys fetched from the provider, or given).
+pub fn start_with(cfg: &Config, accounts: Option<accounts::Verifier>) -> Result<Running, String> {
+    cfg.check()?;
+    let mut store = Store::open(&cfg.data, cfg.store())?;
+    if let Some(v) = accounts {
+        log::info!("accounts: people sign in with {} (tokens for {})", v.config().issuer, v.config().resource);
+        store.set_accounts(v);
+    }
     for p in store.problems() {
         log::warn!("{p}");
     }
@@ -86,6 +97,8 @@ pub fn start(cfg: &Config) -> Result<Running, String> {
     Ok(Running { hosting })
 }
 
+#[cfg(test)]
+mod accounts_tests;
 #[cfg(test)]
 mod admin_budget_tests;
 #[cfg(test)]
@@ -119,13 +132,21 @@ mod library_notice_tests;
 #[cfg(test)]
 mod library_tests;
 #[cfg(test)]
+mod orgs_tests;
+#[cfg(test)]
 mod owned_tests;
 #[cfg(test)]
 mod plugin_team_library_tests;
 #[cfg(test)]
+mod projects_tests;
+#[cfg(test)]
 mod public_tests;
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod sharing_tests;
+#[cfg(test)]
+mod sign_in_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]
@@ -134,5 +155,7 @@ mod team_library_tests;
 mod team_publish_tests;
 #[cfg(test)]
 mod team_tests;
+#[cfg(test)]
+mod teams_tests;
 #[cfg(test)]
 mod test_util;

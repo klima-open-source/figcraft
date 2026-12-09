@@ -98,7 +98,12 @@ fn start_publish(s: &mut Session, cmd: &str, server: &str, p: &Value, share: boo
     check_sharable(cmd, &doc)?;
     let name = string(p, "name").map(|n| n.trim().chars().filter(|c| !c.is_control()).take(256).collect::<String>()).filter(|n| !n.is_empty());
     let me = display_name(&s.prefs);
-    let opts = PublishOptions { server: server.trim().to_string(), key, name: name.unwrap_or_else(|| doc.name.clone()), me, doc, share };
+    // Signed in to that server, and not publishing with its key: the file is yours there.
+    let account = match key {
+        None if s.signed_in(server).is_some() => Some(s.account_access(cmd, server.trim())?),
+        _ => None,
+    };
+    let opts = PublishOptions { server: server.trim().to_string(), key, name: name.unwrap_or_else(|| doc.name.clone()), me, doc, share, account };
     let (id, ()) = s.live.start(cmd, Some(server), |l, id| l.publish(id, opts).map_err(|e| bad(cmd, e)))?;
     // This tab becomes the server file's synced document once it is there.
     s.live.open(Live { id, status: Status::Connecting, doc_uid: Some(uid), tab: Some(uid), server: server.trim().to_string(), ..Live::default() });
@@ -225,11 +230,19 @@ pub(super) fn share_request(s: &Session, revoke: Vec<String>, create: bool) -> O
     }
     // The token this session got when it published the file, else the recorded one.
     let owner = published.owner.clone().or_else(|| s.online_owner(&share.server, &published.file)).unwrap_or_default();
-    Some(NetRequest::Share { server: share.server.clone(), file: published.file.clone(), owner, revoke, create })
+    Some(NetRequest::Share { server: share.server.clone(), file: published.file.clone(), owner, revoke, create, account: None })
 }
 
 /// Send `req` ([`NetRequest::Share`]): the new links, if it made any.
-pub(crate) fn share_answer(s: &mut Session, req: NetRequest) -> Result<Option<Shared>> {
+pub(crate) fn share_answer(s: &mut Session, mut req: NetRequest) -> Result<Option<Shared>> {
+    // A file without an owner token on a server you are signed in to is your account's.
+    if let NetRequest::Share { server, owner, account, .. } = &mut req
+        && owner.is_empty()
+        && !server.contains("key=")
+        && s.signed_in(server).is_some()
+    {
+        *account = Some(s.account_access("collab.share", &server.clone())?);
+    }
     match s.net(req)?.0 {
         NetReply::Share(Ok(links)) => Ok(links),
         NetReply::Share(Err(why)) => Err(EngineError::Other(why)),

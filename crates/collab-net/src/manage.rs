@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use figcraft_collab::message::{
-    self, Admin, AdminReply, ClientMsg, HostInfo, LibraryReply, LibraryReq, Manage, OpenHosting, OpenLibrary, OpenPlugins, PROTOCOL, PluginReply,
-    PluginReq, ServerMsg,
+    self, Accounts, Admin, AdminReply, ClientMsg, HostInfo, LibraryReply, LibraryReq, Manage, OpenAccount, OpenHosting, OpenLibrary, OpenPlugins,
+    PROTOCOL, PluginReply, PluginReq, ServerMsg,
 };
 use figcraft_engine::live::Shared;
 use tungstenite::{Bytes, Message, WebSocket};
@@ -79,6 +79,40 @@ pub fn hosting(
     Ok((info, replies))
 }
 
+/// Open an account connection to `server` with access token `token` (empty: only ask where people
+/// sign in): what it says about its accounts, and its replies to `requests`, in order. Fails when
+/// the server can't be reached or refuses (no accounts, a token it doesn't take). Never echoes the
+/// token.
+pub fn account(
+    server: &Endpoint,
+    token: &str,
+    requests: Vec<Admin>,
+    limits: &NetLimits,
+    timeout: Duration,
+) -> Result<(Accounts, Vec<AdminReply>), String> {
+    if !token.is_empty() && !server.secure && !server.loopback() {
+        return Err("a sign-in is only sent over wss:// (or ws:// to this machine): it would be readable on the network".into());
+    }
+    let open = OpenAccount { protocol: PROTOCOL, client_version: message::client_version(), token: token.to_string() };
+    let mut ws = connect(server, limits, timeout)?;
+    send(&mut ws, &ClientMsg::OpenAccount(open))?;
+    let info = reply(&mut ws, limits, |m| match m {
+        ServerMsg::Accounts(a) => Some(*a),
+        _ => None,
+    })
+    .map_err(|e| if e.contains("couldn't be read") { format!("{} doesn't take accounts (update the server)", server.display()) } else { e })?;
+    let mut replies = Vec::with_capacity(requests.len());
+    for r in requests {
+        send(&mut ws, &ClientMsg::Admin(r))?;
+        replies.push(reply(&mut ws, limits, |m| match m {
+            ServerMsg::Admin(r) => Some(*r),
+            _ => None,
+        })?);
+    }
+    close(ws);
+    Ok((info, replies))
+}
+
 /// Ask `invite`'s server what `lookup` stands for: which file a join code opens, or the team link
 /// of `invite.file`; the file's id and the link's token. Fails with the server's own words when it
 /// knows no such code or keeps no such file on its team list (or the address tried too many: the
@@ -96,8 +130,8 @@ pub fn resolve(invite: &Invite, lookup: &Lookup, limits: &NetLimits, timeout: Du
     Ok(answer)
 }
 
-/// Change who else gets into `file`, as whoever manages it (with the server's `key`, else with the
-/// file's `owner` token): revoke the links with the ids in `revoke` (whoever joined with them is
+/// Change who else gets into `file`, as whoever manages it (with the server's `key`, else as the
+/// person signed in with access token `account`, else with the file's `owner` token): revoke the links with the ids in `revoke` (whoever joined with them is
 /// disconnected, and their join codes stop working; one already gone is fine), then, to `create`,
 /// make a new edit link, a new view link and a new comment link and ask for their join codes: what
 /// others join with. A server older than join codes makes the links without codes, and one older
@@ -105,6 +139,7 @@ pub fn resolve(invite: &Invite, lookup: &Lookup, limits: &NetLimits, timeout: Du
 pub fn share(
     server: &Endpoint,
     key: Option<&str>,
+    account: Option<&str>,
     file: &str,
     owner: &str,
     revoke: &[String],
@@ -112,9 +147,10 @@ pub fn share(
     limits: &NetLimits,
     timeout: Duration,
 ) -> Result<Option<Shared>, String> {
-    let ask = |requests: Vec<Admin>| match key {
-        Some(key) => request(server, key, requests, limits, timeout),
-        None => hosting(server, file, owner, requests, limits, timeout).map(|(_, replies)| replies),
+    let ask = |requests: Vec<Admin>| match (key, account) {
+        (Some(key), _) => request(server, key, requests, limits, timeout),
+        (None, Some(token)) => self::account(server, token, requests, limits, timeout).map(|(_, replies)| replies),
+        (None, None) => hosting(server, file, owner, requests, limits, timeout).map(|(_, replies)| replies),
     };
     let Some(mut links) = made_links(ask(link_requests(file, revoke, create))?, create)? else { return Ok(None) };
     // The comment link on a connection of its own: a server from before comment links can't read

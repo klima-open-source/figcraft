@@ -54,11 +54,17 @@ use crate::codes::{self, Sealed};
 use crate::directory::{Directory, DirectoryConfig};
 use crate::disk::{self, ACTIONS, ASSET_ACTIONS, LIBRARY, LINKS, LOG, LOG_HEADER, META, SNAPSHOT, USAGE};
 
+mod accounts;
+mod audit;
 mod backend;
 mod files;
+mod groups;
 mod journal;
 mod library;
 mod links;
+mod orgs;
+mod projects;
+mod sharing;
 pub(crate) mod team;
 
 pub use library::library_name;
@@ -68,6 +74,7 @@ pub const KEY: &str = "server.key";
 pub const FILES: &str = "files";
 pub const BLOCKED: &str = "blocked.json";
 pub const REPORTS: &str = "reports.json";
+pub const ORGS: &str = "orgs.json";
 
 /// Most addresses blocked, and most reports kept (the oldest go first).
 const MAX_BLOCKED: usize = 100_000;
@@ -196,6 +203,17 @@ struct Meta {
     owner: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ip: Option<String>,
+    /// Published by someone signed in: who (they manage it from any computer they sign in on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account: Option<AccountOwner>,
+    /// The project it is in, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<projects::InProject>,
+    /// The people it is shared with, and what anyone signed in may do with it ([`sharing`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    people: Vec<sharing::Grant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    general: Option<Access>,
     /// When someone last opened it (seconds since 1970).
     #[serde(default)]
     opened: u64,
@@ -209,6 +227,15 @@ impl Meta {
     fn used(&self) -> u64 {
         self.created.max(self.updated).max(self.opened)
     }
+}
+
+/// The account that published a file: the identity provider's id for them, and their email
+/// address when they published it (for the operator; the id is what counts).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct AccountOwner {
+    id: String,
+    #[serde(default)]
+    email: String,
 }
 
 /// What a file's team library is ([`library_file`] holds it).
@@ -235,6 +262,13 @@ struct Link {
     /// A team link's token: the server made the link for its team list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<TeamToken>,
+    /// A project link's token: the server made the link for the members of the file's project
+    /// ([`projects`]) and hands it out to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<TeamToken>,
+    /// A personal link: whose it is ([`sharing`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    person: Option<sharing::Personal>,
 }
 
 /// A team link's token, kept so the team list can hand it out; never shown in debug output.
@@ -395,6 +429,10 @@ pub struct Store {
     cut_short: Vec<String>,
     /// The free space last seen on the data directory's disk, and when.
     free: Option<(Instant, Option<u64>)>,
+    /// Checks sign-ins, when the server takes accounts.
+    accounts: Option<crate::accounts::Verifier>,
+    /// The organizations (`orgs.json`).
+    orgs: Vec<orgs::Org>,
     _lock: File,
 }
 
@@ -501,7 +539,7 @@ impl Store {
     /// `None` when someone else holds the directory.
     pub fn try_open(root: &Path, cfg: StoreConfig) -> Result<Option<Store>, String> {
         let Some(lock) = lock(root)? else { return Ok(None) };
-        for name in [KEY, BLOCKED, REPORTS] {
+        for name in [KEY, BLOCKED, REPORTS, ORGS] {
             let _ = fs::remove_file(disk::temp_of(&root.join(name)));
         }
         let key = load_key(root)?;
@@ -529,6 +567,8 @@ impl Store {
             compactions: 0,
             cut_short: Vec::new(),
             free: None,
+            accounts: None,
+            orgs: Vec::new(),
             _lock: lock,
         };
         for problem in startup_problems {
@@ -537,6 +577,7 @@ impl Store {
         store.scan(&dir);
         store.blocked = store.read_list::<String>(BLOCKED).iter().filter_map(|s| s.parse().ok()).map(ip_key).collect();
         store.reports = store.read_list(REPORTS);
+        store.load_orgs();
         Ok(Some(store))
     }
 
@@ -699,5 +740,18 @@ fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), Strin
 /// A new link and its token.
 fn new_link(access: Access, label: &str, created: u64) -> Result<(Link, String), String> {
     let token = token::secret()?;
-    Ok((Link { id: token::file_id()?, access, label: label.to_string(), created, hash: hash(&token), code: None, team: None }, token))
+    Ok((
+        Link {
+            id: token::file_id()?,
+            access,
+            label: label.to_string(),
+            created,
+            hash: hash(&token),
+            code: None,
+            team: None,
+            project: None,
+            person: None,
+        },
+        token,
+    ))
 }

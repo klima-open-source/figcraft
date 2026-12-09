@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use figcraft_collab::code;
-use figcraft_collab::message::{Access, Admin, AdminReply, ClientMsg, LibraryReply, LibraryReq, PluginReply, PluginReq};
+use figcraft_collab::message::{Access, Accounts, Admin, AdminReply, ClientMsg, LibraryReply, LibraryReq, PluginReply, PluginReq};
 use figcraft_engine::live::{
     Bind, Event, HostInfo, HostOptions, HttpResponse, LiveLink, NO_SESSION, NetReply, NetRequest, PageInfo, Presence, PublishOptions, Published,
-    Resume, Role, SessionId, SessionInfo, Shared, WayIn, WebPage,
+    Resume, Role, SessionId, SessionInfo, Shared, Tokens, WayIn, WebPage,
 };
 
 use crate::guest::{Guest, GuestConfig, Publish, upload_file};
@@ -56,13 +56,30 @@ pub struct NetLink {
     /// Wakes the UI: also once background library requests are done, so what waited for them
     /// (fetches a library notice asked for) goes at once, though the last request said nothing.
     wake: Waker,
+    /// Opens the identity provider's sign-in page.
+    browser: crate::oauth::Browser,
 }
 
 impl NetLink {
     /// `wake` is called (from network threads) whenever something arrives for the UI.
     pub fn new(wake: Waker) -> Self {
         let libraries = Inbox::new(wake.clone());
-        Self { limits: NetLimits::default(), sessions: Sessions::new(wake.clone()), guest: |c| c, libraries, fetching: Arc::default(), wake }
+        Self {
+            limits: NetLimits::default(),
+            sessions: Sessions::new(wake.clone()),
+            guest: |c| c,
+            libraries,
+            fetching: Arc::default(),
+            wake,
+            browser: crate::oauth::system_browser(),
+        }
+    }
+
+    /// With sign-in pages opened by `browser` instead of the system's browser (tests play the
+    /// person and the provider).
+    pub fn with_browser(mut self, browser: crate::oauth::Browser) -> Self {
+        self.browser = browser;
+        self
     }
 
     /// With other transport limits.
@@ -257,7 +274,10 @@ impl LiveLink for NetLink {
         // Until the upload is done the invite names only the server.
         let cfg = self.guest_config(Invite { server: server.clone(), file: String::new(), token: String::new() }, None, &o.me);
         let inbox = self.sessions.inbox();
-        let job = Publish { server, key, name: o.name, doc: o.doc, share: o.share };
+        if o.account.is_some() && !server.secure && !server.loopback() {
+            return Err("a sign-in is only sent over wss:// (or ws:// to this machine): it would be readable on the network".into());
+        }
+        let job = Publish { server, key, name: o.name, doc: o.doc, share: o.share, account: o.account };
         let guest = Guest::publish(job, cfg, inbox.clone()).map_err(|e| format!("can't start the connection: {e}"))?;
         self.started(session, Active::Guest(guest), inbox);
         Ok(())
@@ -280,7 +300,27 @@ impl LiveLink for NetLink {
     }
 
     fn share(&mut self, server: &str, file: &str, owner: &str, revoke: &[String], create: bool) -> Result<Option<Shared>, String> {
-        share(server, file, owner, revoke, create, &self.limits)
+        share(server, file, owner, None, revoke, create, &self.limits)
+    }
+
+    fn share_as_account(&mut self, server: &str, token: &str, file: &str, revoke: &[String], create: bool) -> Result<Option<Shared>, String> {
+        share(server, file, "", Some(token), revoke, create, &self.limits)
+    }
+
+    fn account(&mut self, server: &str, token: &str, req: Option<Admin>) -> Result<(Accounts, Option<AdminReply>), String> {
+        account(server, token, req, &self.limits)
+    }
+
+    fn sign_in(&mut self, issuer: &str, resource: &str, client_id: &str) -> Result<Tokens, String> {
+        crate::oauth::sign_in(issuer, resource, client_id, &self.browser)
+    }
+
+    fn refresh(&mut self, issuer: &str, resource: &str, client_id: &str, refresh: &str) -> Result<Tokens, String> {
+        crate::oauth::refresh(issuer, resource, client_id, refresh)
+    }
+
+    fn revoke(&mut self, issuer: &str, client_id: &str, refresh: &str) -> Result<(), String> {
+        crate::oauth::revoke(issuer, client_id, refresh)
     }
 
     fn web(&mut self, url: &str) -> Result<WebPage, String> {
@@ -292,7 +332,7 @@ impl LiveLink for NetLink {
     }
 
     fn background(&mut self, job: u64, req: NetRequest) -> bool {
-        let (inbox, limits) = (self.libraries.clone(), self.limits);
+        let (inbox, limits, browser) = (self.libraries.clone(), self.limits, self.browser.clone());
         let (failed, failure) = (inbox.clone(), req.failure());
         let spawned = std::thread::Builder::new().name("server-request".into()).spawn(move || {
             let reply = match req {
@@ -300,7 +340,17 @@ impl LiveLink for NetLink {
                 NetRequest::Library { link, req } => NetReply::Library(manage::library(&link, req, &limits, CONNECT)),
                 NetRequest::Upload(o) => NetReply::Upload(upload(o, &limits)),
                 NetRequest::Hosting { server, file, owner, req } => NetReply::Hosting(hosting(&server, &file, &owner, req, &limits)),
-                NetRequest::Share { server, file, owner, revoke, create } => NetReply::Share(share(&server, &file, &owner, &revoke, create, &limits)),
+                NetRequest::Share { server, file, owner, revoke, create, account } => {
+                    NetReply::Share(share(&server, &file, &owner, account.as_deref(), &revoke, create, &limits))
+                }
+                NetRequest::Account { server, token, req } => NetReply::Account(account(&server, &token, req, &limits)),
+                NetRequest::SignIn { issuer, resource, client_id } => {
+                    NetReply::Tokens(crate::oauth::sign_in(&issuer, &resource, &client_id, &browser))
+                }
+                NetRequest::Refresh { issuer, resource, client_id, refresh } => {
+                    NetReply::Tokens(crate::oauth::refresh(&issuer, &resource, &client_id, &refresh))
+                }
+                NetRequest::Revoke { issuer, client_id, refresh } => NetReply::Revoked(crate::oauth::revoke(&issuer, &client_id, &refresh)),
                 NetRequest::Web { url } => NetReply::Web(crate::fetch::web(&url)),
                 NetRequest::Http { url, method } => NetReply::Http(crate::fetch::http(&url, &method)),
             };
@@ -398,7 +448,7 @@ fn upload(o: PublishOptions, limits: &NetLimits) -> Result<Published, String> {
     let key = requests::server_key(o.key, query)
         .ok_or("the server address needs the server's key (ws://host:port/?key=…; `figcraft-server key` prints it)")?;
     requests::key_over_tls(&server, Some(&key))?;
-    upload_file(&server, Some(&key), &o.name, &o.doc, limits, CONNECT).map(|(_, published, _)| published)
+    upload_file(&server, Some(&key), None, &o.name, &o.doc, limits, CONNECT).map(|(_, published, _)| published)
 }
 
 /// What the server at `server` says about its hosting, and its answer to `req` about `file` with
@@ -416,13 +466,28 @@ fn hosting(server: &str, file: &str, owner: &str, req: Option<Admin>, limits: &N
     Ok((info, requests::hosted(&endpoint, replies.into_iter().next())))
 }
 
+/// See [`LiveLink::account`].
+fn account(server: &str, token: &str, req: Option<Admin>, limits: &NetLimits) -> Result<(Accounts, Option<AdminReply>), String> {
+    let (endpoint, _) = Endpoint::parse(server)?;
+    let (info, replies) = manage::account(&endpoint, token, req.into_iter().collect(), limits, CONNECT)?;
+    Ok((info, replies.into_iter().next()))
+}
+
 /// See [`LiveLink::share`]: as the server's operator when the address carries its key, else as
 /// the file's owner.
-fn share(server: &str, file: &str, owner: &str, revoke: &[String], create: bool, limits: &NetLimits) -> Result<Option<Shared>, String> {
+fn share(
+    server: &str,
+    file: &str,
+    owner: &str,
+    account: Option<&str>,
+    revoke: &[String],
+    create: bool,
+    limits: &NetLimits,
+) -> Result<Option<Shared>, String> {
     let (endpoint, query) = Endpoint::parse(server)?;
     let key = requests::server_key(None, query);
     requests::key_over_tls(&endpoint, key.as_deref())?;
-    manage::share(&endpoint, key.as_deref(), file, owner, revoke, create, limits, CONNECT)
+    manage::share(&endpoint, key.as_deref(), account, file, owner, revoke, create, limits, CONNECT)
 }
 
 /// One request to the plugin directory at `server` (its key in the address's query, if any).

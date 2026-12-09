@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::limits::Admission;
-use super::{Access, Admin, AdminReply, ClientMsg, HostInfo, IpAddr, LibraryReply, LibraryReq, PluginReply, PluginReq, Server};
+use super::{Access, Account, Admin, AdminReply, ClientMsg, HostInfo, IpAddr, LibraryReply, LibraryReq, PluginReply, PluginReq, Server, message};
 
 /// An admin request's reply, and what the hub must do about connections it affects.
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +132,23 @@ pub trait Backend: Send + 'static {
     /// was opened with.
     fn hosted(&mut self, _ip: IpAddr, _owns: Option<&str>, _req: Admin, _open: &dyn Fn(&str) -> Option<OpenFile>) -> Handled {
         AdminReply::Failed { reason: "nothing to manage here".into() }.into()
+    }
+
+    /// An account connection from `ip`: with an access token, who it is (checked against the
+    /// server's identity provider; never log the token), else only where people sign in; or why the
+    /// connection is refused (the server takes no accounts, the token isn't valid).
+    fn open_account(&mut self, _ip: IpAddr, _token: &str) -> Result<message::Accounts, String> {
+        Err("this server doesn't take accounts".into())
+    }
+
+    /// A request on an account connection from `ip`, signed in as `me`.
+    fn account(&mut self, _ip: IpAddr, _me: &Account, _req: Admin, _open: &dyn Fn(&str) -> Option<OpenFile>) -> Handled {
+        AdminReply::Failed { reason: "this server doesn't take accounts".into() }.into()
+    }
+
+    /// Whether `me` owns `file` (published it signed in), so may manage it.
+    fn account_owns(&mut self, _me: &Account, _file: &str) -> bool {
+        false
     }
 
     /// Someone in `file` (joined with `link`, from `ip`) reports it to the operator.

@@ -128,6 +128,10 @@ pub struct Prefs {
     /// [`online`]), most recently opened first, at most [`online::MAX_ONLINE_FILES`].
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "online::read")]
     pub online_files: Vec<online::OnlineFile>,
+    /// Who you are signed in as on each server, with the provider's refresh token (a password:
+    /// see [`crate::account`]), most recent first, at most [`crate::account::MAX_ACCOUNTS`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<crate::account::SignedIn>,
     /// The Getting started tips on the home screen were closed (Help ▸ Getting started shows them
     /// again).
     pub getting_started_dismissed: bool,
@@ -277,6 +281,7 @@ impl Default for Prefs {
             session: Default::default(),
             file_views: Vec::new(),
             online_files: Vec::new(),
+            accounts: Vec::new(),
             getting_started_dismissed: false,
             link_notice_skipped: false,
             home_views: BTreeMap::new(),

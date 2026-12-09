@@ -6,8 +6,10 @@ to it stays there when everyone has left; people open it with a **share link** t
 restart (or a crash) loses nothing that was confirmed, and apps reconnect where they were. It is
 headless, native only (no web build), and runs on the same platforms as the desktop app.
 
-There are no user accounts yet: a share link is the access to one file, and the **server key**
-manages files (publishing, links, removal). Accounts and per-person permissions come later. A file
+A share link is the access to one file, and the **server key** manages files (publishing, links,
+removal). A server can also take **accounts** from an identity provider its operator names: people
+sign in, and what they publish is theirs from any computer (see [Accounts](#accounts)).
+Organizations, projects and per-person permissions build on them later. A file
 can also hold a **team library** that other files use through one of its links (see
 [Team libraries](#team-libraries)), and the server can keep a **plugin directory** for the team (see
 [Plugin directory](#plugin-directory)). A server can also be **open to the public**: anyone
@@ -238,6 +240,130 @@ page opens on **Home ▸ Online**, and every file made or opened there goes to t
   file it keeps. Apps of any version publish there.
 - **Turning it off** stops publishing without the key at once; files already published that way
   stay on the list while `team_files` is on.
+
+## Accounts
+
+With `accounts_issuer` and `accounts_resource` set, people **sign in** with the identity provider
+the operator names (an OAuth 2.1 authorization server, such as a company's single sign-on), and the
+server knows who they are:
+
+```toml
+accounts_issuer = "https://auth.example.com"      # serves /.well-known/oauth-authorization-server
+accounts_resource = "https://kligma.example.com/"  # what the tokens are for (their aud)
+accounts_scope = "kligma"                          # optional: a scope the tokens must carry
+```
+
+- **In the app.** **Preferences ▸ Account ▸ Sign in…** (beside the server for online sharing) asks
+  the server where people sign in, opens the provider's page in the browser and waits there for you
+  (five minutes at most). The app registers itself with the provider the first time (dynamic client
+  registration, as a public client), comes back on a port of its own on 127.0.0.1 with a PKCE-checked
+  code (RFC 8252), and keeps the refresh token with your preferences on this computer. Scripts and
+  agents use `account.signIn`, `account.status`, `account.files` and `account.signOut`
+  ([MCP](mcp.md)).
+- **What it changes.** A file you publish (or share with a code) while signed in, without the
+  server key, is **yours**: no owner token is handed out, and `account.files` lists it from any
+  computer you sign in on, where you manage it (links, codes, renaming, removal) as its owner.
+  Someone else's account can't. Files published with the key or an owner token work as before.
+- **What the server checks.** Each account connection carries an access token: an RS256 JWT signed
+  by one of the provider's keys, issued by `accounts_issuer`, for `accounts_resource` (compared
+  without a trailing slash), unexpired (a minute of slack) and with `accounts_scope` when set.
+  The keys come from the provider's `jwks_uri`, fetched in the background at startup, every hour,
+  and at most once a minute when a token names a key the server doesn't know (a rotation). Nothing
+  is asked of the provider per connection. Tokens are never logged or kept: the file's `meta.json`
+  records only the provider's id for the person (`sub`) and their email address then.
+- **At the provider.** Register the server as a resource (its `accounts_resource`) and allow
+  loopback redirects for native apps. With Unergy's `authentication-system` that is
+  `OAUTH_RESOURCES=…,https://kligma.example.com/=kligma`.
+- **Logs.** `event=signed_in ip=… account=<sub>` and `event=published … by=account account=<sub>`.
+
+### Organizations
+
+People signed in make **organizations** and invite others by email address, each with a role:
+
+| Role | May |
+|---|---|
+| Owner | everything, deleting the organization too |
+| Admin | rename it, invite, change roles and remove people, but not change or remove an owner, nor make one |
+| Member, Guest | see the organization and who is in it; leave it |
+
+- An invitation waits for its person: the first time someone signed in with that address (as the
+  identity provider verified it) lists their organizations, the membership is theirs, tied to their
+  account from then on. Addresses are compared in lower case.
+- An organization always keeps an owner: the last one can't leave or step down until someone else
+  is one (or deletes it).
+- In the app: **Preferences ▸ Account ▸ Organizations…**. Scripts and agents: `org.list`,
+  `org.create`, `org.info`, `org.rename`, `org.invite`, `org.setRole`, `org.remove`, `org.leave`,
+  `org.delete` ([MCP](mcp.md)).
+- Kept in `orgs.json` in the data directory (written whole, atomically; back it up with the rest).
+  At most 50 organizations owned per account, 1,000 members each, 10,000 on a server. Logs:
+  `event=org_created|org_invited|org_removed|org_deleted org=… account=…`.
+- Projects group an organization's files (below); roles on a single file come next.
+
+### Projects
+
+A **project** belongs to an organization and says what its members may do with its files: edit,
+comment, view or nothing. The organization's owners and admins always edit; guests see no projects.
+
+- Whoever is in the organization (not a guest) makes projects; the organization's owners and
+  admins, and whoever made a project, rename it, change its access or delete it (its files leave
+  it and stay their owners').
+- A file you published signed in goes into a project of an organization you are a member of
+  (`project.moveFile`, or **Organizations… ▸ Add one of your files**); the organization's admins
+  move any file in or out too.
+- Members open a project's file (`project.open`, **Open**) with a **project link** the server makes
+  for the access their role gives (`Project (edit)`, `Project (view)` … in `figcraft-server links
+  list`; its token kept readable in `links.json` so it can be handed out, like a team link). When the
+  file leaves the project, the project is deleted, the organization is deleted or the project's
+  access changes, those links are revoked and whoever joined with them is disconnected.
+- Kept with the organization in `orgs.json` (at most 500 projects each); a file's project is in its
+  `meta.json`. Logs: `event=project_created|project_deleted|file_moved|project_link`.
+- People open a project's file with their personal link (below), so leaving the organization, being
+  made a guest or the project's access changing takes it away from them at once.
+
+### Sharing a file with people
+
+A file published signed in can be shared like a document: with **people** by email address, each
+able to edit, comment or view, and with **everyone signed in** to the server (general access:
+restricted by default). With `auth.unergy.io` as the provider, "everyone signed in" means everyone
+at the company.
+
+- Its owner and its editors share it (`sharing.add`, `sharing.remove`, `sharing.general`, or
+  **Organizations… ▸ Share…**). Someone shared with is matched by their verified email address the
+  first time they open it, and the file is listed for them under **Shared with you**
+  (`sharing.withMe`).
+- What a person may do with a file is the most any source gives them: owning it (edit), what it is
+  shared with them, its project's access for their role, the general access. They open it
+  (`sharing.open`, `project.open`) with a **personal link**: one per person per file, for that
+  access (`Personal (view)` … in `figcraft-server links list`, its token kept readable so it can be
+  handed to them again).
+- After every change that may take access away (a person removed or lowered, the general access, the
+  file's project or the project's access, someone's role or membership in the organization), every
+  personal link of the files concerned is checked again: one whose person no longer has its access
+  is revoked and whoever joined with it is disconnected at once (they open the file again with what
+  they have now, if anything). Logs: `event=file_shared`, `event=access_revoked`.
+- Share links and join codes keep working beside this: anyone with one gets in as before. Stop
+  sharing them (Share ▸ Stop sharing) to leave only people and projects.
+- Kept in the file's `meta.json` (`people`, `general`; at most 500 people per file).
+
+### Groups, transfers and activity
+
+- **Groups**: an organization's owners and admins make named groups of its people, by email
+  address (`group.create`, `group.setMembers`, `group.delete`; **Organizations… ▸ Groups**). A file
+  shared with a group (`sharing.addGroup`, **Share with a group**) gives everyone in it, while they
+  are in it and in the organization, that access; taken out (or the group deleted) they lose it at
+  once, like any other change. At most 200 groups per organization, 1,000 people each.
+- **Transfer**: a file's owner gives it to someone else signed in with an email address the server
+  has seen (`sharing.transfer`, **Transfer ownership**); the old owner keeps editing it, and it
+  moves to the new owner's files.
+- **Activity**: every change made signed in (invitations, roles, projects, moves, sharing,
+  transfers, groups, renames, removals) is appended to `audit.jsonl` in the data directory, one JSON
+  line each (who, when, what, its organization and file; never a token or a document). An
+  organization's owners and admins read its last 500 entries (`org.audit`, **Activity**). The
+  file only grows: rotate it like a log (move it aside while the server runs; a new one starts),
+  and back it up with the rest.
+- **Upgrade note.** Accounts need a server and apps of this version or newer: an older server
+  refuses the account connection (the app says it doesn't take accounts), and an older app never
+  opens one. No data migration; without the two settings nothing changes.
 
 ## Joining
 
