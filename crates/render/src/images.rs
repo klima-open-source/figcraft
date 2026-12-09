@@ -175,6 +175,20 @@ fn fkey(f: &ImageFilters) -> [i32; 7] {
     [q(f.exposure), q(f.contrast), q(f.saturation), q(f.temperature), q(f.tint), q(f.highlights), q(f.shadows)]
 }
 
+/// A square PNG `side` pixels wide made from encoded image bytes: the middle square of the image,
+/// scaled to fit (a profile picture). Decoded at most four times `side` wide first, so a large
+/// photo is shrunk in two steps and stays smooth. `None` when the bytes aren't an image.
+pub fn square_png(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
+    let (src, _) = decode_within(bytes, ColorProfile::Srgb, side.saturating_mul(4).max(1), MAX_DECODED_BYTES)?;
+    let edge = src.width().min(src.height()) as f32;
+    let (ox, oy) = ((src.width() as f32 - edge) / 2.0, (src.height() as f32 - edge) / 2.0);
+    let k = side as f32 / edge;
+    let mut out = Pixmap::new(side, side)?;
+    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+    out.draw_pixmap(0, 0, src.as_ref(), &paint, tiny_skia::Transform::from_translate(-ox, -oy).post_scale(k, k), None);
+    crate::encode_png(&out).ok()
+}
+
 /// Decode encoded image bytes into a premultiplied sRGB pixmap (scaled down to 16k per side).
 pub fn decode(bytes: &[u8]) -> Option<Pixmap> {
     decode_in(bytes, ColorProfile::Srgb).map(|(p, _)| p)

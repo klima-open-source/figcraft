@@ -13,6 +13,8 @@
 
 use std::collections::BTreeMap;
 
+use base64::Engine as _;
+
 use figcraft_collab::message::{Accounts, Admin, AdminReply, FileInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -238,8 +240,41 @@ fn files(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
+/// The side of the picture `account.setPhoto` keeps, in pixels.
+pub const PHOTO_SIDE: u32 = 128;
+/// The largest picture file `account.setPhoto` reads.
+const MAX_PHOTO_FILE: u64 = 32 << 20;
+
+/// Set your picture from an image file (`path`) or its bytes (`data`, base64), or take it away
+/// (`clear`). The middle square of the image is kept, [`PHOTO_SIDE`] pixels wide.
+fn set_photo(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "account.setPhoto";
+    if p.get("clear").and_then(Value::as_bool) == Some(true) {
+        s.prefs.profile_photo.clear();
+        s.prefs_unsaved = true;
+        return Ok(json!({"photo": false}));
+    }
+    let bytes = match (string(p, "path"), string(p, "data")) {
+        (Some(path), _) => crate::file_access::read_capped(&path, MAX_PHOTO_FILE)?,
+        (None, Some(data)) => base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|_| bad(CMD, "`data` isn't base64"))?,
+        (None, None) => return Err(bad(CMD, "give `path` (an image file) or `data` (its bytes, base64), or `clear: true`")),
+    };
+    let png = figcraft_render::images::square_png(&bytes, PHOTO_SIDE)
+        .ok_or_else(|| bad(CMD, "that isn't an image Kligma can read (PNG, JPEG, WebP, GIF…)"))?;
+    s.prefs.profile_photo = base64::engine::general_purpose::STANDARD.encode(png);
+    s.prefs_unsaved = true;
+    Ok(json!({"photo": true, "side": PHOTO_SIDE}))
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
+        spec!(
+            "account.setPhoto",
+            "Set profile photo",
+            "{path? (an image file) | data? (its bytes, base64) | clear? true} → {photo (whether one is set), side?}: your picture on this computer, the middle square of the image at 128 × 128; clear takes it away (your initials show)",
+            false,
+            set_photo
+        ),
         spec!(
             "account.signIn",
             "Sign in",

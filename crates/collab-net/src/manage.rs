@@ -100,7 +100,16 @@ pub fn account(
         ServerMsg::Accounts(a) => Some(*a),
         _ => None,
     })
-    .map_err(|e| if e.contains("couldn't be read") { format!("{} doesn't take accounts (update the server)", server.display()) } else { e })?;
+    .map_err(|e| {
+        if e.contains("couldn't be read") {
+            format!(
+                "{} doesn't let you sign in: it has no accounts. Choose a server that does in Preferences › Server for online sharing",
+                server.display()
+            )
+        } else {
+            e
+        }
+    })?;
     let mut replies = Vec::with_capacity(requests.len());
     for r in requests {
         send(&mut ws, &ClientMsg::Admin(r))?;

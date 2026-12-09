@@ -696,6 +696,8 @@ mod plugin_team_libraries_tests;
 #[cfg(test)]
 pub(crate) mod plugins_tests;
 #[cfg(test)]
+mod profile_photo_tests;
+#[cfg(test)]
 mod progressive_blur_tests;
 #[cfg(test)]
 mod prop_order_tests;

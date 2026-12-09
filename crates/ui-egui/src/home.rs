@@ -16,6 +16,7 @@ use crate::i18n::{tr, tr_noop};
 use crate::icons::{self, Icon};
 use crate::theme::{ACCENT, Tokens, regular, semibold};
 use crate::widgets;
+pub mod account;
 pub mod home_recents;
 pub mod online;
 pub mod org_admin;
@@ -274,10 +275,13 @@ fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, left: Rect) {
         }
         y += 34.0;
     }
-    let pref_y = (left.max.y - 44.0).max(y + 12.0);
-    if pref_y > y + 12.0 {
-        ui.painter().line_segment([pos2(left.min.x + 12.0, pref_y - 6.0), pos2(left.max.x - 12.0, pref_y - 6.0)], Stroke::new(1.0, t.border));
+    // Your account, then Preferences, at the foot.
+    let foot = (left.max.y - 44.0 - account::HEIGHT - 8.0).max(y + 12.0);
+    if foot > y + 12.0 {
+        ui.painter().line_segment([pos2(left.min.x + 12.0, foot - 6.0), pos2(left.max.x - 12.0, foot - 6.0)], Stroke::new(1.0, t.border));
     }
+    account::block(app, ui, t, Rect::from_min_size(pos2(left.min.x + 8.0, foot), vec2(SIDEBAR - 16.0, account::HEIGHT)));
+    let pref_y = foot + account::HEIGHT + 8.0;
     let r = Rect::from_min_size(pos2(left.min.x + 8.0, pref_y), vec2(SIDEBAR - 16.0, 32.0));
     let mut resp = ui.interact(r, ui.scope_id().with("home_preferences"), Sense::click());
     let current = app.ui.preferences;
