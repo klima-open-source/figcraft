@@ -1,7 +1,7 @@
 {
   "id": "figcraft",
-  "name": "FigCraft",
-  "upgradeCode": "7F8B9827-D065-41B7-A514-2A454B21F484",
+  "name": "Kligma",
+  "upgradeCode": "ACB1E95F-2CD6-43A1-B1DD-36E4AC181D49",
   "sources": [
     "figcraft.wxs"
   ],
@@ -21,69 +21,69 @@
   "registry": [
     [
       "-1",
-      "Software\\Classes\\Figcraft.Image\\shell\\open\\command",
+      "Software\\Classes\\Kligma.Image\\shell\\open\\command",
       "",
       "\"[#FigcraftExe]\" \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\.svg\\OpenWithProgids",
-      "Figcraft.Image",
+      "Kligma.Image",
       ""
     ],
     [
       "-1",
       "Software\\Classes\\.png\\OpenWithProgids",
-      "Figcraft.Image",
+      "Kligma.Image",
       ""
     ],
     [
       "-1",
       "Software\\Classes\\.jpg\\OpenWithProgids",
-      "Figcraft.Image",
+      "Kligma.Image",
       ""
     ],
     [
       "-1",
       "Software\\Classes\\.jpeg\\OpenWithProgids",
-      "Figcraft.Image",
+      "Kligma.Image",
       ""
     ],
     [
       "-1",
-      "Software\\Classes\\Figcraft.Sketch\\shell\\open\\command",
+      "Software\\Classes\\Kligma.Sketch\\shell\\open\\command",
       "",
       "\"[#FigcraftExe]\" \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\.sketch\\OpenWithProgids",
-      "Figcraft.Sketch",
+      "Kligma.Sketch",
       ""
     ],
     [
       "-1",
-      "Software\\Classes\\Figcraft.Design\\shell\\open\\command",
+      "Software\\Classes\\Kligma.Design\\shell\\open\\command",
       "",
       "\"[#FigcraftExe]\" \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\.fig\\OpenWithProgids",
-      "Figcraft.Design",
+      "Kligma.Design",
       ""
     ],
     [
       "-1",
       "Software\\Classes\\.jam\\OpenWithProgids",
-      "Figcraft.Design",
+      "Kligma.Design",
       ""
     ],
     [
       "-1",
       "Software\\Classes\\Applications\\figcraft.exe",
       "FriendlyAppName",
-      "FigCraft"
+      "Kligma"
     ],
     [
       "-1",
@@ -147,7 +147,7 @@
     ],
     [
       "-1",
-      "Software\\FigCraft",
+      "Software\\Kligma",
       "InstallDir",
       "[INSTALLFOLDER]"
     ]

@@ -67,12 +67,14 @@ fn extra_forbidden_roots(env: &impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf
     #[cfg(target_os = "windows")]
     {
         let mut roots = Vec::new();
-        // The MSI's per-user folder (figcraft.wxs installs under ArtCraft).
+        // The MSI's per-user folder (figcraft.wxs installs Kligma under ArtCraft; FigCraft's stays fenced).
         if let Some(local) = non_empty_abs(env, "LOCALAPPDATA") {
+            roots.push(local.join("Programs").join("ArtCraft").join("Kligma"));
             roots.push(local.join("Programs").join("ArtCraft").join("FigCraft"));
         }
         for key in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
             if let Some(base) = non_empty_abs(env, key) {
+                roots.push(base.join("ArtCraft").join("Kligma"));
                 roots.push(base.join("ArtCraft").join("FigCraft"));
             }
         }
@@ -233,6 +235,8 @@ mod tests {
         .collect();
         let spec = spec_with(|k| env.get(k).cloned());
         for expected in [
+            r"C:\Users\tester\AppData\Local\Programs\ArtCraft\Kligma",
+            r"C:\Program Files\ArtCraft\Kligma",
             r"C:\Users\tester\AppData\Local\Programs\ArtCraft\FigCraft",
             r"C:\Program Files\ArtCraft\FigCraft",
             r"C:\Program Files (x86)\ArtCraft\FigCraft",

@@ -15,8 +15,8 @@ foreach ($bad in @('', '0.18.1', '../other', '0.18.1/elsewhere')) {
   try { Get-NightlyArchiveSpec $bad 'x64' | Out-Null } catch { $refused = $true }
   Assert $refused 'unsafe artifact version was accepted'
 }
-Assert-NightlyFlavor 'FigCraft Nightly' 'FigCraft 0.18.1-nightly.20261124.17.1.gabcdef012345 (nightly-v1)' '0.18.1-nightly.20261124.17.1.gabcdef012345'
-foreach ($pair in @(@('FigCraft', 'FigCraft 0.18.1 (nightly-v1)'), @('FigCraft Nightly', 'FigCraft 0.18.1'))) {
+Assert-NightlyFlavor 'Kligma Nightly' 'Kligma 0.18.1-nightly.20261124.17.1.gabcdef012345 (nightly-v1)' '0.18.1-nightly.20261124.17.1.gabcdef012345'
+foreach ($pair in @(@('Kligma', 'Kligma 0.18.1 (nightly-v1)'), @('Kligma Nightly', 'Kligma 0.18.1'), @('FigCraft Nightly', 'FigCraft 0.18.1-nightly.20261124.17.1.gabcdef012345 (nightly-v1)'))) {
   $refused = $false
   try { Assert-NightlyFlavor $pair[0] $pair[1] '0.18.1-nightly.20261124.17.1.gabcdef012345' } catch { $refused = $true }
   Assert $refused 'stable or mismatched build flavor was accepted'
