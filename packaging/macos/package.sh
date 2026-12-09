@@ -90,7 +90,21 @@ sign() {
   [[ "$IDENTITY" = "-" ]] && ts=(--timestamp=none)
   local kc=()
   [[ -n "${MACOS_KEYCHAIN:-}" ]] && kc=(--keychain "$MACOS_KEYCHAIN")
-  codesign --force --sign "$IDENTITY" ${kc[@]+"${kc[@]}"} "${ts[@]}" "$@"
+  if [[ "$IDENTITY" = "-" ]]; then
+    codesign --force --sign "$IDENTITY" ${kc[@]+"${kc[@]}"} "${ts[@]}" "$@"
+    return
+  fi
+  # Apple's timestamp service fails now and then: codesign then exits with "A timestamp was
+  # expected but was not found" (or leaves the file unsigned). Sign again until the signature
+  # holds a timestamp, a few times.
+  retry signed_with_timestamp ${kc[@]+"${kc[@]}"} "${ts[@]}" "$@"
+}
+
+# Sign with the real identity (`$@` = codesign options, then the file last) and check the
+# signature it left: valid and timestamped.
+signed_with_timestamp() {
+  codesign --force --sign "$IDENTITY" "$@" && codesign --verify --strict "${@: -1}" &&
+    codesign -dv "${@: -1}" 2>&1 | grep -q '^Timestamp='
 }
 
 notarize() {
