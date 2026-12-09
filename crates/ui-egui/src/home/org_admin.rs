@@ -31,19 +31,26 @@ pub struct OrgCheck {
     asked: Option<(String, String)>,
     /// True when the answer has an organization you own or administer.
     pub manages: bool,
+    /// True when it has one whose projects you see (any role but guest): Projects shows.
+    pub member: bool,
 }
 
 impl OrgCheck {
     /// The check already answered for `email` on `server` (tests: no server to ask).
     #[cfg(test)]
     pub(crate) fn answered(server: &str, email: &str, manages: bool) -> Self {
-        OrgCheck { asked: Some((server.to_string(), email.to_string())), manages }
+        OrgCheck { asked: Some((server.to_string(), email.to_string())), manages, member: true }
     }
 }
 
 /// Whether `orgs` (`org.list`'s) has one whose owner or admin you are.
 pub(crate) fn manages_one(orgs: &Value) -> bool {
     orgs["orgs"].as_array().into_iter().flatten().any(|o| matches!(o["role"].as_str().and_then(Role::parse), Some(Role::Owner | Role::Admin)))
+}
+
+/// Whether `orgs` has one whose projects you see: any role but guest.
+pub(crate) fn member_of_one(orgs: &Value) -> bool {
+    orgs["orgs"].as_array().into_iter().flatten().any(|o| o["role"].as_str().and_then(Role::parse).is_some_and(|r| r != Role::Guest))
 }
 
 /// The server for online sharing and your email address there, when signed in to it.
@@ -63,9 +70,9 @@ pub(crate) fn check(app: &mut FigApp, ctx: &egui::Context) {
     if app.ui.home_view.orgs.asked == account {
         return;
     }
-    app.ui.home_view.orgs = OrgCheck { asked: account.clone(), manages: false };
+    app.ui.home_view.orgs = OrgCheck { asked: account.clone(), manages: false, member: false };
     let Some((server, email)) = account else {
-        if app.ui.home_view.section == Section::Organization {
+        if matches!(app.ui.home_view.section, Section::Organization | Section::Projects) {
             app.ui.home_view.section = Section::Recents;
         }
         return;
@@ -78,6 +85,7 @@ pub(crate) fn check(app: &mut FigApp, ctx: &egui::Context) {
         Box::new(move |app, _, v| {
             if app.ui.home_view.orgs.asked == asked {
                 app.ui.home_view.orgs.manages = manages_one(&v);
+                app.ui.home_view.orgs.member = member_of_one(&v);
             }
         }),
     );
@@ -89,6 +97,7 @@ pub(crate) fn seen(app: &mut FigApp, orgs: &Value) {
     let check = &mut app.ui.home_view.orgs;
     if check.asked.as_ref().is_some_and(|(server, _)| orgs["server"].as_str() == Some(server.as_str())) {
         check.manages = manages_one(orgs);
+        check.member = member_of_one(orgs);
     }
 }
 
@@ -98,16 +107,14 @@ pub enum OrgTab {
     #[default]
     People,
     Groups,
-    Projects,
     Activity,
     Settings,
 }
 
 impl OrgTab {
-    const ALL: [(OrgTab, &'static str); 5] = [
+    const ALL: [(OrgTab, &'static str); 4] = [
         (OrgTab::People, tr_noop("People")),
         (OrgTab::Groups, tr_noop("Groups")),
-        (OrgTab::Projects, tr_noop("Projects")),
         (OrgTab::Activity, tr_noop("Activity")),
         (OrgTab::Settings, tr_noop("Settings")),
     ];
@@ -128,6 +135,26 @@ pub struct OrgPage {
     /// A new name being typed in Settings, and a delete waiting for its confirmation.
     pub rename: Option<String>,
     pub confirm_delete: bool,
+    /// Projects: the folder open (a project id), how folders are ordered and shown, and each
+    /// folder's files as the server last listed them (for its tiles and last change), with the
+    /// organization they were asked for.
+    pub folder: Option<String>,
+    pub sort: FolderSort,
+    pub as_list: bool,
+    pub(crate) previews: std::collections::BTreeMap<String, Vec<Value>>,
+    /// Each folder's file count when its files were asked for: a new count asks again.
+    pub(crate) previewed: std::collections::BTreeMap<String, u64>,
+    /// A folder's files are on their way (one request at a time: a second would replace it).
+    loading: bool,
+    previews_org: String,
+}
+
+/// How the Projects folders are ordered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FolderSort {
+    #[default]
+    Modified,
+    Name,
 }
 
 /// What a click asked for, done once the page is drawn (drawing borrows the state).
@@ -138,6 +165,8 @@ enum Act {
     Project(&'static str, Value),
     Group(&'static str, Value),
     Audit(String),
+    /// Ask for a project's files, for its folder's tiles.
+    Preview(String),
 }
 
 /// Row heights and the widest the page grows.
@@ -145,10 +174,25 @@ const ROW_H: f32 = 52.0;
 const HEAD_H: f32 = 32.0;
 const MAX_W: f32 = 1040.0;
 
+/// What a page draws: the organizations' state, the page's own, whether a command is on its way,
+/// your email address, and what was clicked.
+type Draw = fn(&mut Ui, &Tokens, &mut orgs_ui::OrgsUi, &mut OrgPage, bool, &str, &mut Vec<Act>);
+
 /// The Organization section: the organizations you manage on the server for online sharing.
 pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    page(app, ui, t, tr("Organization"), draw);
+}
+
+/// The Projects section: the projects of the organizations you are in, as folders.
+pub(crate) fn projects_section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    page(app, ui, t, tr("Projects"), draw_projects);
+}
+
+/// A page on the organizations of the server for online sharing: asks for them first, draws with
+/// `draw`, then does what was clicked.
+fn page(app: &mut FigApp, ui: &mut Ui, t: &Tokens, title: &str, draw: Draw) {
     let Some((server, _)) = account(app) else {
-        super::heading(ui, t, tr("Organization"));
+        super::heading(ui, t, title);
         widgets::label(ui, tr("Sign in to the server for online sharing in Preferences to manage your organization."), t.text_secondary);
         return;
     };
@@ -157,6 +201,7 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
         crate::dialogs::orgs_start(app, &ctx, &server, false);
     }
     let (waiting, me) = orgs_ui::context(app);
+    app.ui.home_view.org_page.loading = app.session.waiting_for("project.files");
     let mut acts = Vec::new();
     {
         let u = &mut app.ui;
@@ -167,18 +212,28 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
             draw(ui, t, state, page, waiting, &me, &mut acts);
         });
     }
+    apply(app, &ctx, &server, acts);
+}
+
+/// Do what was clicked.
+fn apply(app: &mut FigApp, ctx: &egui::Context, server: &str, acts: Vec<Act>) {
     for act in acts {
         match act {
             Act::Select(org) => {
-                app.ui.home_view.org_page = OrgPage { tab: app.ui.home_view.org_page.tab, ..OrgPage::default() };
-                orgs_ui::select(app, &ctx, &org);
+                app.ui.home_view.org_page = OrgPage {
+                    tab: app.ui.home_view.org_page.tab,
+                    as_list: app.ui.home_view.org_page.as_list,
+                    sort: app.ui.home_view.org_page.sort,
+                    ..OrgPage::default()
+                };
+                orgs_ui::select(app, ctx, &org);
             }
-            Act::Org(cmd, params) => orgs_ui::change(app, &ctx, cmd, params),
+            Act::Org(cmd, params) => orgs_ui::change(app, ctx, cmd, params),
             Act::Invite(mut params) => {
                 let email = params["email"].as_str().unwrap_or_default().to_string();
                 params["server"] = json!(server);
                 app.run_background(
-                    &ctx,
+                    ctx,
                     "org.invite",
                     params,
                     Box::new(move |app, ctx, v| {
@@ -187,11 +242,90 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
                     }),
                 );
             }
-            Act::Project(cmd, params) => orgs_ui::project_change(app, &ctx, cmd, params),
-            Act::Group(cmd, params) => orgs_ui::group_change(app, &ctx, cmd, params),
-            Act::Audit(org) => orgs_ui::load_audit(app, &ctx, &org),
+            Act::Project(cmd, params) => orgs_ui::project_change(app, ctx, cmd, params),
+            Act::Group(cmd, params) => orgs_ui::group_change(app, ctx, cmd, params),
+            Act::Audit(org) => orgs_ui::load_audit(app, ctx, &org),
+            Act::Preview(project) => {
+                let org = app.ui.orgs.as_ref().and_then(|o| o.selected.clone()).unwrap_or_default();
+                let pid = project.clone();
+                app.run_background_quiet(
+                    ctx,
+                    "project.files",
+                    json!({"server": server, "org": org, "project": project}),
+                    Box::new(move |app, _, v| {
+                        let files = v["files"].as_array().cloned().unwrap_or_default();
+                        app.ui.home_view.org_page.previews.insert(pid, files);
+                    }),
+                );
+            }
         }
     }
+}
+
+/// The organizations a page lists: those where `keep` holds for your role, else every one; and
+/// the shown one moved onto the first of them when it isn't one.
+fn listed<'a>(state: &orgs_ui::OrgsUi, orgs: &'a [Value], keep: impl Fn(Role) -> bool, acts: &mut Vec<Act>) -> Vec<&'a Value> {
+    let mut listed: Vec<&Value> = orgs.iter().filter(|o| keep(role_of(o))).collect();
+    if listed.is_empty() {
+        listed = orgs.iter().collect();
+    }
+    if let Some(first) = listed.first()
+        && !listed.iter().any(|o| o["org"].as_str() == state.selected.as_deref())
+        && let Some(id) = first["org"].as_str()
+    {
+        acts.push(Act::Select(id.to_string()));
+    }
+    listed
+}
+
+/// A switcher between the organizations listed, when there are several.
+fn org_switcher(ui: &mut Ui, listed: &[&Value], shown: &str, acts: &mut Vec<Act>) {
+    if listed.len() < 2 {
+        return;
+    }
+    let resp = widgets::dropdown(ui, shown, 200.0, None);
+    crate::right::menu_popup(&resp).show(|ui| {
+        for o in listed {
+            if crate::right::menu_item(ui, o["name"].as_str().unwrap_or_default(), "") {
+                if let Some(id) = o["org"].as_str() {
+                    acts.push(Act::Select(id.to_string()));
+                }
+                ui.close();
+            }
+        }
+    });
+}
+
+/// The Projects page: the organization's mark and name, then its projects as folders.
+fn draw_projects(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage, waiting: bool, _me: &str, acts: &mut Vec<Act>) {
+    let orgs = state.orgs.clone().unwrap_or_default();
+    let listed = listed(state, &orgs, |r| r != Role::Guest, acts);
+    let detail = state.detail.clone().filter(|d| d["org"].as_str() == state.selected.as_deref());
+    let Some(d) = detail else {
+        super::heading(ui, t, tr("Projects"));
+        let say = if state.orgs.as_ref().is_some_and(Vec::is_empty) { tr("You aren't in an organization yet.") } else { tr("Asking the server…") };
+        widgets::label(ui, say, t.text_secondary);
+        return;
+    };
+    let mine = role_of(&d);
+    let name = d["name"].as_str().unwrap_or_default().to_string();
+    let org = d["org"].as_str().unwrap_or_default().to_string();
+    // The organization's mark: its initial on a rounded square in its colour.
+    ui.horizontal(|ui| {
+        let (mark, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+        let fill = crate::canvas::comments::author_color(&org);
+        ui.painter().rect_filled(mark, CornerRadius::same(8), fill);
+        let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+        ui.painter().text(mark.center(), egui::Align2::CENTER_CENTER, initial, semibold(17.0), crate::live::text_on(fill));
+        ui.add_space(6.0);
+        ui.label(RichText::new(&name).font(semibold(20.0)).color(t.text));
+        ui.add_space(6.0);
+        tag(ui, t, &role_label(mine));
+        ui.add_space(6.0);
+        org_switcher(ui, &listed, &name, acts);
+    });
+    ui.add_space(20.0);
+    projects_tab(ui, t, state, page, &org, mine, waiting, acts);
 }
 
 /// The role in an `org.list` or `org.info` entry.
@@ -205,17 +339,8 @@ fn manages(r: Role) -> bool {
 
 fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage, waiting: bool, me: &str, acts: &mut Vec<Act>) {
     let orgs = state.orgs.clone().unwrap_or_default();
-    // The ones you manage first; the page shows another only when you manage none.
-    let mut listed: Vec<&Value> = orgs.iter().filter(|o| manages(role_of(o))).collect();
-    if listed.is_empty() {
-        listed = orgs.iter().collect();
-    }
-    if let Some(first) = listed.first()
-        && !listed.iter().any(|o| o["org"].as_str() == state.selected.as_deref())
-        && let Some(id) = first["org"].as_str()
-    {
-        acts.push(Act::Select(id.to_string()));
-    }
+    // The ones you manage; the page shows another only when you manage none.
+    let listed = listed(state, &orgs, manages, acts);
     let detail = state.detail.clone().filter(|d| d["org"].as_str() == state.selected.as_deref());
     let mine = detail.as_ref().map_or(Role::Guest, role_of);
     let org = detail.as_ref().and_then(|d| d["org"].as_str()).unwrap_or_default().to_string();
@@ -224,21 +349,8 @@ fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage
     // Header: the page and the organization on the left, the primary action on the right.
     ui.horizontal(|ui| {
         ui.label(RichText::new(tr("Organization")).font(semibold(18.0)).color(t.text));
-        if listed.len() > 1 {
-            ui.add_space(8.0);
-            let name = detail.as_ref().and_then(|d| d["name"].as_str()).unwrap_or_default();
-            let resp = widgets::dropdown(ui, name, 200.0, None);
-            crate::right::menu_popup(&resp).show(|ui| {
-                for o in &listed {
-                    if crate::right::menu_item(ui, o["name"].as_str().unwrap_or_default(), "") {
-                        if let Some(id) = o["org"].as_str() {
-                            acts.push(Act::Select(id.to_string()));
-                        }
-                        ui.close();
-                    }
-                }
-            });
-        }
+        ui.add_space(8.0);
+        org_switcher(ui, &listed, detail.as_ref().and_then(|d| d["name"].as_str()).unwrap_or_default(), acts);
         if manages(mine) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let resp = widgets::button(ui, tr("Invite people"), true, !waiting);
@@ -278,7 +390,6 @@ fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage
     match page.tab {
         OrgTab::People => people_tab(ui, t, page, &org, &people, mine, me, waiting, acts),
         OrgTab::Groups => groups_tab(ui, t, state, &org, &people, mine, waiting, acts),
-        OrgTab::Projects => projects_tab(ui, t, state, &org, mine, waiting, acts),
         OrgTab::Activity => activity_tab(ui, t, state, page, &org, &people, acts),
         OrgTab::Settings => settings_tab(ui, t, page, &org, detail.as_ref(), mine, waiting, acts),
     }
@@ -622,23 +733,118 @@ fn groups_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, org: &str, p
     }
 }
 
-fn projects_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, org: &str, mine: Role, waiting: bool, acts: &mut Vec<Act>) {
-    if mine != Role::Guest {
-        ui.horizontal(|ui| {
-            let resp = widgets::text_input(ui, Id::unique("org_new_project_home"), &mut state.new_project, 260.0, tr("New project name"));
-            a11y::text(&resp, tr("New project name"), &state.new_project);
-            let name = state.new_project.trim().to_string();
-            if widgets::button(ui, tr("Create project"), false, !name.is_empty() && !waiting).clicked() {
-                acts.push(Act::Project("project.create", json!({"org": org, "name": name})));
-                state.new_project.clear();
-            }
-        });
-        ui.add_space(12.0);
+/// When a file or folder last changed, in words ("Updated 3d ago").
+fn updated(at: u64) -> String {
+    let ago = crate::canvas::comments::ago(at);
+    if at == 0 || ago.is_empty() {
+        String::new()
+    } else if ago == tr("now") {
+        tr("Updated just now").to_string()
+    } else {
+        trf("Updated {ago} ago", &[("ago", &ago)])
+    }
+}
+
+/// The latest change among `files` (their `updated`, else `created`).
+fn last_change(files: &[Value]) -> u64 {
+    files.iter().map(|f| f["updated"].as_u64().or_else(|| f["created"].as_u64()).unwrap_or_default()).max().unwrap_or_default()
+}
+
+/// A file's tile: a sheet with a page mark and the file's name (the server keeps no previews).
+fn tile(ui: &Ui, t: &Tokens, r: Rect, name: Option<&str>) {
+    let painter = ui.painter();
+    match name {
+        Some(name) => {
+            painter.rect_filled(r, CornerRadius::same(6), t.field);
+            painter.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+            let mark = Rect::from_center_size(pos2(r.center().x, r.center().y - 6.0), vec2(14.0, 14.0));
+            icons::paint(painter, mark, Icon::Page, t.icon_secondary);
+            let shown = widgets::elide_font(ui, name, r.width() - 10.0, regular(9.0));
+            painter.text(pos2(r.center().x, r.max.y - 9.0), egui::Align2::CENTER_CENTER, shown, regular(9.0), t.text_secondary);
+        }
+        // An empty place: just its outline.
+        None => {
+            painter.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+        }
+    }
+}
+
+/// The cards' grid: how many fit in a row `width` wide, and each card's width.
+fn grid(width: f32, min_w: f32, gap: f32) -> (usize, f32) {
+    let n = (((width + gap) / (min_w + gap)).floor() as usize).max(1);
+    (n, (width - gap * (n - 1) as f32) / n as f32)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn projects_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage, org: &str, mine: Role, waiting: bool, acts: &mut Vec<Act>) {
+    // Another organization's folders: forget the last one's.
+    if page.previews_org != org {
+        if !page.previews_org.is_empty() {
+            page.previews.clear();
+            page.previewed.clear();
+            page.folder = None;
+        }
+        page.previews_org = org.to_string();
     }
     let Some(projects) = state.projects.clone() else {
         widgets::label(ui, tr("Asking the server…"), t.text_secondary);
         return;
     };
+    // Each folder's files, one request at a time (a second one would replace the first).
+    let stale = projects.iter().find_map(|p| {
+        let id = p["project"].as_str()?;
+        let count = p["files"].as_u64().unwrap_or_default();
+        (page.previewed.get(id) != Some(&count)).then(|| (id.to_string(), count))
+    });
+    if let Some((id, count)) = stale.filter(|_| !page.loading) {
+        page.previewed.insert(id.clone(), count);
+        acts.push(Act::Preview(id));
+    }
+    if let Some(open) = page.folder.clone() {
+        match projects.iter().find(|p| p["project"].as_str() == Some(open.as_str())) {
+            Some(p) => return folder_view(ui, t, page, org, p, mine, waiting, acts),
+            None => page.folder = None,
+        }
+    }
+    // The toolbar: a new project on the left; order and view on the right.
+    ui.horizontal(|ui| {
+        if mine != Role::Guest {
+            let resp = widgets::text_input(ui, Id::unique("org_new_project_home"), &mut state.new_project, 240.0, tr("New project name"));
+            a11y::text(&resp, tr("New project name"), &state.new_project);
+            let name = state.new_project.trim().to_string();
+            let make = widgets::button(ui, tr("New project"), true, !name.is_empty() && !waiting).clicked()
+                || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !name.is_empty() && !waiting);
+            if make {
+                acts.push(Act::Project("project.create", json!({"org": org, "name": name})));
+                state.new_project.clear();
+            }
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let list = widgets::segmented(
+                ui,
+                &[(Icon::ViewGrid, tr("Show as folders")), (Icon::ViewList, tr("Show as a list"))],
+                Some(usize::from(page.as_list)),
+                28.0,
+            );
+            if let Some(i) = list {
+                page.as_list = i == 1;
+            }
+            let label = match page.sort {
+                FolderSort::Modified => tr("Last modified"),
+                FolderSort::Name => tr("Name"),
+            };
+            let resp = widgets::dropdown(ui, label, 150.0, None);
+            crate::right::menu_popup(&resp).show(|ui| {
+                for (s, l) in [(FolderSort::Modified, tr("Last modified")), (FolderSort::Name, tr("Name"))] {
+                    if crate::right::menu_item(ui, l, "") {
+                        page.sort = s;
+                        ui.close();
+                    }
+                }
+            });
+        });
+    });
+    ui.add_space(16.0);
     if projects.is_empty() {
         widgets::label(
             ui,
@@ -647,20 +853,108 @@ fn projects_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, org: &str,
         );
         return;
     }
-    let at = [0.0, 0.5, 0.78];
-    header(ui, t, &[tr("Project"), tr("Members can"), tr("Files")], &at);
-    for p in projects {
-        let id = p["project"].as_str().unwrap_or_default().to_string();
-        let name = p["name"].as_str().unwrap_or_default().to_string();
-        let access = p["access"].as_str().unwrap_or("edit").to_string();
-        let r = row(ui, t, 44.0);
-        let xs = columns(r, &at);
-        cell(ui, r, xs[0], xs[1], |ui| {
-            icons::paint(ui.painter(), Rect::from_center_size(pos2(xs[0] + 20.0, r.center().y), vec2(16.0, 16.0)), Icon::Page, t.icon_secondary);
-            ui.add_space(22.0);
-            ui.label(RichText::new(&name).font(semibold(12.0)).color(t.text));
+    let mut folders: Vec<(Value, Vec<Value>, u64)> = projects
+        .into_iter()
+        .map(|p| {
+            let files = p["project"].as_str().and_then(|id| page.previews.get(id)).cloned().unwrap_or_default();
+            let last = last_change(&files).max(p["created"].as_u64().unwrap_or_default());
+            (p, files, last)
+        })
+        .collect();
+    match page.sort {
+        FolderSort::Modified => folders.sort_by_key(|f| std::cmp::Reverse(f.2)),
+        FolderSort::Name => folders.sort_by_key(|f| f.0["name"].as_str().unwrap_or_default().to_lowercase()),
+    }
+    if page.as_list {
+        let at = [0.0, 0.5, 0.72, 0.86];
+        header(ui, t, &[tr("Project"), tr("Members can"), tr("Files"), tr("Last modified")], &at);
+        for (p, files, last) in &folders {
+            let id = p["project"].as_str().unwrap_or_default().to_string();
+            let name = p["name"].as_str().unwrap_or_default();
+            let r = row(ui, t, 44.0);
+            let resp = ui.interact(r, Id::unique(("org_folder_row", &id)), Sense::click());
+            a11y::named_button(&resp, name);
+            focus_ring(ui, t, r, &resp, 4);
+            let xs = columns(r, &at);
+            icons::paint(ui.painter(), Rect::from_center_size(pos2(xs[0] + 20.0, r.center().y), vec2(16.0, 16.0)), Icon::Folder, t.icon_secondary);
+            cell(ui, r, xs[0] + 22.0, xs[1], |ui| {
+                ui.label(RichText::new(name).font(semibold(12.0)).color(t.text));
+            });
+            cell(ui, r, xs[1], xs[2], |ui| {
+                ui.label(RichText::new(access_label(p["access"].as_str().unwrap_or("edit"))).font(regular(12.0)).color(t.text_secondary));
+            });
+            cell(ui, r, xs[2], xs[3], |ui| {
+                let n = p["files"].as_u64().unwrap_or(files.len() as u64);
+                ui.label(RichText::new(n.to_string()).font(regular(12.0)).color(t.text_secondary));
+            });
+            cell(ui, r, xs[3], r.max.x, |ui| {
+                ui.label(RichText::new(updated(*last)).font(regular(12.0)).color(t.text_secondary));
+            });
+            if resp.clicked() {
+                page.folder = Some(id);
+            }
+        }
+        return;
+    }
+    // Folders as cards: three of the folder's files on top, then its name and last change.
+    const GAP: f32 = 16.0;
+    let (per_row, card_w) = grid(ui.available_width(), 240.0, GAP);
+    for chunk in folders.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for (p, files, last) in chunk {
+                let id = p["project"].as_str().unwrap_or_default().to_string();
+                let name = p["name"].as_str().unwrap_or_default().to_string();
+                let (r, resp) = ui.allocate_exact_size(vec2(card_w, 128.0), Sense::click());
+                a11y::named_button(&resp, &name);
+                let fill = if resp.hovered() { t.hover } else { t.panel };
+                ui.painter().rect_filled(r, CornerRadius::same(10), fill);
+                ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                focus_ring(ui, t, r, &resp, 10);
+                let tiles = Rect::from_min_max(r.min + vec2(14.0, 14.0), pos2(r.max.x - 14.0, r.min.y + 66.0));
+                let tw = (tiles.width() - 16.0) / 3.0;
+                for i in 0..3 {
+                    let tr_ = Rect::from_min_size(pos2(tiles.min.x + i as f32 * (tw + 8.0), tiles.min.y), vec2(tw, tiles.height()));
+                    tile(ui, t, tr_, files.get(i).and_then(|f| f["name"].as_str()));
+                }
+                let icon = Rect::from_min_size(pos2(r.min.x + 14.0, r.max.y - 46.0), vec2(20.0, 20.0));
+                icons::paint(ui.painter(), icon, Icon::Folder, t.icon_secondary);
+                let text_x = icon.max.x + 10.0;
+                let shown = widgets::elide_font(ui, &name, r.max.x - text_x - 14.0, semibold(12.0));
+                ui.painter().text(pos2(text_x, r.max.y - 44.0), egui::Align2::LEFT_TOP, shown, semibold(12.0), t.text);
+                let n = p["files"].as_u64().unwrap_or(files.len() as u64) as usize;
+                let detail =
+                    if n == 0 { tr("No files yet").to_string() } else { format!("{} · {}", crate::i18n::trn("{n} files", n, &[]), updated(*last)) };
+                ui.painter().text(pos2(text_x, r.max.y - 26.0), egui::Align2::LEFT_TOP, detail, regular(11.0), t.text_secondary);
+                if resp.clicked() {
+                    page.folder = Some(id);
+                }
+            }
         });
-        cell(ui, r, xs[1], xs[2], |ui| {
+        ui.add_space(GAP);
+    }
+}
+
+/// An open folder: the way back, its name and members' access, then its files as cards that open
+/// the file.
+#[allow(clippy::too_many_arguments)]
+fn folder_view(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, p: &Value, mine: Role, waiting: bool, acts: &mut Vec<Act>) {
+    let id = p["project"].as_str().unwrap_or_default().to_string();
+    let name = p["name"].as_str().unwrap_or_default().to_string();
+    let access = p["access"].as_str().unwrap_or("edit").to_string();
+    ui.horizontal(|ui| {
+        if widgets::icon_button(ui, Icon::ChevronLeft, tr("Back to projects")) {
+            page.folder = None;
+        }
+        let back = ui.add(egui::Label::new(RichText::new(tr("Projects")).font(regular(13.0)).color(t.text_secondary)).sense(Sense::click()));
+        if back.clicked() {
+            page.folder = None;
+        }
+        ui.label(RichText::new("›").font(regular(13.0)).color(t.text_tertiary));
+        icons::paint(ui.painter(), Rect::from_center_size(ui.cursor().min + vec2(9.0, 10.0), vec2(16.0, 16.0)), Icon::Folder, t.icon_secondary);
+        ui.add_space(20.0);
+        ui.label(RichText::new(&name).font(semibold(14.0)).color(t.text));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if manages(mine) {
                 let resp = widgets::dropdown(ui, &access_label(&access), 140.0, None);
                 crate::right::menu_popup(&resp).show(|ui| {
@@ -673,13 +967,52 @@ fn projects_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, org: &str,
                         }
                     }
                 });
-            } else {
-                ui.label(RichText::new(access_label(&access)).font(regular(12.0)).color(t.text));
+                ui.label(RichText::new(tr("Members can")).font(regular(12.0)).color(t.text_secondary));
             }
         });
-        cell(ui, r, xs[2], r.max.x, |ui| {
-            ui.label(RichText::new(p["files"].as_u64().unwrap_or_default().to_string()).font(regular(12.0)).color(t.text_secondary));
+    });
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !crate::a11y::field_focused(ui.ctx()) {
+        page.folder = None;
+    }
+    ui.add_space(16.0);
+    let files = page.previews.get(&id).cloned().unwrap_or_default();
+    if files.is_empty() {
+        let n = p["files"].as_u64().unwrap_or_default();
+        let say = if n > 0 {
+            tr("Asking the server…")
+        } else {
+            tr("This project has no files yet. Publish a file signed in and add it to the project from Organizations…")
+        };
+        widgets::label(ui, say, t.text_secondary);
+        return;
+    }
+    const GAP: f32 = 16.0;
+    let (per_row, card_w) = grid(ui.available_width(), 200.0, GAP);
+    for chunk in files.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for f in chunk {
+                let file = f["file"].as_str().unwrap_or_default().to_string();
+                let fname = f["name"].as_str().unwrap_or_default().to_string();
+                let (r, resp) = ui.allocate_exact_size(vec2(card_w, 150.0), Sense::click());
+                a11y::named_button(&resp, &fname);
+                let resp = resp.on_hover_text(tr("Open"));
+                ui.painter().rect_filled(r, CornerRadius::same(10), if resp.hovered() { t.hover } else { t.panel });
+                ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                focus_ring(ui, t, r, &resp, 10);
+                let preview = Rect::from_min_max(r.min + vec2(12.0, 12.0), pos2(r.max.x - 12.0, r.max.y - 52.0));
+                ui.painter().rect_filled(preview, CornerRadius::same(6), t.field);
+                icons::paint(ui.painter(), Rect::from_center_size(preview.center(), vec2(22.0, 22.0)), Icon::Page, t.icon_secondary);
+                let shown = widgets::elide_font(ui, &fname, r.width() - 24.0, semibold(12.0));
+                ui.painter().text(pos2(r.min.x + 12.0, r.max.y - 42.0), egui::Align2::LEFT_TOP, shown, semibold(12.0), t.text);
+                let at = f["updated"].as_u64().or_else(|| f["created"].as_u64()).unwrap_or_default();
+                ui.painter().text(pos2(r.min.x + 12.0, r.max.y - 24.0), egui::Align2::LEFT_TOP, updated(at), regular(11.0), t.text_secondary);
+                if resp.clicked() && !waiting {
+                    acts.push(Act::Project("project.open", json!({"file": file})));
+                }
+            }
         });
+        ui.add_space(GAP);
     }
 }
 
