@@ -95,7 +95,7 @@ pub(crate) fn playback_section(app: &mut FigApp, ui: &mut Ui, doc: &Document, se
         let Some(v) = sel.first().and_then(|i| options(*i, *video_fills(doc, *i).first()?)) else { return };
         playback_rows(app, ui, &v, json!({"ids": sel}));
     }
-    widgets::note(ui, tr("Videos play without sound in FigCraft: Mute is saved, but nothing is heard either way."), t.text_secondary);
+    widgets::note(ui, tr("Videos play without sound in Kligma: Mute is saved, but nothing is heard either way."), t.text_secondary);
 }
 
 /// Autoplay, Loop and Mute checkboxes showing `v`; a click runs `proto.videoPlayback` with `target`

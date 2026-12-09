@@ -306,7 +306,7 @@ pub fn command(turn: &Turn<'_>, files: &[PathBuf], standalone: bool) -> Command 
                     "headers": {"Authorization": format!("Bearer {}", turn.mcp_token)},
                 }},
                 "agent": {"figcraft": {
-                    "description": "Designs in the open FigCraft window",
+                    "description": "Designs in the open Kligma window",
                     "mode": "primary",
                     "prompt": turn.system,
                     "tools": {"*": false, "figcraft_*": true},

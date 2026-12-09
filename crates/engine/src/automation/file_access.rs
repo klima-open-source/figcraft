@@ -207,7 +207,7 @@ pub fn lies_within(roots: Option<&Roots>, within: &serde_json::Value) -> std::re
         return Ok(());
     }
     refuse(format!(
-        "the window's folders are {}, those it was given {within}; give it automation roots that hold FigCraft's agent folders (Preferences › AI agents), or the roots FigCraft was started with",
+        "the window's folders are {}, those it was given {within}; give it automation roots that hold Kligma's agent folders (Preferences › AI agents), or the roots Kligma was started with",
         roots.to_json()
     ))
 }

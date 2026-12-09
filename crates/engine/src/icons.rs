@@ -391,7 +391,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "icons.download",
             "Download icon library",
-            "{library}  downloads an icon library (a pinned, checksum-verified npm archive) on a thread of its own and unpacks its SVGs into FigCraft's icons folder; refused while the user has downloading icons turned off (only the user turns it on, with Download in the Icons tab). Call again or call icons.libraries to see its progress → {id, name, installed, state?: downloading|failed, done?, total?, error?}",
+            "{library}  downloads an icon library (a pinned, checksum-verified npm archive) on a thread of its own and unpacks its SVGs into Kligma's icons folder; refused while the user has downloading icons turned off (only the user turns it on, with Download in the Icons tab). Call again or call icons.libraries to see its progress → {id, name, installed, state?: downloading|failed, done?, total?, error?}",
             false,
             download
         ),

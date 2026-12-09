@@ -28,7 +28,7 @@ const CHARS_PER_TOKEN: usize = 3;
 /// Tool output longer than this is clipped before the model sees it.
 const TOOL_TEXT_MAX: usize = 60_000;
 /// The name every command runs as in the app (its avatar, its comment signature).
-pub const AGENT_NAME: &str = "FigCraft Agent";
+pub const AGENT_NAME: &str = "Kligma Agent";
 /// What the agent is told when it is handed the canvas to check its own work.
 const REVIEW_PROMPT: &str = "Automatic self-review: the canvas after your changes is attached. \
 Compare it with what the user asked for. Fix anything wrong with the tools (overlap, clipping, \
@@ -337,10 +337,10 @@ impl Agent {
                 edited: self.cli_edited.clone(),
                 skills: self.skills.clone(),
             };
-            let endpoint = crate::mcp_http::start(self.backend.clone(), gate).map_err(|e| format!("can't serve FigCraft's tools: {e}"))?;
+            let endpoint = crate::mcp_http::start(self.backend.clone(), gate).map_err(|e| format!("can't serve Kligma's tools: {e}"))?;
             self.endpoint = Some(endpoint);
         }
-        let endpoint = self.endpoint.as_ref().ok_or_else(|| "can't serve FigCraft's tools".to_string())?;
+        let endpoint = self.endpoint.as_ref().ok_or_else(|| "can't serve Kligma's tools".to_string())?;
         let workdir = self.workdir.clone().unwrap_or_else(|| std::env::temp_dir().join("figcraft-agent"));
         let session = self.cli_session.as_ref().filter(|(k, _)| *k == kind).map(|(_, s)| s.clone());
         let system = app_rules();
@@ -774,7 +774,7 @@ pub fn system_prompt() -> String {
 /// How the in-app agent behaves in front of the person. A command-line agent gets these alone:
 /// FigCraft's tool conventions reach it through the MCP server's own instructions.
 pub fn app_rules() -> String {
-    "You are the FigCraft agent, running inside the window the user has open. \
+    "You are the Kligma agent, running inside the window the user has open. \
 They see every change on the canvas as you make it.\n\
 - Work in small steps and verify with `screenshot` (or `design_context`) before claiming a screen is done.\n\
 - The user's current selection is given with each request; change that unless they name something else.\n\
