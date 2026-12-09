@@ -118,6 +118,14 @@ impl Backend for Store {
         true
     }
 
+    fn wake_at(&self) -> Option<std::time::Instant> {
+        self.unpark_at()
+    }
+
+    fn wake(&mut self) {
+        self.unpark_due();
+    }
+
     fn stop(&mut self, open: Vec<(&str, &mut Server)>) {
         self.write_usage(true);
         self.flush_all();
@@ -182,6 +190,20 @@ impl Backend for Store {
     fn hosted(&mut self, ip: IpAddr, owns: Option<&str>, req: Admin, open: &dyn Fn(&str) -> Option<OpenFile>) -> Handled {
         let failed = |reason: &str| Handled::from(AdminReply::Failed { reason: reason.to_string() });
         let file = match &req {
+            // A workspace for the team: published straight to the team list, kept as with the key.
+            Admin::Publish { name, snapshot } if self.cfg.hosting.team_publish => {
+                if !self.abuse.allow(ip, Action::Admin, self.clock()) {
+                    log::info!("event=refused ip={ip} reason=admin_per_address");
+                    return failed(BUSY_ADMIN);
+                }
+                return match self.publish_team(name, snapshot) {
+                    Ok((file, edit, view, owner)) => AdminReply::Hosted { file, edit, view, owner, expires: None }.into(),
+                    Err(e) => {
+                        log::info!("event=publish_refused ip={ip} reason={e:?}");
+                        failed(&e)
+                    }
+                };
+            }
             Admin::Publish { name, snapshot } => {
                 return match self.publish_open(ip, name, snapshot) {
                     Ok((file, edit, view, owner)) => {

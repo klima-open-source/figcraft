@@ -154,6 +154,9 @@ pub struct HostingConfig {
     pub abuse: AbuseConfig,
     /// The team list (`team_files`): what its links let people do; `None`: no team list.
     pub team: Option<Access>,
+    /// Everyone who reaches the server may publish to the team list without the key
+    /// (`team_publish`).
+    pub team_publish: bool,
     /// Where the browser build is served (`web_url`; empty: not said).
     pub web: String,
 }
@@ -171,6 +174,7 @@ impl Default for HostingConfig {
             max_bytes_per_ip: u64::MAX,
             abuse: AbuseConfig { open: false, connects_per_minute: 30, publishes_per_hour: 10, messages_per_second: 200 },
             team: None,
+            team_publish: false,
             web: String::new(),
         }
     }
@@ -195,6 +199,9 @@ struct Meta {
     /// When someone last opened it (seconds since 1970).
     #[serde(default)]
     opened: u64,
+    /// Published without the key for the team list (`team_publish`): on the list while it is kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    team: bool,
 }
 
 impl Meta {
@@ -269,6 +276,9 @@ fn is_branch_journal(j: &figcraft_collab::Journal) -> bool {
             | figcraft_collab::Journal::BranchEdit { .. }
             | figcraft_collab::Journal::BranchUpdateFromMain { .. }
             | figcraft_collab::Journal::BranchState { .. }
+            | figcraft_collab::Journal::BranchVersionSave { .. }
+            | figcraft_collab::Journal::BranchVersionRename { .. }
+            | figcraft_collab::Journal::BranchVersionDelete { .. }
     )
 }
 
@@ -299,7 +309,8 @@ struct Parked {
 const PARK_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 /// Most files kept loaded after everyone left (the one parked longest goes first).
 const MAX_PARKED: usize = 16;
-/// Most bytes (on disk) of the files kept loaded after everyone left.
+/// Most bytes of the files kept loaded after everyone left, counted on disk (their snapshots and
+/// logs): loaded, a file takes several times that in memory.
 const MAX_PARKED_BYTES: u64 = 256 << 20;
 /// How often, at most, a file's `opened` time is written while it keeps being opened (seconds):
 /// expiry counts in days, so it needn't be written at every join and leave.
@@ -656,7 +667,7 @@ impl Store {
     /// When a file published without the key is deleted unless someone opens it.
     fn expires(&self, meta: &Meta) -> Option<u64> {
         let idle = self.cfg.hosting.idle_secs;
-        (meta.owner.is_some() && idle > 0).then(|| meta.used().saturating_add(idle))
+        (meta.owner.is_some() && !meta.team && idle > 0).then(|| meta.used().saturating_add(idle))
     }
 
     fn info(&self, id: &str, e: &Entry, open: Option<OpenFile>) -> FileInfo {

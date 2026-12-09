@@ -15,6 +15,7 @@ pub mod fx;
 pub mod glass;
 pub mod grain;
 pub mod image_profile;
+mod image_stats;
 pub mod images;
 mod layer_budget;
 pub mod lod;
@@ -22,6 +23,7 @@ pub mod paint;
 pub mod pattern;
 mod resample;
 pub mod retained;
+pub mod shader;
 pub mod shadow;
 
 pub use dots::Dots;
@@ -88,6 +90,9 @@ pub struct Options {
     /// A dot grid over the background, under the layers (a board's canvas; drawn only where the
     /// background is).
     pub dots: Option<Dots>,
+    /// The interface is dark: sections draw their preset colours in dark tones (see
+    /// [`figcraft_doc::section_dark_tone`]). The canvas only; the stored colours are unchanged.
+    pub dark_sections: bool,
 }
 
 pub(crate) fn new_pixmap(w: u32, h: u32) -> Option<Pixmap> {
@@ -339,6 +344,8 @@ fn render_one(doc: &Document, page: NodeId, view: &View, opts: &Options) -> Opti
         under: None,
         time: 0.0,
         casting: false,
+        masking: false,
+        dark_sections: opts.dark_sections,
         bounds: &bounds,
     };
     let xf = view.transform();
@@ -356,11 +363,12 @@ fn render_one(doc: &Document, page: NodeId, view: &View, opts: &Options) -> Opti
 
 /// Render several nodes (in z-order) into an existing pixmap through `view`.
 pub fn render_nodes_into(doc: &Document, ids: &[NodeId], view: &View, pix: &mut Pixmap) {
-    nodes_into(doc, ids, view, pix, 0.0, None);
+    nodes_into(doc, ids, view, pix, 0.0, None, false);
 }
 
 /// [`render_nodes_into`] `time` seconds into animated GIFs.
-fn nodes_into(doc: &Document, ids: &[NodeId], view: &View, pix: &mut Pixmap, time: f64, under: Option<&backdrop::Under>) {
+/// `masking`: they are part of a mask being drawn ([`draw::Ctx::masking`]).
+fn nodes_into(doc: &Document, ids: &[NodeId], view: &View, pix: &mut Pixmap, time: f64, under: Option<&backdrop::Under>, masking: bool) {
     let bounds = draw::Bounds::default();
     let ctx = draw::Ctx {
         doc,
@@ -375,6 +383,8 @@ fn nodes_into(doc: &Document, ids: &[NodeId], view: &View, pix: &mut Pixmap, tim
         under,
         time,
         casting: false,
+        masking,
+        dark_sections: false,
         bounds: &bounds,
     };
     // 0, but inside an exporter's [`at_layer_depth`] its depth: one cap for both (#1082).
@@ -400,8 +410,9 @@ pub enum Alone {
 }
 
 /// Node `id` drawn by itself into `view` (a mask layer as a plain layer), for exports that draw
-/// what vectors can't (blurs, grain, shadows) as images.
-pub fn render_alone(doc: &Document, id: NodeId, view: &View, how: Alone) -> Option<Pixmap> {
+/// what vectors can't (blurs, grain, shadows) as images. `in_mask`: it is part of a mask being
+/// drawn, where a shown mask is drawn once and masks through that drawing.
+pub fn render_alone(doc: &Document, id: NodeId, view: &View, how: Alone, in_mask: bool) -> Option<Pixmap> {
     let mut tmp = doc.clone();
     let n = tmp.node_mut(id)?;
     n.is_mask = false;
@@ -416,7 +427,7 @@ pub fn render_alone(doc: &Document, id: NodeId, view: &View, how: Alone) -> Opti
         }
     }
     let mut pix = Pixmap::new(view.width.clamp(1, 16_384), view.height.clamp(1, 16_384))?;
-    render_nodes_into(&tmp, &[id], view, &mut pix);
+    nodes_into(&tmp, &[id], view, &mut pix, 0.0, None, in_mask);
     Some(pix)
 }
 
@@ -508,20 +519,41 @@ pub fn render_area_at(doc: &Document, ids: &[NodeId], b: Rect, scale: f64, time:
 /// them on that page, clipped to the area (#2213). Only `ids` are drawn; the layers above stay
 /// out. Without such an effect it is [`render_area`].
 pub fn render_area_over(doc: &Document, ids: &[NodeId], page_layers: &[NodeId], b: Rect, scale: f64) -> Option<Pixmap> {
-    area_at(doc, ids, Some(page_layers), b, scale, 0.0)
+    area_at(doc, ids, Some((page_layers, (0.0, 0.0))), b, scale, 0.0)
 }
 
-fn area_at(doc: &Document, ids: &[NodeId], page_layers: Option<&[NodeId]>, b: Rect, scale: f64, time: f64) -> Option<Pixmap> {
-    let scale = if scale.is_finite() && scale > 0.0 { scale.min(64.0) } else { 1.0 };
-    let w = (b.width() * scale - 1e-6).ceil().max(1.0);
-    let h = (b.height() * scale - 1e-6).ceil().max(1.0);
-    if !(w <= 16_384.0 && h <= 16_384.0 && b.x0.is_finite() && b.y0.is_finite()) {
+/// [`render_area_over`] for layers on their way `by` (page units) from where `doc` has them (a
+/// drag): they are drawn as they are in `doc`, over area `b`, but their background blur or glass
+/// reads what lies under them `by` away, so the image shows them as they look there, moved back.
+pub fn render_area_moved(doc: &Document, ids: &[NodeId], page_layers: &[NodeId], b: Rect, scale: f64, by: (f64, f64)) -> Option<Pixmap> {
+    area_at(doc, ids, Some((page_layers, by)), b, scale, 0.0)
+}
+
+/// The most pixels a side of a [`render_area`] image can have.
+pub const MAX_AREA_SIDE: u32 = 16_384;
+
+/// The pixel size (width, height) [`render_area`] gives page area `b` at `scale`, before the
+/// [`MAX_AREA_SIDE`] check: an export that fails can say what it asked for.
+pub fn area_pixels(b: Rect, scale: f64) -> (f64, f64) {
+    let scale = area_scale(scale);
+    ((b.width() * scale - 1e-6).ceil().max(1.0), (b.height() * scale - 1e-6).ceil().max(1.0))
+}
+
+fn area_scale(scale: f64) -> f64 {
+    if scale.is_finite() && scale > 0.0 { scale.min(64.0) } else { 1.0 }
+}
+
+fn area_at(doc: &Document, ids: &[NodeId], over: Option<(&[NodeId], (f64, f64))>, b: Rect, scale: f64, time: f64) -> Option<Pixmap> {
+    let (w, h) = area_pixels(b, scale);
+    let scale = area_scale(scale);
+    let max = f64::from(MAX_AREA_SIDE);
+    if !(w <= max && h <= max && b.x0.is_finite() && b.y0.is_finite()) {
         return None;
     }
     let view = View { origin: (b.x0, b.y0), scale, width: w as u32, height: h as u32 };
     let mut pix = new_pixmap(view.width, view.height)?;
     // What the backdrop effects read: the page under the first layer, with the margin they reach.
-    let reach = page_layers.and_then(|_| {
+    let reach = over.and_then(|_| {
         ids.iter()
             .flat_map(|i| doc.subtree(*i))
             .filter_map(|i| doc.node(i))
@@ -529,12 +561,12 @@ fn area_at(doc: &Document, ids: &[NodeId], page_layers: Option<&[NodeId]>, b: Re
             .map(|n| backdrop::pad(n, scale))
             .max()
     });
-    let beneath = match (page_layers, ids.first(), reach) {
-        (Some(layers), Some(first), Some(m)) => {
+    let beneath = match (over, ids.first(), reach) {
+        (Some((layers, by)), Some(first), Some(m)) => {
             let m = i32::try_from(m).unwrap_or(0);
             let p = f64::from(m) / scale;
             let around = View {
-                origin: (b.x0 - p, b.y0 - p),
+                origin: (b.x0 + by.0 - p, b.y0 + by.1 - p),
                 scale,
                 width: view.width.saturating_add(m.unsigned_abs() * 2),
                 height: view.height.saturating_add(m.unsigned_abs() * 2),
@@ -544,7 +576,7 @@ fn area_at(doc: &Document, ids: &[NodeId], page_layers: Option<&[NodeId]>, b: Re
         _ => None,
     };
     let under = beneath.as_ref().map(|(back, m)| backdrop::Under::new(back, (*m, *m), None));
-    nodes_into(doc, ids, &view, &mut pix, time, under.as_ref());
+    nodes_into(doc, ids, &view, &mut pix, time, under.as_ref(), false);
     Some(pix)
 }
 
@@ -707,6 +739,10 @@ pub fn png_insert_chunk(png: Vec<u8>, kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
+mod abutting_tests;
+#[cfg(test)]
+mod area_moved_tests;
+#[cfg(test)]
 mod backdrop_shadow_tests;
 #[cfg(test)]
 mod backdrop_tests;
@@ -717,11 +753,15 @@ mod boolean_budget_tests;
 #[cfg(test)]
 mod boolean_cache_tests;
 #[cfg(test)]
+mod boolean_operand_rule_tests;
+#[cfg(test)]
 mod boolean_radius_tests;
 #[cfg(test)]
 mod bounds_memo_tests;
 #[cfg(test)]
 mod clip_cover_tests;
+#[cfg(test)]
+mod corner_fit_tests;
 #[cfg(test)]
 mod dots_tests;
 #[cfg(test)]
@@ -737,6 +777,8 @@ mod fig_round_trip_tests;
 #[cfg(test)]
 mod fill_blend_tests;
 #[cfg(test)]
+mod frame_stroke_order_tests;
+#[cfg(test)]
 mod gif_tests;
 #[cfg(test)]
 mod glass_bench_tests;
@@ -750,6 +792,8 @@ mod group_effects_tests;
 mod image_budget_tests;
 #[cfg(test)]
 mod image_profile_tests;
+#[cfg(test)]
+mod image_reuse_tests;
 #[cfg(test)]
 mod image_shadow_tests;
 #[cfg(test)]
@@ -775,6 +819,8 @@ mod pan_bench_tests;
 #[cfg(test)]
 mod progressive_tests;
 #[cfg(test)]
+mod real_file_bench_tests;
+#[cfg(test)]
 mod render_depth_tests;
 #[cfg(test)]
 mod retained_edit_tests;
@@ -785,7 +831,13 @@ mod retained_tests;
 #[cfg(test)]
 mod rtl_list_tests;
 #[cfg(test)]
+mod section_tone_tests;
+#[cfg(test)]
+mod shader_tests;
+#[cfg(test)]
 mod shadow_silhouette_tests;
+#[cfg(test)]
+mod shown_mask_tests;
 #[cfg(test)]
 mod solo_tests;
 #[cfg(test)]
@@ -796,6 +848,10 @@ mod stroke_fringe_tests;
 mod stroke_reach_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unclipped_spread_tests;
+#[cfg(test)]
+mod video_fill_tests;
 #[cfg(test)]
 mod width_tests;
 #[cfg(test)]

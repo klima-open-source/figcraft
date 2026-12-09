@@ -54,7 +54,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "style.bind",
             "Bind variable in style",
-            "{style, field, variable? (id or name; none: unbind)}  bind a variable to a field of the style's value: a paint style's `fills/<i>/color` (or `fill`: its first paint) and `fills/<i>/stops/<j>/color`, an effect style's `effects/<i>/<color|radius|spread|offsetX|offsetY|startRadius>` (glass: `lightAngle|lightIntensity|refraction|depth|dispersion|radius|splay`), a grid style's `layoutGrids/<i>/<size|count|gutter|offset>`, a text style's `fontSize|lineHeight|letterSpacing|fontWeight` (numbers; line height and letter spacing in px, as the reference tool applies them; a weight picks the family's face nearest it and the `wght` axis of a variable font) and `fontFamily|fontStyle` (strings; a weight bound as a number replaces a bound style name and the reverse). Every layer using the style shows the field resolved in its own modes; the style keeps it resolved in the default modes",
+            "{style, field, variable? (id or name; none: unbind), library? (an enabled library: `variable` is one it publishes, copied in linked and read-only)}  bind a variable to a field of the style's value: a paint style's `fills/<i>/color` (or `fill`: its first paint) and `fills/<i>/stops/<j>/color`, an effect style's `effects/<i>/<color|radius|spread|offsetX|offsetY|startRadius>` (glass: `lightAngle|lightIntensity|refraction|depth|dispersion|radius|splay`), a grid style's `layoutGrids/<i>/<size|count|gutter|offset>`, a text style's `fontSize|lineHeight|letterSpacing|fontWeight` (numbers; line height and letter spacing in px, as the reference tool applies them; a weight picks the family's face nearest it and the `wght` axis of a variable font) and `fontFamily|fontStyle` (strings; a weight bound as a number replaces a bound style name and the reverse). Every layer using the style shows the field resolved in its own modes; the style keeps it resolved in the default modes",
             true,
             bind_style
         ),
@@ -87,9 +87,11 @@ pub fn specs() -> Vec<CommandSpec> {
                     && ([&n.styles.fill, &n.styles.stroke, &n.styles.effect, &n.styles.grid, &n.styles.text]
                         .iter()
                         .any(|r| r.as_deref() == Some(sid.as_str()))
-                        || n.kind.text().is_some_and(|t| t.links_text_style(&sid)))
+                        || n.kind.text().is_some_and(|t| t.links_text_style(&sid))
+                        || n.linked_regions().any(|(_, r)| r.fill_style.as_deref() == Some(sid.as_str())))
                 {
                     let n = doc.get_mut(nid)?;
+                    n.map_region_links(|x| (x != sid).then(|| x.to_string()), |v| Some(v.to_string()));
                     for r in [&mut n.styles.fill, &mut n.styles.stroke, &mut n.styles.effect, &mut n.styles.grid, &mut n.styles.text] {
                         if r.as_deref() == Some(sid.as_str()) {
                             *r = None;
@@ -524,8 +526,13 @@ fn apply_style(s: &mut Session, p: &Value) -> Result<Value> {
             let doc = s.doc_mut()?;
             match range {
                 Some((a, b)) => {
+                    // Fields bound to variables come resolved in this layer's modes, as on whole layers.
+                    let def = match crate::style_vars::kind_for(doc, &style, i).into_owned() {
+                        StyleKind::Text { style, .. } => style,
+                        _ => def.clone(),
+                    };
                     if let NodeKind::Text(t) = &mut doc.get_mut(i)?.kind {
-                        t.link_text_style(a, b, def, &style.id);
+                        t.link_text_style(a, b, &def, &style.id);
                         // The list goes to the paragraphs touched; the rest is the layer's.
                         t.take_paragraph_style_in(a, b, paragraph);
                     }
@@ -545,6 +552,11 @@ fn apply_style(s: &mut Session, p: &Value) -> Result<Value> {
         (StyleKind::Grid { .. }, _) => "gridStyle",
     };
     for i in ids {
+        // A fill style is a layer-level fill edit: a text's characters' own fills go first, so
+        // they show the style (as `fill.*` and `variable.bind` on a fill do).
+        if field == "fillStyle" {
+            super::lists::take_character_fills(doc.get_mut(i)?);
+        }
         apply_style_ref(doc, i, field, Some(&style.id))?;
     }
     ok()
@@ -554,16 +566,26 @@ fn bind_style(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "style.bind";
     let st = req_string(cmd, p, "style")?;
     let field = req_string(cmd, p, "field")?;
+    // A library's variable is copied in (linked, read-only) and the style binds the copy; a failed
+    // bind rolls the copy back with it.
+    let copied = match get(p, "library") {
+        Some(_) => {
+            let (lib, key) = super::library::variable_arg(s, cmd, p, "variable")?;
+            Some(super::library::import_variable(s, &lib, &key)?)
+        }
+        None => None,
+    };
     let doc = s.doc_mut()?;
     let idx = doc.styles.iter().position(|x| x.id == st || x.name == st).ok_or_else(|| bad(cmd, "no such style"))?;
     if doc.styles.get(idx).is_some_and(|x| crate::library::is_remote_style(doc, &x.id)) {
         return Err(EngineError::Disabled(cmd.into(), crate::library::READ_ONLY.into()));
     }
-    let var = match string(p, "variable") {
+    let var = match copied.or_else(|| string(p, "variable")) {
         Some(v) => Some(doc.variables.get(&v).map(|x| (x.id.clone(), x.kind)).ok_or_else(|| bad(cmd, "no such variable"))?),
         None => None,
     };
     let Some(style) = doc.styles.get_mut(idx) else { return Err(bad(cmd, "no such style")) };
+    let old = style.clone();
     let want = crate::style_vars::field_type(&style.kind, &field).ok_or_else(|| bad(cmd, format!("the style has no field `{field}` to bind")))?;
     let key = crate::style_vars::canonical(&field);
     match var {
@@ -592,7 +614,7 @@ fn bind_style(s: &mut Session, p: &Value) -> Result<Value> {
     // The style takes its default-mode value, and each layer using it its own.
     let sid = style.id.clone();
     crate::style_vars::settle(doc);
-    propagate_style(doc, &sid);
+    propagate_style(doc, &sid, Some(&old));
     ok()
 }
 
@@ -621,6 +643,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let name = string(p, "name").map(|n| style_name(cmd, &n)).transpose()?;
     let Some(style) = doc.styles.get_mut(idx) else { return Err(bad(cmd, "no such style")) };
+    let old = style.clone();
     if let Some(n) = name {
         style.name = n;
     }
@@ -632,7 +655,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
         crate::style_vars::prune(style);
     }
     let sid = style.id.clone();
-    propagate_style(doc, &sid);
+    propagate_style(doc, &sid, Some(&old));
     ok()
 }
 
@@ -751,8 +774,9 @@ fn rename_folder(s: &mut Session, p: &Value) -> Result<Value> {
     ok()
 }
 
-/// Re-apply style `sid` to every node (and text chars) linked to it.
-pub fn propagate_style(doc: &mut Document, sid: &str) {
+/// Re-apply style `sid` to every node (and text chars) linked to it. `old` is the style as it
+/// was: text chars keep what they set unlike it (their local changes) and take the rest.
+pub fn propagate_style(doc: &mut Document, sid: &str, old: Option<&Style>) {
     let text_def = match doc.style(sid).map(|s| &s.kind) {
         Some(StyleKind::Text { style, paragraph }) => Some((style.clone(), paragraph.clone())),
         _ => None,
@@ -762,30 +786,66 @@ pub fn propagate_style(doc: &mut Document, sid: &str) {
         let Some(n) = doc.node(i) else { continue };
         if let Some((def, paragraph)) = &text_def {
             if n.kind.text().is_some_and(|t| t.links_text_style(sid)) {
-                let def = match doc.style(sid).map(|st| crate::style_vars::kind_for(doc, st, i).into_owned()) {
-                    Some(StyleKind::Text { style, .. }) => style,
-                    _ => def.clone(),
+                let text_of = |st: &Style| match crate::style_vars::kind_for(doc, st, i).into_owned() {
+                    StyleKind::Text { style, .. } => Some(style),
+                    _ => None,
                 };
+                let def = doc.style(sid).and_then(text_of).unwrap_or_else(|| def.clone());
+                let was = old.and_then(text_of);
                 if let Ok(n) = doc.get_mut(i)
                     && let NodeKind::Text(t) = &mut n.kind
                 {
-                    t.update_text_style(sid, &def);
+                    t.update_text_style(sid, was.as_ref(), &def);
                     t.update_paragraph_style(sid, paragraph);
                 }
             }
             continue;
         }
         let refs = n.styles.clone();
+        let regions = n.linked_regions().any(|(_, r)| r.fill_style.as_deref() == Some(sid));
         for (field, r) in [("fillStyle", &refs.fill), ("strokeStyle", &refs.stroke), ("effectStyle", &refs.effect), ("gridStyle", &refs.grid)] {
             if r.as_deref() == Some(sid) {
                 let _ = apply_style_ref(doc, i, field, Some(sid));
             }
         }
+        if regions {
+            follow_region_styles(doc, i, Some(sid));
+        }
     }
 }
 
-/// Text style links follow edits (on `ids`): chars that no longer show their style's values (or
-/// whose style is gone) unlink, and a layer's link is the style all its chars share.
+/// Vector `id`'s regions linked to style `only` (every linked region when `None`) take its paints,
+/// resolved in the layer's modes (only what changed, so an unchanged layer stays shared). A region
+/// whose style is missing or isn't a paint style keeps the paints it has.
+pub(crate) fn follow_region_styles(doc: &mut Document, id: NodeId, only: Option<&str>) {
+    let Some(n) = doc.node(id) else { return };
+    let mut sets: Vec<(usize, Vec<Paint>)> = Vec::new();
+    for (index, region) in n.linked_regions() {
+        let Some(sid) = region.fill_style.as_deref().filter(|s| only.is_none_or(|o| o == *s)) else { continue };
+        let Some(st) = doc.style(sid) else { continue };
+        if let StyleKind::Paint { paints } = crate::style_vars::kind_for(doc, st, id).as_ref()
+            && region.fills.as_ref() != Some(paints)
+        {
+            sets.push((index, paints.clone()));
+        }
+    }
+    if sets.is_empty() {
+        return;
+    }
+    if let Ok(n) = doc.get_mut(id)
+        && let NodeKind::Vector { network } = &mut n.kind
+    {
+        for (index, paints) in sets {
+            if let Some(region) = network.regions.get_mut(index) {
+                region.fills = Some(paints);
+            }
+        }
+    }
+}
+
+/// Text style links follow edits (on `ids`): chars whose style is gone unlink (chars edited keep
+/// their link, the edit a local change on top of the style), and a layer's link is the style all
+/// its chars share.
 pub fn sync_text_styles(doc: &mut Document, ids: &[NodeId]) {
     let linked = |n: &Node| match &n.kind {
         NodeKind::Text(t) => n.styles.text.is_some() || t.style.style_id.is_some() || t.runs.iter().any(|r| r.style.style_id.is_some()),
@@ -795,14 +855,6 @@ pub fn sync_text_styles(doc: &mut Document, ids: &[NodeId]) {
     if ids.is_empty() {
         return;
     }
-    let defs: BTreeMap<String, TextStyle> = doc
-        .styles
-        .iter()
-        .filter_map(|s| match &s.kind {
-            StyleKind::Text { style, .. } => Some((s.id.clone(), style.clone())),
-            _ => None,
-        })
-        .collect();
     // What each text style sets at the paragraph level (#1829); no variable binds those.
     let paras: BTreeMap<&str, &ParagraphStyle> = doc
         .styles
@@ -812,30 +864,21 @@ pub fn sync_text_styles(doc: &mut Document, ids: &[NodeId]) {
             _ => None,
         })
         .collect();
-    let varying: Vec<&Style> = doc.styles.iter().filter(|s| !s.bound.is_empty() && matches!(s.kind, StyleKind::Text { .. })).collect();
     let mut updates: Vec<(NodeId, Option<StyleId>, TextData)> = Vec::new();
     for id in ids {
         let Some(n) = doc.node(id) else { continue };
         let NodeKind::Text(t) = &n.kind else { continue };
-        // Styles with bound fields read as this layer sees them.
-        let mut defs = std::borrow::Cow::Borrowed(&defs);
-        for st in &varying {
-            if let StyleKind::Text { style, .. } = crate::style_vars::kind_for(doc, st, id).into_owned() {
-                defs.to_mut().insert(st.id.clone(), style);
-            }
-        }
         let mut t2 = t.clone();
-        // A layer linked as a whole whose chars carry no link yet (imported): they link now.
+        // A layer linked as a whole whose chars carry no link yet (imported): they link now, what
+        // they set unlike the style kept as local changes.
         if let Some(sid) = &n.styles.text
             && t2.text_style_link() == Some(None)
-            && let Some(def) = defs.get(sid)
-            && t2.spans().iter().all(|(_, _, s)| s.shows_text_style(def))
             && paras.get(sid.as_str()).is_some_and(|ps| t2.shows_paragraph_style(ps))
         {
             let len = t2.char_count();
             t2.restyle(0, len, |s| s.style_id = Some(sid.clone()));
         }
-        t2.check_text_styles(|sid| defs.get(sid));
+        t2.check_text_styles(|sid| paras.contains_key(sid));
         // Chars whose paragraphs left their style's list, and every char of a layer whose
         // paragraph spacing, indent or features were edited, unlink too (#1829).
         let gone: Vec<(usize, usize)> = t2
@@ -870,7 +913,9 @@ pub fn sync_text_styles(doc: &mut Document, ids: &[NodeId]) {
 /// ([`sync_text_styles`]).
 pub fn sync_list_styles(doc: &mut Document, before: &Document, ids: &[NodeId]) {
     for &id in ids {
-        let (Some(n), Some(b)) = (doc.node(id), before.node(id)) else { continue };
+        let Some(b) = before.node(id) else { continue };
+        unlink_edited_regions(doc, b, id);
+        let Some(n) = doc.node(id) else { continue };
         if n.styles.is_empty() {
             continue;
         }
@@ -889,6 +934,38 @@ pub fn sync_list_styles(doc: &mut Document, before: &Document, ids: &[NodeId]) {
         for (gone, r) in [(fill, &mut n.styles.fill), (stroke, &mut n.styles.stroke), (effect, &mut n.styles.effect), (grid, &mut n.styles.grid)] {
             if gone {
                 *r = None;
+            }
+        }
+    }
+}
+
+/// A vector region linked to a style whose fills an edit changed (`was`: the layer before it) away
+/// from the style's paints unlinks, as a layer's fills do ([`sync_list_styles`]). Regions are
+/// matched by index and link, so a region an edit only moved or reshaped keeps its link.
+fn unlink_edited_regions(doc: &mut Document, was: &Node, id: NodeId) {
+    let Some(n) = doc.node(id) else { return };
+    let NodeKind::Vector { network: old } = &was.kind else { return };
+    let gone: Vec<usize> = n
+        .linked_regions()
+        .filter(|(i, r)| {
+            let Some(sid) = r.fill_style.as_deref() else { return false };
+            let edited = old.regions.get(*i).is_some_and(|o| o.fill_style == r.fill_style && o.fills != r.fills);
+            edited
+                && doc.style(sid).is_some_and(
+                    |st| !matches!(crate::style_vars::kind_for(doc, st, id).as_ref(), StyleKind::Paint { paints } if Some(paints) == r.fills.as_ref()),
+                )
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if gone.is_empty() {
+        return;
+    }
+    if let Ok(n) = doc.get_mut(id)
+        && let NodeKind::Vector { network } = &mut n.kind
+    {
+        for i in gone {
+            if let Some(r) = network.regions.get_mut(i) {
+                r.fill_style = None;
             }
         }
     }
@@ -932,20 +1009,36 @@ pub(crate) fn bind_variable(cmd: &str, doc: &mut Document, ids: &[NodeId], field
             }
         }
     }
+    use super::lists::{BoundList, list_binding, paint_binding_key};
+    // `fill` and `fills/0/color` name the same paint colour: binding through one replaces the other.
+    let slot = match list_binding(field) {
+        Some((l @ (BoundList::Fills | BoundList::Strokes), i, "color")) => Some((l == BoundList::Fills, i)),
+        _ => None,
+    };
     for i in ids {
         let n = doc.get_mut(*i)?;
+        // A fill binding is a layer-level fill edit: a text's characters' own fills go first (the
+        // list they shared becomes the layer's), so the bound paint is the one they show.
+        if vid.is_some() && matches!(slot, Some((true, _))) {
+            super::lists::take_character_fills(n);
+        }
+        let prev = match slot {
+            Some((fills, idx)) => paint_binding_key(n, fills, idx).and_then(|k| n.bound.get(k)).cloned(),
+            None => n.bound.get(field).cloned(),
+        };
+        let had = match slot {
+            Some((fills, idx)) => unbind_slot(n, fills, idx),
+            None => n.bound.remove(field).is_some(),
+        };
         match vid {
             Some(v) => {
-                if n.bound.get(field).map(String::as_str) != Some(v) {
+                if prev.as_deref() != Some(v) {
                     rebind_paint_alpha(&mut n.fills, &mut n.strokes, field, true);
                 }
                 n.bound.insert(field.to_string(), v.to_string());
             }
-            None => {
-                if n.bound.remove(field).is_some() {
-                    rebind_paint_alpha(&mut n.fills, &mut n.strokes, field, false);
-                }
-            }
+            None if had => rebind_paint_alpha(&mut n.fills, &mut n.strokes, field, false),
+            None => {}
         }
     }
     Ok(())
@@ -988,8 +1081,26 @@ pub(crate) fn rebind_paint_alpha(fills: &mut [Paint], strokes: &mut [Paint], fie
     }
 }
 
-/// `variable.setMode`: choose a collection's mode on frames (the page when none are given).
+/// Drop the bindings of vector region `region` whose variable `gone` says, its paints keeping the
+/// colours they show: a bound colour's alpha goes back into the paint's opacity, as a layer's
+/// does when it is unbound ([`rebind_paint_alpha`]).
+pub(crate) fn unbind_region(region: &mut figcraft_doc::Region, gone: impl Fn(&VariableId) -> bool) {
+    let fields: Vec<String> = region.bound.iter().filter(|(_, v)| gone(v)).map(|(f, _)| f.clone()).collect();
+    if let Some(fills) = region.fills.as_mut() {
+        for field in &fields {
+            rebind_paint_alpha(fills, &mut [], field, false);
+        }
+    }
+    region.bound.retain(|_, v| !gone(v));
+}
+
+/// `variable.setMode`: choose a collection's mode on frames (the page when none are given); a
+/// library collection's mode counts as inserted on each layer that takes it.
 pub fn set_mode(s: &mut Session, p: &Value) -> Result<Value> {
+    crate::library::counting_links(s, false, |s| set_modes(s, p))
+}
+
+fn set_modes(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "variable.setMode";
     let c = req_string(cmd, p, "collection")?;
     let doc = s.doc()?;
@@ -1310,6 +1421,25 @@ pub(crate) fn unfold_imported_bound_alpha(doc: &mut Document) {
             unfold(if list == BoundList::Fills { n.fills.get_mut(j) } else { n.strokes.get_mut(j) }, a);
         }
     }
+    // Vector regions' own bound paints, as a layer's.
+    let ids: Vec<NodeId> = doc.nodes().filter(|n| n.linked_regions().any(|(_, r)| !r.bound.is_empty())).map(|n| n.id).collect();
+    for id in ids {
+        let modes = doc.modes_for(id);
+        let Some(n) = doc.node(id) else { continue };
+        let found: Vec<(usize, usize, f32)> = n
+            .linked_regions()
+            .flat_map(|(r, region)| alphas(&doc.variables, &region.bound, &modes).into_iter().map(move |(_, j, a)| (r, j, a)))
+            .collect();
+        if found.is_empty() {
+            continue;
+        }
+        let Ok(n) = doc.get_mut(id) else { continue };
+        if let NodeKind::Vector { network } = &mut n.kind {
+            for (r, j, a) in found {
+                unfold(network.regions.get_mut(r).and_then(|region| region.fills.as_mut()).and_then(|f| f.get_mut(j)), a);
+            }
+        }
+    }
     doc.take_dirty();
     doc.mark_dirty(pending);
 }
@@ -1469,12 +1599,16 @@ fn apply_bindings_matching(doc: &mut Document, only: Option<&std::collections::B
         return;
     }
 
-    let bound: Vec<NodeId> = match only {
-        Some(ids) => ids.iter().copied().filter(|i| doc.node(*i).is_some_and(|n| !n.bound.is_empty())).collect(),
-        None => doc.nodes().filter(|n| !n.bound.is_empty()).map(|n| n.id).collect(),
+    let has = |n: &Node| !n.bound.is_empty() || n.linked_regions().any(|(_, r)| !r.bound.is_empty());
+    let mut bound: Vec<NodeId> = match only {
+        Some(ids) => ids.iter().copied().filter(|i| doc.node(*i).is_some_and(has)).collect(),
+        None => doc.nodes().filter(|n| has(n)).map(|n| n.id).collect(),
     };
+    // Parents first: a bound size resizes the layers inside, whose own bindings then win (#3027).
+    bound.sort_by_cached_key(|i| doc.ancestors(*i).len());
     for id in bound {
         let modes = doc.modes_for(id);
+        apply_region_bindings(doc, id, &modes, &include);
         let scale = scale_of(doc, id);
         let Some(n) = doc.node(id) else { continue };
         let binds = n.bound.clone();
@@ -1636,6 +1770,63 @@ fn apply_paint_bindings(doc: &mut Document, id: NodeId, sets: &[(bool, usize, Op
     {
         n.fills = fills;
         n.strokes = strokes;
+    }
+}
+
+/// Write the colours variables give vector `id`'s region paints (`include`d fields of each region's
+/// `bound`) into those paints, resolved in `modes` (only what changed, so an unchanged layer stays
+/// shared).
+fn apply_region_bindings(doc: &mut Document, id: NodeId, modes: &BTreeMap<CollectionId, ModeId>, include: &impl Fn(&str) -> bool) {
+    use super::lists::{BoundList, list_binding, stop_binding};
+    let Some(n) = doc.node(id) else { return };
+    let mut sets: Vec<(usize, usize, Option<usize>, Color)> = Vec::new();
+    for (r, region) in n.linked_regions() {
+        for (field, var) in region.bound.iter().filter(|(f, _)| include(f)) {
+            let Some((BoundList::Fills, i, prop)) = list_binding(field) else { continue };
+            let stop = if prop == "color" { None } else { stop_binding(prop) };
+            if prop != "color" && stop.is_none() {
+                continue;
+            }
+            if let Some(VariableValue::Color(c)) = doc.variables.resolve(var, modes) {
+                sets.push((r, i, stop, c));
+            }
+        }
+    }
+    let NodeKind::Vector { network } = &n.kind else { return };
+    // Whether writing `c` changes paint `i` (or its stop) of `fills`, as [`set_paint_color`] writes it.
+    let differs = |fills: &[Paint], i: usize, stop: Option<usize>, c: Color| match (fills.get(i), stop) {
+        (Some(p), Some(j)) => matches!(&p.kind, PaintKind::Gradient(g) if g.stops.get(j).is_some_and(|s| s.color != c)),
+        (Some(p), None) => p.kind != PaintKind::Solid { color: c },
+        (None, None) => i == 0,
+        (None, Some(_)) => false,
+    };
+    sets.retain(|(r, i, stop, c)| network.regions.get(*r).and_then(|region| region.fills.as_deref()).is_some_and(|f| differs(f, *i, *stop, *c)));
+    if sets.is_empty() {
+        return;
+    }
+    // Only the paint stacks a value changes are copied and written.
+    let mut changed: Vec<(usize, Vec<Paint>)> = Vec::new();
+    for (r, i, stop, c) in sets {
+        let at = match changed.iter().position(|(x, _)| *x == r) {
+            Some(at) => at,
+            None => {
+                let Some(fills) = network.regions.get(r).and_then(|region| region.fills.clone()) else { continue };
+                changed.push((r, fills));
+                changed.len() - 1
+            }
+        };
+        if let Some((_, fills)) = changed.get_mut(at) {
+            set_paint_color(fills, i, stop, c);
+        }
+    }
+    if let Ok(n) = doc.get_mut(id)
+        && let NodeKind::Vector { network } = &mut n.kind
+    {
+        for (r, fills) in changed {
+            if let Some(region) = network.regions.get_mut(r) {
+                region.fills = Some(fills);
+            }
+        }
     }
 }
 

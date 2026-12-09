@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use figcraft_doc::test_support::{masking_group, nested_shown_masks};
+
 use super::*;
 use crate::tests::{inflated, page_count, png};
 use figcraft_color::{Color, ImageScaleMode, Paint};
@@ -196,7 +198,7 @@ fn hostile_links_are_skipped() {
 fn images_are_embedded_once() {
     let mut d = Document::new("dedupe");
     let p = d.first_page().unwrap_or(NodeId(0));
-    d.images.insert("same".into(), ImageData { bytes: Arc::new(png(16, 16)), width: 16, height: 16 });
+    d.images.insert("same".into(), ImageData::new(Arc::new(png(16, 16)), 16, 16));
     let f = d.create(p, NodeKind::Frame, "F", 0.0, 0.0, 400.0, 100.0).unwrap();
     for i in 0..4 {
         let r = d.create(f, NodeKind::Rectangle, "R", f64::from(i) * 100.0, 0.0, 90.0, 90.0).unwrap();
@@ -300,4 +302,39 @@ fn an_oversized_link_is_dropped_before_it_is_copied_per_line() {
     d.get_mut(t).unwrap().fills = vec![Paint::solid(Color::BLACK)];
     let pdf = export_pdf(&d, &[f], &PdfOptions::default()).unwrap();
     assert_eq!(text(&pdf).matches("/Subtype/Link").count(), 0);
+}
+
+#[test]
+fn a_shown_mask_draws_as_a_layer_too() {
+    let curves = |show| {
+        let (mut d, f) = masked_doc(MaskType::Vector);
+        let m = d.nodes().find(|n| n.name == "Mask").map(|n| n.id).unwrap();
+        d.get_mut(m).unwrap().show_mask = show;
+        inflated(&export_pdf(&d, &[f], &PdfOptions::default()).unwrap()).matches(" c").count()
+    };
+    // The ellipse is drawn as well as clipped by.
+    assert!(curves(true) > curves(false));
+}
+
+#[test]
+fn nested_shown_masks_export_once_per_level() {
+    // 2^40 walks if each level's soft mask drew its shown masks again.
+    let (d, _, g) = nested_shown_masks(40).unwrap();
+    assert!(export_pdf(&d, &[g], &PdfOptions::default()).unwrap().starts_with(b"%PDF"));
+}
+
+#[test]
+fn a_shown_mask_inside_a_mask_also_masks_for_it() {
+    // The masked group made the mask of an outer group: its shown ellipse draws in that mask too,
+    // from the one drawing it also masks with.
+    let export = |show| {
+        let (mut d, f) = masked_doc(MaskType::Alpha);
+        let m = d.nodes().find(|n| n.name == "Mask").map(|n| n.id).unwrap();
+        d.get_mut(m).unwrap().show_mask = show;
+        let g = d.node(m).unwrap().parent.unwrap();
+        masking_group(&mut d, g).unwrap();
+        let pdf = inflated(&export_pdf(&d, &[f], &PdfOptions::default()).unwrap());
+        pdf.matches(" Do").count()
+    };
+    assert!(export(true) > export(false));
 }

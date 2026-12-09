@@ -9,7 +9,7 @@
 use figcraft_color::{Color, Gradient, GradientKind, ImagePaint, ImageScaleMode, Paint, PaintKind};
 use figcraft_doc::{
     ContentAlign, CrossAlign, Document, EffectKind, LayoutMode, LetterSpacing, LineHeight, MainAlign, Node, NodeId, NodeKind, Shadow, Sizing,
-    TextAlignH, TextCase, TextDecoration, Variable,
+    TextAlignH, TextCase, TextDecoration, Variable, WordBreak,
 };
 use serde_json::json;
 
@@ -22,7 +22,7 @@ mod arkui;
 mod compose;
 mod css;
 mod flutter;
-mod html;
+pub(crate) mod html;
 mod swift;
 mod uno;
 
@@ -37,9 +37,12 @@ pub(crate) use flutter::{FLUTTER_IMPORT, Place, flutter, flutter_indent};
 use html::html;
 pub(crate) use html::{Markup, Names, class_name};
 pub(crate) use swift::swift;
-pub(crate) use uno::uno;
+pub(crate) use uno::{
+    MAX_LITERAL, UnoAsset, UnoAssetSource, comment_name, cs_color, cs_ident, cs_literal, cs_param, cs_qualified, cs_unique, uno, uno_class, uno_slot,
+    with_assets,
+};
 #[cfg(test)]
-pub(crate) use uno::{asset_name, cs_ident, cs_literal, cs_unique, path_data};
+pub(crate) use uno::{asset_name, path_data};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![spec!(
@@ -376,12 +379,18 @@ fn visible_fills(n: &Node) -> impl DoubleEndedIterator<Item = (usize, &Paint)> {
     n.fills.iter().enumerate().filter(|(_, p)| p.visible)
 }
 
+/// A text layer's visible colour and gradient fills, bottom first: the paints native targets can
+/// colour glyphs with.
+fn text_paints(n: &Node) -> Vec<(usize, &Paint)> {
+    visible_fills(n).filter(|(_, p)| matches!(p.kind, PaintKind::Solid { .. } | PaintKind::Gradient(_))).collect()
+}
+
 /// The file an image fill's picture is handed over as by `file.exportAssets`, as its name without
 /// extension (the start of its content hash) and its extension; `image.png` when the file doesn't
 /// hold the picture, as CSS writes it.
 fn image_asset(doc: &Document, image: &ImagePaint) -> (String, &'static str) {
     crate::asset_handoff::image_file(doc, &image.image)
-        .map_or_else(|_| ("image".to_string(), "png"), |(_, hash, ext)| (crate::asset_handoff::file_stem(&hash).to_string(), ext))
+        .map_or_else(|_| ("image".to_string(), "png"), |h| (crate::asset_handoff::file_stem(&h.hash).to_string(), h.ext))
 }
 
 /// A `//` line at `pad` for each visible pattern fill: a pattern's cells are layers, which no native
@@ -542,6 +551,13 @@ mod tests {
     use crate::params::id_of;
     use serde_json::json;
 
+    /// A gradient from opaque black to transparent black, the ramp the expected code is written for.
+    fn fade(kind: figcraft_color::GradientKind) -> figcraft_color::Gradient {
+        let mut g = figcraft_color::Gradient::default_for(kind, Color::BLACK);
+        g.stops[1].color = Color::BLACK.with_alpha(0.0);
+        g
+    }
+
     #[test]
     fn num_keeps_finite_values_past_the_x100_overflow() {
         for v in [1e307, -1e307, f64::MAX] {
@@ -578,7 +594,7 @@ mod tests {
     fn css_gradient_folds_in_paint_opacity() {
         let mut s = Session::new();
         let f = id_of(&s.execute("frame.create", &json!({"x": 0, "y": 0, "width": 200, "height": 100})).unwrap()["id"]).unwrap();
-        let mut p = figcraft_color::Paint::gradient(figcraft_color::Gradient::default_for(figcraft_color::GradientKind::Linear, Color::BLACK));
+        let mut p = figcraft_color::Paint::gradient(fade(figcraft_color::GradientKind::Linear));
         p.opacity = 0.5;
         s.doc_mut().unwrap().get_mut(f).unwrap().fills = vec![p];
         let css = code_for(s.doc().unwrap(), f, CodeLang::Css);
@@ -589,7 +605,7 @@ mod tests {
     /// The measured frame: white at the bottom, a 20% gradient above it, 50% black on top.
     fn layered_frame(s: &mut Session) -> figcraft_doc::NodeId {
         let f = id_of(&s.execute("frame.create", &json!({"x": 0, "y": 0, "width": 200, "height": 120})).unwrap()["id"]).unwrap();
-        let mut g = figcraft_color::Paint::gradient(figcraft_color::Gradient::default_for(figcraft_color::GradientKind::Linear, Color::BLACK));
+        let mut g = figcraft_color::Paint::gradient(fade(figcraft_color::GradientKind::Linear));
         g.opacity = 0.2;
         let mut top = figcraft_color::Paint::solid(Color::BLACK);
         top.opacity = 0.5;
@@ -1028,9 +1044,9 @@ mod tests {
         }
     }
 
-    /// White, a 20% default linear gradient of black, then 50% black: bottom to top.
+    /// White, a 20% linear fade of black, then 50% black: bottom to top.
     fn three_fills() -> Vec<figcraft_color::Paint> {
-        let mut gradient = figcraft_color::Paint::gradient(figcraft_color::Gradient::default_for(figcraft_color::GradientKind::Linear, Color::BLACK));
+        let mut gradient = figcraft_color::Paint::gradient(fade(figcraft_color::GradientKind::Linear));
         gradient.opacity = 0.2;
         let mut top = figcraft_color::Paint::solid(Color::BLACK);
         top.opacity = 0.5;
@@ -1145,9 +1161,9 @@ mod tests {
 
     #[test]
     fn native_gradients_are_written_as_gradients() {
-        use figcraft_color::{Gradient, GradientKind};
+        use figcraft_color::GradientKind;
         let mut s = Session::new();
-        let radial = one_gradient(&mut s, Gradient::default_for(GradientKind::Radial, Color::BLACK));
+        let radial = one_gradient(&mut s, fade(GradientKind::Radial));
         let doc = s.doc().unwrap();
         let sw = code_for(doc, radial, CodeLang::SwiftUi);
         assert!(sw.contains("RadialGradient(stops: ["), "{sw}");
@@ -1161,14 +1177,14 @@ mod tests {
             ),
             "{dart}"
         );
-        let angular = one_gradient(&mut s, Gradient::default_for(GradientKind::Angular, Color::BLACK));
+        let angular = one_gradient(&mut s, fade(GradientKind::Angular));
         let doc = s.doc().unwrap();
         assert!(code_for(doc, angular, CodeLang::SwiftUi).contains("angle: .degrees(90))"));
         assert!(code_for(doc, angular, CodeLang::Compose).contains("Brush.sweepGradient("));
         assert!(code_for(doc, angular, CodeLang::Flutter).contains("transform: GradientRotation(1.57))"));
         // Compose snaps a linear gradient to one of eight directions.
         let mut directed = |from: (f64, f64), to: (f64, f64)| {
-            let mut g = Gradient::default_for(GradientKind::Linear, Color::BLACK);
+            let mut g = fade(GradientKind::Linear);
             (g.from, g.to) = (from, to);
             let id = one_gradient(&mut s, g);
             code_for(s.doc().unwrap(), id, CodeLang::Compose)
@@ -1180,11 +1196,173 @@ mod tests {
         let corner = directed((0.0, 0.0), (1.0, 1.0));
         assert!(corner.contains("end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)"), "{corner}");
         // A single stop is written twice, since a brush needs two colours.
-        let mut one = Gradient::default_for(GradientKind::Linear, Color::BLACK);
+        let mut one = fade(GradientKind::Linear);
         one.stops.truncate(1);
         let id = one_gradient(&mut s, one);
         let kt = code_for(s.doc().unwrap(), id, CodeLang::Compose);
         assert_eq!(kt.matches(" to Color(").count(), 2, "{kt}");
+    }
+
+    const ARK_GRADIENT: &str = ".linearGradient({ angle: 180, colors: [['#33000000', 0], ['#00000000', 1]] })";
+
+    #[test]
+    fn arkui_stacks_a_box_per_fill_under_the_content_bottom_first() {
+        let mut s = Session::new();
+        let f = fill_layer(&mut s, "frame", 120.0, three_fills());
+        s.execute("node.set", &json!({"id": f, "props": {"cornerRadius": 4}})).unwrap();
+        let code = code_for(s.doc().unwrap(), f, CodeLang::ArkUi);
+        let want = format!(
+            "Stack() {{
+    Column()
+        .width(200)
+        .height(120)
+        .backgroundColor('#FFFFFF')
+    Column()
+        .width(200)
+        .height(120)
+        {ARK_GRADIENT}
+    Column()
+        .width(200)
+        .height(120)
+        .backgroundColor('#80000000')
+    Stack({{ alignContent: Alignment.TopStart }}) {{
+    }}
+        .width(200)
+        .height(120)
+}}
+    .width(200)
+    .height(120)
+    .clip(true)
+    .borderRadius(4)
+"
+        );
+        assert_eq!(code, want);
+        // A rectangle stacks its fills the same way, clipped to its corners.
+        let r = fill_layer(&mut s, "rectangle", 120.0, three_fills());
+        let code = code_for(s.doc().unwrap(), r, CodeLang::ArkUi);
+        assert!(code.starts_with("Stack() {\n    Column()\n"), "{code}");
+        let (white, gradient, half) = (at(&code, "'#FFFFFF'"), at(&code, ARK_GRADIENT), at(&code, "'#80000000'"));
+        assert!(white < gradient && gradient < half, "{code}");
+        assert!(code.ends_with("}\n    .clip(true)\n    .borderRadius(8)\n    .width(200)\n    .height(120)\n"), "{code}");
+        // An ellipse clips its stack to the ellipse and draws its stroke over the fills.
+        let e = fill_layer(&mut s, "ellipse", 120.0, three_fills());
+        s.execute("node.set", &json!({"id": e, "props": {"strokes": [{"type": "solid", "color": "#FF0000"}], "strokeWeight": 2}})).unwrap();
+        let code = code_for(s.doc().unwrap(), e, CodeLang::ArkUi);
+        assert_eq!(code.matches("Column()").count(), 3, "{code}");
+        let stroke = at(&code, "    Ellipse({ width: 200, height: 120 })\n        .fill(Color.Transparent)\n        .stroke('#FF0000')");
+        assert!(at(&code, "'#80000000'") < stroke, "{code}");
+        assert!(code.contains("}\n    .width(200)\n    .height(120)\n    .clip(new Ellipse({ width: 200, height: 120 }))\n"), "{code}");
+    }
+
+    #[test]
+    fn arkui_writes_a_frames_and_a_groups_children_above_their_fills() {
+        let mut s = Session::new();
+        let f = fill_layer(&mut s, "frame", 120.0, three_fills());
+        let a = id_of(&s.execute("shape.rectangle", &json!({"x": 10, "y": 20, "width": 30, "height": 40, "parent": f})).unwrap()["id"]).unwrap();
+        let b = id_of(&s.execute("shape.ellipse", &json!({"x": 50, "y": 60, "width": 24, "height": 24, "parent": f})).unwrap()["id"]).unwrap();
+        let code = code_for(s.doc().unwrap(), f, CodeLang::ArkUi);
+        // The fills, bottom first, then the content container with the children in order, each at
+        // its position, one step inside the fill Stack.
+        let half = at(&code, "'#80000000'");
+        let content = at(&code, "\n    Stack({ alignContent: Alignment.TopStart }) {\n");
+        let (rect, ellipse) = (at(&code, "\n        Column()\n"), at(&code, "\n        Ellipse({ width: 24, height: 24 })\n"));
+        assert!(at(&code, "'#FFFFFF'") < at(&code, ARK_GRADIENT) && half < content, "{code}");
+        assert!(content < rect && rect < ellipse, "{code}");
+        assert!(code.contains("            .position({ x: 10, y: 20 })\n"), "{code}");
+        assert!(code.contains("            .position({ x: 50, y: 60 })\n"), "{code}");
+        assert!(code.ends_with("    }\n        .width(200)\n        .height(120)\n}\n    .width(200)\n    .height(120)\n"), "{code}");
+        // A group stacks its fills under its children the same way.
+        let g = id_of(&s.execute("object.group", &json!({"ids": [a, b]})).unwrap()["id"]).unwrap();
+        s.doc_mut().unwrap().get_mut(g).unwrap().fills = three_fills();
+        let code = code_for(s.doc().unwrap(), g, CodeLang::ArkUi);
+        assert!(code.starts_with("Stack() {\n    Column()\n"), "{code}");
+        assert_eq!(code.matches("\n    Column()\n").count(), 3, "{code}");
+        let content = at(&code, "\n    Stack({ alignContent: Alignment.TopStart }) {\n");
+        assert!(at(&code, "'#80000000'") < content && content < at(&code, "Ellipse({ width: 24, height: 24 })"), "{code}");
+        assert_eq!(code.matches(".position({").count(), 2, "{code}");
+    }
+
+    #[test]
+    fn arkui_fill_stacks_keep_every_nested_layer() {
+        // Fourteen nested frames: the fill Stacks around them cost none of the depth limit.
+        let mut s = Session::new();
+        let nest = |s: &mut Session, fills: fn() -> Vec<figcraft_color::Paint>| {
+            let root = fill_layer(s, "frame", 120.0, fills());
+            let mut parent = root;
+            for i in 0..14 {
+                parent = id_of(
+                    &s.execute("frame.create", &json!({"x": 1, "y": 1, "width": 40, "height": 40, "parent": parent, "name": format!("level {i}")}))
+                        .unwrap()["id"],
+                )
+                .unwrap();
+                s.doc_mut().unwrap().get_mut(parent).unwrap().fills = fills();
+            }
+            root
+        };
+        let one = nest(&mut s, || vec![figcraft_color::Paint::solid(Color::WHITE)]);
+        let many = nest(&mut s, three_fills);
+        let doc = s.doc().unwrap();
+        let (one, many) = (code_for(doc, one, CodeLang::ArkUi), code_for(doc, many, CodeLang::ArkUi));
+        let cut = |code: &str| code.lines().map(str::trim).find(|l| l.starts_with("// level")).map(str::to_string);
+        assert!(cut(&one).is_some(), "{one}");
+        assert_eq!(cut(&many), cut(&one), "{many}");
+        let containers = |code: &str| code.matches("Stack({ alignContent: Alignment.TopStart })").count();
+        assert_eq!(containers(&many), containers(&one), "{many}");
+    }
+
+    #[test]
+    fn arkui_writes_a_lone_gradient_as_a_gradient() {
+        use figcraft_color::GradientKind;
+        let mut s = Session::new();
+        let mut g = fade(GradientKind::Linear);
+        g.stops[0].color = Color::WHITE;
+        let f = one_gradient(&mut s, g.clone());
+        let code = code_for(s.doc().unwrap(), f, CodeLang::ArkUi);
+        // On the layer itself: no fill boxes, and no first-stop colour.
+        assert_eq!(
+            code,
+            "Stack({ alignContent: Alignment.TopStart }) {\n}\n    .width(200)\n    .height(120)\n    .linearGradient({ angle: 180, colors: [['#FFFFFF', 0], ['#00000000', 1]] })\n"
+        );
+        let r = fill_layer(&mut s, "rectangle", 120.0, vec![figcraft_color::Paint::gradient(g.clone())]);
+        let code = code_for(s.doc().unwrap(), r, CodeLang::ArkUi);
+        assert!(code.starts_with("Column()\n    .linearGradient({ angle: 180,"), "{code}");
+        // An ellipse can't fill its shape with a gradient: a box clipped to the ellipse carries it.
+        let e = fill_layer(&mut s, "ellipse", 120.0, vec![figcraft_color::Paint::gradient(g)]);
+        let code = code_for(s.doc().unwrap(), e, CodeLang::ArkUi);
+        assert!(code.starts_with("Stack() {\n    Column()\n        .width(200)\n        .height(120)\n        .linearGradient("), "{code}");
+        assert!(code.contains(".clip(new Ellipse({ width: 200, height: 120 }))"), "{code}");
+        assert!(!code.contains(".fill("), "{code}");
+        // Radial and angular gradients sit at their start handle, in vp from the top left.
+        let radial = one_gradient(&mut s, fade(GradientKind::Radial));
+        let code = code_for(s.doc().unwrap(), radial, CodeLang::ArkUi);
+        assert!(code.contains(".radialGradient({ center: [100, 60], radius: 60, colors: [['#000000', 0], ['#00000000', 1]] })"), "{code}");
+        let angular = one_gradient(&mut s, fade(GradientKind::Angular));
+        let code = code_for(s.doc().unwrap(), angular, CodeLang::ArkUi);
+        assert!(code.contains(".sweepGradient({ center: [100, 60], start: 0, end: 360, rotation: 90, colors: ["), "{code}");
+        // A gradient running to the right is a 90 degree one.
+        g = fade(GradientKind::Linear);
+        (g.from, g.to) = ((0.0, 0.5), (1.0, 0.5));
+        let right = one_gradient(&mut s, g);
+        assert!(code_for(s.doc().unwrap(), right, CodeLang::ArkUi).contains(".linearGradient({ angle: 90, "));
+    }
+
+    #[test]
+    fn arkui_one_solid_fill_is_unchanged() {
+        let mut s = Session::new();
+        let fills = || vec![figcraft_color::Paint::solid(Color::WHITE)];
+        let f = fill_layer(&mut s, "frame", 100.0, fills());
+        let r = fill_layer(&mut s, "rectangle", 100.0, fills());
+        let e = fill_layer(&mut s, "ellipse", 100.0, fills());
+        let doc = s.doc().unwrap();
+        assert_eq!(
+            code_for(doc, f, CodeLang::ArkUi),
+            "Stack({ alignContent: Alignment.TopStart }) {\n}\n    .width(200)\n    .height(100)\n    .backgroundColor('#FFFFFF')\n"
+        );
+        assert_eq!(
+            code_for(doc, r, CodeLang::ArkUi),
+            "Column()\n    .backgroundColor('#FFFFFF')\n    .borderRadius(8)\n    .width(200)\n    .height(100)\n"
+        );
+        assert_eq!(code_for(doc, e, CodeLang::ArkUi), "Ellipse({ width: 200, height: 100 })\n    .fill('#FFFFFF')\n");
     }
 
     #[test]
@@ -1217,7 +1395,7 @@ mod tests {
     fn photo_under_overlay(s: &mut Session, kind: &str, mode: figcraft_color::ImageScaleMode) -> (NodeId, String) {
         let bytes = b"\x89PNG\r\n\x1a\nphoto".to_vec();
         let hash = figcraft_format::image_hash(&bytes);
-        let data = figcraft_doc::ImageData { bytes: std::sync::Arc::new(bytes), width: 4, height: 3 };
+        let data = figcraft_doc::ImageData::new(std::sync::Arc::new(bytes), 4, 3);
         s.doc_mut().unwrap().images.insert(hash.clone(), data);
         let mut overlay = figcraft_color::Paint::solid(Color::BLACK);
         overlay.opacity = 0.5;
@@ -1273,6 +1451,104 @@ mod tests {
         assert!(kt.contains("TileMode.Repeated") && kt.contains("alpha = 0.25f"), "{kt}");
         let dart = code_for(doc, tile, CodeLang::Flutter);
         assert!(dart.contains("repeat: ImageRepeat.repeat, opacity: 0.25"), "{dart}");
+    }
+
+    /// A text layer "Hi" with exactly `fills`.
+    fn text_with(s: &mut Session, fills: Vec<figcraft_color::Paint>) -> NodeId {
+        let t = id_of(&s.execute("text.create", &json!({"text": "Hi", "x": 0, "y": 0})).unwrap()["id"]).unwrap();
+        s.doc_mut().unwrap().get_mut(t).unwrap().fills = fills;
+        t
+    }
+
+    /// White under a 20% linear fade of black, bottom to top.
+    fn white_under_fade() -> Vec<figcraft_color::Paint> {
+        let mut fills = three_fills();
+        fills.truncate(2);
+        fills
+    }
+
+    #[test]
+    fn native_code_keeps_every_fill_of_a_text() {
+        let mut s = Session::new();
+        let t = text_with(&mut s, white_under_fade());
+        let doc = s.doc().unwrap();
+        let (w, h) = doc.node(t).map(|n| (num(n.width), num(n.height))).unwrap();
+        // SwiftUI colours the text with the bottom fill and lays the gradient, masked by the text, over it.
+        let sw = code_for(doc, t, CodeLang::SwiftUi);
+        let font = ".font(.custom(";
+        let mods: Vec<&str> = sw.lines().map(str::trim).filter(|l| l.starts_with('.')).collect();
+        assert_eq!(mods.len(), 3, "{sw}");
+        assert!(mods[0].starts_with(font), "{sw}");
+        assert_eq!(mods[1], format!(".foregroundStyle({SWIFT_WHITE})"), "{sw}");
+        assert_eq!(mods[2], format!(".overlay({SWIFT_GRADIENT}.mask(Text(\"Hi\"){}))", mods[0]), "{sw}");
+        assert!(!sw.contains(".foregroundColor("), "{sw}");
+        // Compose stacks the same text in a Box, bottom first, the gradient as a brush in the
+        // inherited style, and reads out only the bottom copy.
+        let kt = code_for(doc, t, CodeLang::Compose);
+        assert!(kt.starts_with("Box {\n    Text(\n        text = \"Hi\",\n"), "{kt}");
+        assert_eq!(kt.matches("Text(").count(), 2, "{kt}");
+        assert!(!kt.contains("TextStyle("), "no fresh style that drops the inherited typography: {kt}");
+        let semantics = "modifier = Modifier.clearAndSetSemantics {},";
+        assert_eq!(kt.matches(semantics).count(), 1, "{kt}");
+        // Apart from their paint and semantics, both copies are the same text.
+        let copies: Vec<Vec<&str>> = kt
+            .split("    Text(\n")
+            .skip(1)
+            .map(|c| c.lines().map(str::trim).filter(|l| !l.starts_with("color =") && !l.starts_with("style =") && *l != semantics).collect())
+            .collect();
+        assert_eq!(copies.len(), 2, "{kt}");
+        assert_eq!(copies[0][..4], copies[1][..4], "{kt}");
+        let brush = "style = LocalTextStyle.current.copy(brush = Brush.linearGradient(0f to Color(0x33000000), 1f to Color(0x00000000), start = Offset(0f, 0f), end = Offset(0f, Float.POSITIVE_INFINITY))),";
+        assert!(at(&kt, "color = Color(0xFFFFFFFF),") < at(&kt, semantics) && at(&kt, semantics) < at(&kt, brush), "{kt}");
+        assert!(kt.ends_with("    )\n}\n"), "{kt}");
+        // Flutter stacks the same text, bottom first, the gradient as a foreground shader over the
+        // layer's box, and leaves the copy above the bottom out of the semantics tree.
+        let dart = code_for(doc, t, CodeLang::Flutter);
+        assert!(dart.starts_with("Stack(\n  children: [\n    Text(\n      \"Hi\",\n"), "{dart}");
+        assert_eq!(dart.matches("Text(").count(), 2, "{dart}");
+        let shader = format!(
+            "foreground: Paint()..shader = LinearGradient(begin: Alignment(0, -1), end: Alignment(0, 1), colors: [Color(0x33000000), Color(0x00000000)], stops: [0, 1]).createShader(Rect.fromLTWH(0, 0, {w}, {h})),"
+        );
+        assert_eq!(dart.matches("ExcludeSemantics(").count(), 1, "{dart}");
+        let quiet = at(&dart, "    ExcludeSemantics(\n      child: Text(\n        \"Hi\",\n");
+        assert!(at(&dart, "color: Color(0xFFFFFFFF),") < quiet && quiet < at(&dart, &shader), "{dart}");
+        assert!(dart.ends_with("      ),\n    ),\n  ],\n)"), "{dart}");
+    }
+
+    #[test]
+    fn native_code_writes_a_lone_text_gradient_as_a_gradient() {
+        let mut s = Session::new();
+        let t = text_with(&mut s, three_fills().into_iter().skip(1).take(1).collect());
+        let doc = s.doc().unwrap();
+        let sw = code_for(doc, t, CodeLang::SwiftUi);
+        assert!(sw.contains(&format!(".foregroundStyle({SWIFT_GRADIENT})")), "{sw}");
+        assert!(!sw.contains(".overlay(") && !sw.contains(".foregroundColor("), "{sw}");
+        let kt = code_for(doc, t, CodeLang::Compose);
+        assert!(kt.starts_with("Text(\n") && kt.contains("    style = LocalTextStyle.current.copy(brush = Brush.linearGradient("), "{kt}");
+        assert!(!kt.contains("Box") && !kt.contains("color =") && !kt.contains("Semantics"), "{kt}");
+        let dart = code_for(doc, t, CodeLang::Flutter);
+        assert!(dart.starts_with("Text(\n") && dart.contains("foreground: Paint()..shader = LinearGradient("), "{dart}");
+        assert!(!dart.contains("Stack") && !dart.contains("color:") && !dart.contains("Semantics"), "{dart}");
+    }
+
+    #[test]
+    fn native_code_for_a_text_with_one_solid_fill_is_unchanged() {
+        let mut hidden = figcraft_color::Paint::solid(Color::BLACK);
+        hidden.visible = false;
+        let mut s = Session::new();
+        for fills in [vec![figcraft_color::Paint::solid(Color::WHITE)], vec![figcraft_color::Paint::solid(Color::WHITE), hidden]] {
+            let t = text_with(&mut s, fills);
+            let doc = s.doc().unwrap();
+            let sw = code_for(doc, t, CodeLang::SwiftUi);
+            assert!(sw.contains(&format!("\n    .foregroundColor({SWIFT_WHITE})\n")), "{sw}");
+            assert!(!sw.contains(".foregroundStyle(") && !sw.contains(".overlay("), "{sw}");
+            let kt = code_for(doc, t, CodeLang::Compose);
+            assert!(kt.starts_with("Text(\n    text = \"Hi\",\n") && kt.contains("    color = Color(0xFFFFFFFF),\n)\n"), "{kt}");
+            assert!(!kt.contains("Box") && !kt.contains("Brush"), "{kt}");
+            let dart = code_for(doc, t, CodeLang::Flutter);
+            assert!(dart.starts_with("Text(\n  \"Hi\",\n") && dart.contains("    color: Color(0xFFFFFFFF),\n"), "{dart}");
+            assert!(!dart.contains("Stack") && !dart.contains("foreground:"), "{dart}");
+        }
     }
 
     #[test]

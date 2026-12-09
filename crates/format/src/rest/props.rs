@@ -220,6 +220,7 @@ fn image(cx: &mut Ctx, p: &Value) -> ImagePaint {
             highlights: filter("highlights"),
             shadows: filter("shadows"),
         },
+        video: Default::default(),
     }
 }
 
@@ -410,18 +411,22 @@ pub(super) fn stroke_props(v: &Value, sp: &mut StrokeProps) {
     }
 }
 
-/// `[tl, tr, br, bl]` radii and smoothing, when the node sets them.
-pub(super) fn corners(v: &Value, radii: &mut [f64; 4], smoothing: &mut f64) {
+/// `[tl, tr, br, bl]` radii, smoothing and (FigCraft's own `cornerStyle`, which `.sketch` import
+/// writes) the corner style, when the node sets them.
+pub(super) fn corners(v: &Value, c: &mut figcraft_doc::Corners) {
     if let Some(r) = len(v, "cornerRadius") {
-        *radii = [r; 4];
+        c.radii = [r; 4];
     }
     let each: Vec<f64> =
         list(v, "rectangleCornerRadii").iter().filter_map(Value::as_f64).filter(|r| r.is_finite()).map(|r| r.clamp(0.0, MAX_SIZE)).collect();
-    if let [a, b, c, d] = each.as_slice() {
-        *radii = [*a, *b, *c, *d];
+    if let [a, b, c_, d] = each.as_slice() {
+        c.radii = [*a, *b, *c_, *d];
     }
     if let Some(s) = num(v, "cornerSmoothing") {
-        *smoothing = s.clamp(0.0, 1.0);
+        c.smoothing = s.clamp(0.0, 1.0);
+    }
+    if let Some(style) = v.get("cornerStyle").and_then(|s| serde_json::from_value(s.clone()).ok()) {
+        c.style = style;
     }
 }
 
@@ -588,8 +593,9 @@ pub(super) fn child_layout(v: &Value, own: Option<LayoutMode>, parent_mode: Opti
     let mut cl = ChildLayout::default();
     let horizontal_main = |m: LayoutMode| m != LayoutMode::Vertical;
     // Legacy fields first, the explicit per-axis sizing wins.
-    // A text's resize mode is its sizing: auto width hugs both axes, auto height its height.
-    if text(v, "type") == Some("TEXT") && v.get("style").and_then(|s| text(s, "textTruncation")) != Some("ENDING") {
+    // A text's resize mode is its sizing: auto width hugs both axes, auto height its height (with
+    // truncation on too, up to its line limit).
+    if text(v, "type") == Some("TEXT") {
         match v.get("style").and_then(|s| text(s, "textAutoResize")) {
             Some("WIDTH_AND_HEIGHT") => (cl.sizing_h, cl.sizing_v) = (Sizing::Hug, Sizing::Hug),
             Some("HEIGHT") => cl.sizing_v = Sizing::Hug,

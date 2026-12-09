@@ -4,7 +4,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use figcraft_collab::message::{self, Access, CatchUp, ClientMsg, Hello, Presence, ServerMsg, Signal};
@@ -95,6 +95,7 @@ pub(crate) fn host_on_loopback(limits: NetLimits, core: Limits, tls: bool) -> (H
         file: FILE.into(),
         token: TOKEN.into(),
         view_token: None,
+        comment_token: None,
         doc,
         name: "Hana".into(),
         limits,
@@ -253,13 +254,21 @@ fn a_wrong_token_or_file_is_refused() {
 /// Join `addr` with `token` over a bare socket and make an edit: what the welcome allowed, and
 /// whether the host took the edit (`Changes`) or rejected it (`Reject`).
 fn join_and_edit(addr: SocketAddr, token: &str) -> (Access, ServerMsg) {
+    join_and_change(addr, token, |doc| {
+        doc.add_page("Mine");
+    })
+}
+
+/// Join `addr` with `token` over a bare socket and change the file with `f`: what the welcome
+/// allowed, and whether the host took the change (`Changes`) or rejected it (`Reject`).
+fn join_and_change(addr: SocketAddr, token: &str, f: impl FnOnce(&mut Document)) -> (Access, ServerMsg) {
     let mut raw = Raw::hello(addr, token);
     let mut welcome = std::iter::from_fn(|| raw.next()).find(|m| matches!(m, ServerMsg::Welcome { .. })).expect("a welcome");
     message::unpack(&mut welcome, 64 << 20).unwrap();
     let ServerMsg::Welcome { access, .. } = welcome else { panic!("not a welcome: {welcome:?}") };
     let mut client = Client::join(welcome).unwrap();
     let mut doc = client.document().clone();
-    doc.add_page("Mine");
+    f(&mut doc);
     assert!(raw.send(&client.edit(&doc).unwrap().unwrap()));
     let answer = std::iter::from_fn(|| raw.next()).find(|m| matches!(m, ServerMsg::Changes(_) | ServerMsg::Reject { .. })).expect("an answer");
     (access, answer)
@@ -281,6 +290,7 @@ fn a_view_token_lets_people_look_and_not_edit() {
             file: FILE.into(),
             token: TOKEN.into(),
             view_token: Some(view.into()),
+            comment_token: None,
             doc,
             name: "Hana".into(),
             limits: fast_limits(),
@@ -299,6 +309,57 @@ fn a_view_token_lets_people_look_and_not_edit() {
     assert!(matches!(answer, ServerMsg::Changes(_)), "{answer:?}");
     let refusal = Raw::hello(host.addr(), "WrongWrongWrongWrong00").refusal();
     assert!(refusal.as_deref().is_some_and(|r| r.contains("token")), "{refusal:?}");
+    host.stop();
+}
+
+/// A session hosted with a comment token as well (a local network share's comment code): whoever
+/// joins with it is welcomed as a commenter, their comment threads are taken and reach the host,
+/// their other edits are rejected with the comment-only reason; the edit and view tokens keep what
+/// they allow, and a comment token equal to either of them isn't hosted.
+#[test]
+fn a_comment_token_lets_people_comment_and_not_edit() {
+    const VIEW: &str = "ViewOnlyViewOnlyView00";
+    const COMMENT: &str = "CommentCommentComment0";
+    let mut probe = Probe::new();
+    let cfg = |comment: &str| {
+        let mut doc = Document::new("Shared file");
+        doc.repair();
+        HostConfig {
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            any_port_if_taken: false,
+            file: FILE.into(),
+            token: TOKEN.into(),
+            view_token: Some(VIEW.into()),
+            comment_token: Some(comment.into()),
+            doc,
+            name: "Hana".into(),
+            limits: fast_limits(),
+            core: Limits::default(),
+            tls: false,
+        }
+    };
+    for taken in [TOKEN, VIEW] {
+        let e = Host::start(cfg(taken), probe.inbox.clone()).err().expect("a comment token equal to another token is refused");
+        assert!(e.to_string().contains("comment secret"), "{e}");
+    }
+    let mut host = Host::start(cfg(COMMENT), probe.inbox.clone()).unwrap();
+    let (access, answer) = join_and_edit(host.addr(), COMMENT);
+    assert_eq!(access, Access::Comment);
+    assert!(matches!(&answer, ServerMsg::Reject { reason, .. } if reason == figcraft_collab::COMMENT_ONLY), "{answer:?}");
+    let (access, answer) = join_and_change(host.addr(), COMMENT, |d| {
+        let (id, page) = (d.new_comment_id(), d.first_page().unwrap());
+        let first = figcraft_doc::Message::new("Cy", "Bigger logo?", 0);
+        let c =
+            figcraft_doc::Comment { id, page, x: 10.0, y: 20.0, anchor: None, area: None, first, resolved: false, replies: vec![], read_by: None };
+        d.comments.push(c);
+    });
+    assert_eq!(access, Access::Comment);
+    assert!(matches!(answer, ServerMsg::Changes(_)), "{answer:?}");
+    probe.wait("the host gets the comment", |e| {
+        e.iter().any(|e| matches!(e, Event::Sync(ServerMsg::Changes(c)) if format!("{c:?}").contains("Bigger logo?")))
+    });
+    assert_eq!(join_and_edit(host.addr(), VIEW).0, Access::View);
+    assert_eq!(join_and_edit(host.addr(), TOKEN).0, Access::Edit);
     host.stop();
 }
 
@@ -322,6 +383,7 @@ fn a_file_with_review_settings_past_the_limits_is_not_shared() {
         file: FILE.into(),
         token: TOKEN.into(),
         view_token: None,
+        comment_token: None,
         doc,
         name: "Hana".into(),
         limits: fast_limits(),
@@ -675,6 +737,93 @@ fn quiet_guests_stay_and_silent_connections_are_dropped() {
     host.stop();
 }
 
+/// A relay to `upstream` that holds up what the client sends for `stall` once `after` bytes of it
+/// have gone (an uplink busy with them), then passes everything at full speed; what comes back
+/// goes at full speed, except that it is held for `hold` once the stall is over (a host slow to
+/// take the upload in). Holding the uplink up, rather than trickling it, keeps the client's writer
+/// waiting however much the system buffers for it: Linux takes a few MiB before a send blocks.
+fn stalled_uplink(upstream: SocketAddr, after: usize, stall: Duration, hold: Duration) -> SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut client in listener.incoming().flatten() {
+            let Ok(mut up) = TcpStream::connect(upstream) else { return };
+            let (mut back, mut to) = (up.try_clone().unwrap(), client.try_clone().unwrap());
+            let held = Arc::new(Mutex::new(None::<Instant>));
+            let until = held.clone();
+            std::thread::spawn(move || {
+                let mut buf = vec![0u8; 64 << 10];
+                while let Ok(n @ 1..) = back.read(&mut buf) {
+                    if let Some(at) = *until.lock().unwrap() {
+                        std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                    }
+                    if to.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+            });
+            std::thread::spawn(move || {
+                let (mut buf, mut passed) = (vec![0u8; 64 << 10], 0);
+                while let Ok(n @ 1..) = client.read(&mut buf) {
+                    if passed < after && passed + n >= after {
+                        std::thread::sleep(stall);
+                        *held.lock().unwrap() = Some(Instant::now() + hold);
+                    }
+                    passed += n;
+                    if up.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+                let _ = up.shutdown(std::net::Shutdown::Write);
+            });
+        }
+    });
+    addr
+}
+
+/// A change that takes longer to upload than the idle timeout doesn't drop the connection: the
+/// host has nothing to say until it is whole (#1382).
+#[test]
+fn a_slow_upload_outlasts_the_idle_timeout() {
+    upload_keeps_the_connection(Duration::from_secs(1), Duration::from_millis(200), Duration::from_secs(3), Duration::ZERO);
+}
+
+/// An upload, even one too short to hold up a ping, leaves the host an idle period after it to
+/// take it in and answer, though its silence outlasts the timeout meanwhile (#1382).
+#[test]
+fn the_host_has_an_idle_period_to_answer_an_upload() {
+    upload_keeps_the_connection(Duration::from_secs(3), Duration::from_secs(1), Duration::from_millis(500), Duration::from_secs(3));
+}
+
+/// A guest with an `idle` timeout and a `keepalive` interval, whose uplink stalls for `stall`
+/// partway through a large change and whose host's answers are then held for `hold`, sends what
+/// follows that change and hears the host's answer on the same connection.
+fn upload_keeps_the_connection(idle: Duration, keepalive: Duration, stall: Duration, hold: Duration) {
+    let (mut host, mut hp, invite) = start();
+    let addr: SocketAddr = invite.server.host.parse().unwrap();
+    let slow = stalled_uplink(addr, 1 << 20, stall, hold);
+    let slow = Invite { server: crate::invite::Endpoint::plain(slow.to_string()), ..invite };
+    let mut cfg = quick(GuestConfig::new(slow, "Ada".into()));
+    cfg.limits.idle_timeout = idle;
+    cfg.limits.keepalive = keepalive;
+    let probe = Probe::new();
+    let g = Guest::start(cfg, probe.inbox.clone()).unwrap();
+    let mut gp = probe;
+    // Ready: it sends now (a message given while it is still joining is left to the sync client).
+    gp.wait("ready", |e| e.iter().any(|e| matches!(e, Event::Signal(_, s) if s.kind == Signal::READY)));
+    let ada = gp.me();
+    // Larger than what the system buffers, so the writer is still sending it through the stall
+    // (the host reads it whole, then drops it as oversized); what follows it on the same
+    // connection arrives only if that connection lasted.
+    g.send(ClientMsg::Signal(Signal::chat(&"x".repeat(15 << 20))));
+    g.send(ClientMsg::Signal(Signal::chat("hi")));
+    hp.wait("what followed the upload", |e| e.iter().any(|e| matches!(e, Event::Signal(id, s) if *id == ada && s.text == "hi")));
+    host.send(ClientMsg::Signal(Signal::chat("back")));
+    gp.wait("the host's answer", |e| e.iter().any(|e| matches!(e, Event::Signal(_, s) if s.text == "back")));
+    assert!(!gp.events.iter().any(|e| matches!(e, Event::Status(Status::Reconnecting { .. }))), "{:?}", gp.events);
+    host.stop();
+}
+
 /// The document in a welcome is compressed only for a client whose hello says it reads that; a
 /// client from before gets it as it always did (#1665).
 #[test]
@@ -745,6 +894,40 @@ fn signals_reach_only_clients_that_read_them_and_are_rate_limited() {
     host.stop();
 }
 
+#[test]
+fn emotes_go_round_a_session_and_a_flood_of_them_is_held_back() {
+    let (mut host, mut hp, invite) = start();
+    let addr: SocketAddr = invite.server.host.parse().unwrap();
+    hp.wait("the host's own ready", |e| e.iter().any(|e| matches!(e, Event::Signal(_, s) if s.kind == Signal::READY)));
+    let mut ada = Raw::hello(addr, TOKEN);
+    let Some(ServerMsg::Welcome { client_id: me, .. }) = ada.next() else { panic!("no welcome") };
+    assert_eq!(ada.next(), Some(ServerMsg::Signal { client_id: me, signal: Signal::ready() }));
+    // The host's emote reaches Ada as it was sent.
+    let page = NodeId(3);
+    host.send(ClientMsg::Signal(Signal::emote("heart", page, 10.0, -20.5)));
+    let hana = host.me().client_id;
+    let got = loop {
+        match ada.next() {
+            Some(ServerMsg::Signal { client_id, signal }) if client_id == hana => break signal,
+            Some(_) => {}
+            None => panic!("the emote never came"),
+        }
+    };
+    assert_eq!(got.emote_of(), Some(("heart", page, 10.0, -20.5)));
+    // Ada floods: the excess is dropped, the connection stays and what passes reads as emotes.
+    for i in 0..200 {
+        assert!(ada.send(&ClientMsg::Signal(Signal::emote("clap", page, f64::from(i), 0.0))));
+    }
+    assert!(ada.send(&ClientMsg::Presence(presence(3.0, 4.0))));
+    hp.wait("the flood's end", |e| e.iter().any(|e| matches!(e, Event::Presence(id, _) if *id == me)));
+    let emotes: Vec<&Signal> = hp.events.iter().filter_map(|e| if let Event::Signal(id, s) = e { (*id == me).then_some(s) } else { None }).collect();
+    assert!(emotes.len() >= 40 && emotes.len() < 200, "{} of 200 got through", emotes.len());
+    assert!(emotes.iter().all(|s| s.emote_of().is_some_and(|(kind, p, _, _)| kind == "clap" && p == page)));
+    assert!(ada.send(&ClientMsg::Ping));
+    assert_eq!(until_presence_or_pong(&mut ada), Some(ServerMsg::Pong), "still connected");
+    host.stop();
+}
+
 /// The next message that isn't someone's presence or signal.
 fn until_presence_or_pong(r: &mut Raw) -> Option<ServerMsg> {
     loop {
@@ -798,6 +981,7 @@ fn a_welcome_over_the_size_limit_says_the_file_is_too_large() {
         file: FILE.into(),
         token: TOKEN.into(),
         view_token: None,
+        comment_token: None,
         doc,
         name: "Hana".into(),
         limits: fast_limits(),

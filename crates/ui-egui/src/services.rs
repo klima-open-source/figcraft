@@ -5,6 +5,11 @@ pub const MAX_CLIPBOARD_PNG_BYTES: usize = 256 * 1024 * 1024;
 
 /// Platform services the app crate provides (file dialogs, clipboard, URLs).
 pub trait Services {
+    /// Where the in-app agent keeps `agents.json` (its providers and API keys): the app's
+    /// settings folder on the desktop. `None` in the browser, which keeps no keys.
+    fn agent_config_path(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     fn pick_open(&mut self, _title: &str, _exts: &[&str]) -> DialogFuture {
         Box::pin(std::future::ready(None))
     }
@@ -33,9 +38,10 @@ pub trait Services {
     fn deliver_document(&mut self, name: &str, bytes: &[u8], _file: FileSnapshot) -> Delivery {
         if self.download(name, bytes) { Delivery::Saved } else { Delivery::Refused }
     }
-    /// The document file a host page opened, where the app runs inside one (the browser's host
-    /// mode): a Save of that document keeps this name instead of the document's own.
-    fn host_file(&self) -> Option<String> {
+    /// The document file a host page opened as the tab `doc` (a document uid), where the app runs
+    /// inside one (the browser's host mode): a Save of that document keeps this name instead of
+    /// the document's own. Any other tab has none, so it never goes out under the host's file.
+    fn host_file(&self, _doc: u64) -> Option<String> {
         None
     }
     /// A folder to write several files into.
@@ -47,6 +53,12 @@ pub trait Services {
     fn set_egui_context(&mut self, _ctx: &egui::Context) {}
     fn clipboard_get_text(&mut self) -> Option<String> {
         None
+    }
+    /// The system clipboard's text, read without holding up the window: a command that brings no
+    /// paste event (Paste to replace) reads it here. The browser can't read it any other way, and
+    /// where a read waits on the app that copied, that app can be this one.
+    fn clipboard_read_text(&mut self) -> TextFuture {
+        Box::pin(std::future::ready(Ok(self.clipboard_get_text())))
     }
     fn clipboard_get_html(&mut self) -> Option<String> {
         None
@@ -72,9 +84,19 @@ pub trait Services {
     /// Show the file at `path` in the platform's file manager (Finder, Explorer), selected where the
     /// platform can.
     fn reveal_path(&mut self, _path: &std::path::Path) {}
+    /// Open the image file at `path` in PhotoCraft; false when PhotoCraft can't be started (not
+    /// installed, or a platform that starts no other apps).
+    fn open_in_photocraft(&mut self, _path: &std::path::Path) -> bool {
+        false
+    }
     /// The system asks for reduced motion (its accessibility setting).
     fn reduce_motion(&self) -> bool {
         false
+    }
+    /// The canvas may hide the system pointer under a cursor it draws. Not where the pointer
+    /// wouldn't come back (Wayland without a cursor theme, #1578): it stays beside the drawing.
+    fn can_hide_pointer(&self) -> bool {
+        true
     }
     /// The system asks for the dark interface (the freedesktop colour scheme): for platforms whose
     /// windowing stack doesn't report a theme (winit gives none on Linux and the BSDs).
@@ -83,9 +105,29 @@ pub trait Services {
     }
     /// After a panic in a frame: keep recovery copies of unsaved files.
     fn emergency_save(&mut self, _session: &Session) {}
+    /// Quitting can keep recovery copies of unsaved files for the next start (the desktop app,
+    /// while its recovery folder is there): only then may a quit skip the unsaved-changes question
+    /// (Preferences ▸ Keep unsaved files when quitting).
+    fn keeps_unsaved(&self) -> bool {
+        false
+    }
+    /// Write the recovery copies of `session`'s unsaved files now, and say whether every one's
+    /// latest changes are on disk. A quit skips the unsaved-changes question only then; when a
+    /// copy can't be written it asks as usual.
+    fn copy_unsaved(&mut self, _session: &Session) -> bool {
+        false
+    }
     /// Keep the preferences now (the installed plugins or their settings changed), as the app
     /// does when it quits.
     fn save_prefs(&mut self, _prefs: &figcraft_engine::Prefs) {}
+    /// Why the last [`save_prefs`](Self::save_prefs) didn't keep the preferences, once: the app
+    /// tells the person ([`FigApp::save_prefs`](crate::FigApp::save_prefs)).
+    fn prefs_not_saved(&mut self) -> Option<String> {
+        None
+    }
+    /// A restore of the last session begins (`on`) or has settled: the app keeps a mark meanwhile,
+    /// so a crash on the way starts the next run without restoring.
+    fn restoring(&mut self, _on: bool) {}
     /// The OS or browser language as a tag ("es-ES"), for the "system" language preference.
     fn system_language(&self) -> Option<String> {
         None
@@ -119,6 +161,10 @@ pub enum Delivery {
 }
 
 pub type DialogFuture = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
+
+/// The clipboard's text once it's read ([`Services::clipboard_read_text`]): `Ok(None)` when it
+/// holds none, `Err` when it couldn't be read (the browser was refused, the read timed out).
+pub type TextFuture = Pin<Box<dyn Future<Output = Result<Option<String>, ()>>>>;
 
 /// A picked file's name and contents ([`Services::pick_open_contents`]); `None` when the picker
 /// was cancelled, `Err` with what to tell the user when the file couldn't be read.
@@ -160,9 +206,9 @@ pub fn unreadable(name: &str) -> String {
 }
 
 /// Why a document handed to a page hosting the browser build counts as not saved when the page
-/// never answered: it waited `secs` seconds.
-pub fn save_unconfirmed(secs: usize) -> String {
-    i18n::trn("the page hosting Kligma didn't confirm it within {n} seconds", secs, &[])
+/// never answered: it waited `ms` milliseconds (shown in seconds to a tenth: "1.5 seconds").
+pub fn save_unconfirmed(ms: u64) -> String {
+    i18n::trn_decimal("the page hosting Kligma didn't confirm it within {n} seconds", ms as f64 / 1000.0, 1, &[])
 }
 
 /// Why a document handed to a page hosting the browser build counts as not saved when the page
@@ -172,16 +218,15 @@ pub fn save_forgotten_on_open() -> String {
 }
 
 /// What the page says once the browser build stopped on an internal error (in the browser a panic
-/// ends the page): `unsaved` files had unsaved changes and `kept` of them fitted in its storage.
-pub fn browser_stopped(unsaved: usize, kept: usize) -> String {
-    let next = if unsaved == 0 {
-        i18n::tr("Reload the page to start again.")
-    } else if kept >= unsaved {
-        i18n::tr("Reload the page to get your unsaved files back.")
-    } else if kept == 0 {
-        i18n::tr("Your unsaved files were too large for the browser to keep.")
-    } else {
-        i18n::tr("Reload the page to get back the unsaved files the browser had room for.")
+/// ends the page): `unsaved` files had unsaved changes and `kept` of them fitted in its storage
+/// (`None`: the page keeps no copies, as in host mode).
+pub fn browser_stopped(unsaved: usize, kept: Option<usize>) -> String {
+    let next = match kept {
+        _ if unsaved == 0 => i18n::tr("Reload the page to start again."),
+        None => i18n::tr("Unsaved changes were not kept. Reload the page to start again."),
+        Some(kept) if kept >= unsaved => i18n::tr("Reload the page to get your unsaved files back."),
+        Some(0) => i18n::tr("Your unsaved files were too large for the browser to keep."),
+        Some(_) => i18n::tr("Reload the page to get back the unsaved files the browser had room for."),
     };
     format!("{} {next}", i18n::tr("Kligma stopped because of an internal error."))
 }

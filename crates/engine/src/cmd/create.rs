@@ -459,9 +459,10 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     keep_fixed_text_height(cmd, doc, nid, p)?;
-    // A `fontStyle` the family lacks draws in its nearest face, the same as `node.set` says.
+    // A family that isn't installed, or a `fontStyle` it lacks, draws in another face, the same as
+    // `node.set` says.
     let warnings = match get(p, "props") {
-        Some(Value::Object(props)) if doc.node(nid).is_some_and(|n| n.kind.text().is_some()) => super::edit::font_style_warnings(doc, &[nid], props),
+        Some(Value::Object(props)) if doc.node(nid).is_some_and(|n| n.kind.text().is_some()) => super::edit::font_warnings(doc, &[nid], props),
         _ => Vec::new(),
     };
     if boolean(p, "select").unwrap_or(true) {
@@ -517,20 +518,21 @@ fn free_spot(s: &Session, w: f64, h: f64) -> Result<(f64, f64)> {
 
 /// An image file to place: no larger than a document takes an image from outside (#1114).
 #[cfg(not(target_arch = "wasm32"))]
-fn read_path(path: &str) -> Result<Vec<u8>> {
+pub(super) fn read_path(path: &str) -> Result<Vec<u8>> {
     crate::file_access::read_capped(path, figcraft_doc::ImageData::MAX_BYTES)
 }
 
 #[cfg(target_arch = "wasm32")]
-fn read_path(path: &str) -> Result<Vec<u8>> {
+pub(super) fn read_path(path: &str) -> Result<Vec<u8>> {
     Err(crate::EngineError::Other(format!("{path}: files can't be read in the browser")))
 }
 
 /// Register image `bytes` with `doc`, as [`figcraft_format::add_image`] does, once they prove to
 /// decode: their header alone can look fine on a damaged file, which would then show as an empty
 /// box with nothing said (#1474). The decode is the renderer's own, cached, so drawing the image
-/// next doesn't repeat it. Returns the hash and pixel size.
-pub(crate) fn add_readable_image(doc: &mut Document, bytes: Vec<u8>) -> std::result::Result<(String, u32, u32), String> {
+/// next doesn't repeat it. Videos (a WebM's refusal included) and camera raw files go the same
+/// way. Returns the hash and pixel size, or why the file can't be used.
+pub fn add_readable_image(doc: &mut Document, bytes: Vec<u8>) -> std::result::Result<(String, u32, u32), String> {
     let known = doc.images.contains_key(&figcraft_format::image_hash(&bytes));
     let (hash, w, h) = figcraft_format::add_image(doc, bytes).map_err(|e| e.to_string())?;
     let pixels = figcraft_render::images::get(&hash, doc.images.get(&hash), &ImageFilters::default(), doc.color_profile);
@@ -544,7 +546,7 @@ pub(crate) fn add_readable_image(doc: &mut Document, bytes: Vec<u8>) -> std::res
 }
 
 /// The image `cmd` was given: `data` (base64) or a `path`, whose size is capped.
-pub(super) fn image_bytes(cmd: &str, p: &Value) -> Result<Vec<u8>> {
+pub(crate) fn image_bytes(cmd: &str, p: &Value) -> Result<Vec<u8>> {
     if let Some(b64) = string(p, "data") {
         use base64::Engine as _;
         let b64 = b64.split_once(',').map(|(_, d)| d.to_string()).unwrap_or(b64);

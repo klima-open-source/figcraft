@@ -115,6 +115,7 @@ delta_fields! {
         DevResources(Vec<DevResource>) => dev_resources via eq_plain,
         Measurements(Vec<Measurement>) => measurements via eq_vec_exact,
         Board(Option<BoardItem>) => board via eq_opt_exact,
+        ShowMask(bool) => show_mask via eq_plain,
     ]
 }
 
@@ -145,6 +146,7 @@ fn every_node_field_visited(n: &Node) {
         clip: _,
         is_mask: _,
         mask_type: _,
+        show_mask: _,
         grids: _,
         guides: _,
         exports: _,
@@ -170,6 +172,8 @@ fn every_node_field_visited(n: &Node) {
         dev_resources: _,
         measurements: _,
         board: _,
+        // Not a delta: `encode_one_node` sends a node whose motion differs from its source in full.
+        motion: _,
     } = n;
 }
 
@@ -260,7 +264,7 @@ fn eq_region(a: &Region, b: &Region) -> bool {
         (Some(pa), Some(pb)) => eq_f64(&pa.width, &pb.width) && eq_f64(&pa.height, &pb.height) && eq_affine(&pa.transform, &pb.transform),
         _ => false,
     };
-    a.winding == b.winding && a.loops == b.loops && fills_ok && space_ok
+    a.winding == b.winding && a.loops == b.loops && fills_ok && space_ok && a.fill_style == b.fill_style && a.bound == b.bound
 }
 
 pub(super) fn exact_vector_network_eq(a: &VectorNetwork, b: &VectorNetwork) -> bool {

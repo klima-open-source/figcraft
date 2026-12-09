@@ -214,6 +214,12 @@ impl Session {
         self.prefs.online_files.iter().position(|f| f.is(server, file))
     }
 
+    /// The record of `file` on `server`, while its server still has it as far as this run knows
+    /// (`None`: forgotten here, or removed from the server).
+    pub(crate) fn online_record(&self, server: &str, file: &str) -> Option<&OnlineFile> {
+        self.online_index(server, file).and_then(|i| self.prefs.online_files.get(i)).filter(|f| f.state != FileState::Gone)
+    }
+
     /// The recorded file command `cmd` names with `file` (and `server`, when several servers have
     /// a file of that id).
     fn online_named(&self, cmd: &str, file: &str, server: Option<&str>) -> Result<usize> {
@@ -472,7 +478,7 @@ fn named(s: &Session, cmd: &str, p: &Value) -> Result<usize> {
     s.online_named(cmd, file.trim(), string(p, "server").as_deref().map(str::trim))
 }
 
-fn open_file(s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn open_file(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "collab.openFile";
     let i = named(s, CMD, p)?;
     let Some(f) = s.prefs.online_files.get(i).cloned() else { return Err(bad(CMD, "no such file")) };

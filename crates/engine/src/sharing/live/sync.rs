@@ -107,7 +107,7 @@ impl Session {
         };
         let (u, r) = client.history_len();
         let did = if back { r > redo } else { u > undo };
-        let doc = Arc::new(client.document().clone());
+        let doc = super::events::with_own_library(&self.docs, uid, client.document().clone());
         if did {
             live.synced = Some(doc.clone());
         }
@@ -117,6 +117,12 @@ impl Session {
             self.apply_remote(uid, doc);
         }
         did
+    }
+
+    /// Whether others' batches are left over because a pass ran out of time: the next
+    /// [`live_poll`](Self::live_poll) takes more of them (the UI asks for another frame).
+    pub fn live_backlog(&self) -> bool {
+        self.live.sliced
     }
 
     /// Apply the server's batches that waited in session `id` (none while a gesture or preview
@@ -138,19 +144,45 @@ impl Session {
         let mut still_waiting = Vec::new();
         let mut out = Vec::new();
         let mut changed_main = false;
+        let started = web_time::Instant::now();
+        let mut processed = 0usize;
         while let Some(m) = waiting.next() {
+            // A branch event for a busy tab waits, unchanged, for the gesture there to end. It is
+            // not progress: counted as processed, a long run of them could cut every pass short
+            // with nothing applied, and the headless drain (`while live_poll && live_backlog`)
+            // would spin until that gesture ends, which only a later call can do.
+            let branch = match &m {
+                ServerMsg::Branch(ev) => Some(ev.id()),
+                // After the branch's own events, in order: a version's diff is from its base then.
+                ServerMsg::BranchVersion(ev) => ev.branch(),
+                _ => None,
+            };
+            if let Some(branch) = branch
+                && crate::branches::tab_of(self, uid, branch).and_then(|ti| self.docs.get(ti)).is_some_and(busy)
+            {
+                still_waiting.push(m);
+                continue;
+            }
+            // Keep the UI event loop responsive when a peer sends a burst of large batches:
+            // apply at least one batch per frame, then yield the rest to the next tick.
+            if processed > 0 && started.elapsed() >= std::time::Duration::from_millis(12) {
+                still_waiting.push(m);
+                still_waiting.extend(waiting);
+                self.live.sliced = true;
+                break;
+            }
+            processed += 1;
             match m {
                 ServerMsg::Branches(list) => {
                     self.live_branches_welcome(id, list);
                     continue;
                 }
                 ServerMsg::Branch(ev) => {
-                    let tab_busy = crate::branches::tab_of(self, uid, ev.id()).and_then(|ti| self.docs.get(ti)).is_some_and(busy);
-                    if tab_busy {
-                        still_waiting.push(ServerMsg::Branch(ev));
-                    } else {
-                        self.live_branch_event(id, *ev);
-                    }
+                    self.live_branch_event(id, *ev);
+                    continue;
+                }
+                ServerMsg::BranchVersion(ev) => {
+                    self.live_branch_version_event(id, *ev);
                     continue;
                 }
                 _ => {}
@@ -210,7 +242,7 @@ impl Session {
         if changed_main {
             let Some(live) = self.live.sessions.get_mut(&id) else { return };
             let Some(client) = live.client.as_mut() else { return };
-            let doc = Arc::new(client.document().clone());
+            let doc = super::events::with_own_library(&self.docs, uid, client.document().clone());
             // Edits the server refused were rolled back: say why (the UI's toast).
             let notices: Vec<String> = client.take_notices().iter().map(figcraft_collab::Notice::message).collect();
             live.synced = Some(doc.clone());
@@ -248,7 +280,9 @@ impl Session {
             ds.view.zoom = zoom.clamp(ViewState::MIN_ZOOM, ViewState::MAX_ZOOM);
         }
         ds.revision += 1;
-        live.followed = Some(FollowedView { page: ds.page, cx: ds.view.cx, cy: ds.view.cy, zoom: ds.view.zoom });
+        // The canvas keeps the followed view when it first gets its size (no page or `&node=` fit).
+        ds.fit_when_sized = false;
+        live.followed = Some(FollowedView { page: ds.page, cx: ds.view.cx, cy: ds.view.cy, zoom: ds.view.zoom, vw: ds.view.vw, vh: ds.view.vh });
     }
 
     /// Session `id`'s file is kept by a server that never expires it, and the server confirmed all
@@ -256,9 +290,10 @@ impl Session {
     /// it or quitting doesn't ask. Not for a session an app hosts (nothing keeps it once the host
     /// leaves), a file with an expiry time (a public server keeps no backups), a branch tab,
     /// versions or a local file the tab has (they stay on this computer), or edits that are
-    /// unconfirmed, deferred or held.
+    /// unconfirmed, deferred or held. Also notes when the server last confirmed everything.
     pub(super) fn live_kept(&mut self, id: SessionId) {
-        let Some(live) = self.live.get(id) else { return };
+        let Some(live) = self.live.sessions.get_mut(&id) else { return };
+        live.note_confirmed();
         let kept = live.status == Status::Live && live.hosting.as_ref().is_some_and(|h| h.expires.is_none());
         let confirmed = live.client.as_ref().is_some_and(|c| c.pending() == 0) && live.deferred.is_empty() && live.hold == 0;
         let (Some(uid), Some(synced)) = (live.doc_uid, live.synced.clone()) else { return };
@@ -326,12 +361,20 @@ impl Session {
     /// Hand your presence in session `id` to the link when it changed.
     fn live_present(&mut self, id: SessionId) {
         let Some(live) = self.live.get(id).filter(|l| l.status == Status::Live) else { return };
-        let moved = live.followed.is_some_and(|f| {
-            self.docs
-                .iter()
-                .find(|d| Some(d.uid) == live.tab)
-                .is_some_and(|ds| ds.page != f.page || !close(ds.view.cx, f.cx) || !close(ds.view.cy, f.cy) || !close(ds.view.zoom, f.zoom))
-        });
+        // Against the view the follow applied, before a resize fits it again: a move made in the
+        // same frame as the resize still stops following.
+        let (moved, resized) = live
+            .followed
+            .and_then(|f| {
+                let ds = self.docs.iter().find(|d| Some(d.uid) == live.tab)?;
+                let moved = ds.page != f.page || !close(ds.view.cx, f.cx) || !close(ds.view.cy, f.cy) || !close(ds.view.zoom, f.zoom);
+                Some((moved, !close(ds.view.vw, f.vw) || !close(ds.view.vh, f.vh)))
+            })
+            .unwrap_or_default();
+        if resized && !moved {
+            self.live_follow_apply(id);
+        }
+        let Some(live) = self.live.get(id) else { return };
         let p = self.presence_in(live);
         let changed = live.sent.as_ref() != Some(&p);
         let Some(live) = self.live.sessions.get_mut(&id) else { return };
@@ -360,6 +403,8 @@ impl Session {
         live.follow = Some(peer);
         live.followed = None;
         let id = live.id;
+        // One view follows one at a time: following a person stops following an AI agent.
+        self.agent_unfollow();
         self.live_follow_apply(id);
         Ok(())
     }
@@ -412,6 +457,7 @@ impl Session {
                     "fileName": info.map(|i| i.file_name.as_str()),
                     "link": o.invite().0,
                     "peers": o.peers.len(),
+                    "upload": o.upload(),
                 })
             })
             .collect();
@@ -459,6 +505,8 @@ impl Session {
             "spotlight": l.spotlight,
             "spotlighting": l.spotlighting,
             "syncing": l.syncing(),
+            "upload": l.upload(),
+            "confirmedAt": l.confirmed_at,
             "document": self.live_index(l),
             "editing": mine,
             "peers": peers,

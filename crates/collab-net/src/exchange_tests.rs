@@ -4,12 +4,12 @@
 //! background requests the browser can send.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use figcraft_collab::message::{
-    self, Access, Admin, AdminReply, ClientMsg, Detached, FileInfo, HostInfo, LibraryReply, LibraryReq, LinkInfo, NewLink, PluginReply, PluginReq,
-    Presence, ServerMsg,
+    self, Access, Admin, AdminReply, ClientMsg, Detached, FileInfo, HostInfo, LibraryReply, LibraryReq, LinkInfo, NewLink, PluginEntry, PluginReply,
+    PluginReq, Presence, ServerMsg,
 };
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::live::{Event, NetReply, NetRequest, Shared, Status};
@@ -21,8 +21,8 @@ use crate::invite::{Endpoint, Invite};
 use crate::join::GuestConfig;
 use crate::requests::Publish;
 
-const FILE: &str = "0123456789abcdef";
-const TOKEN: &str = "AbCdEfGhIjKlMnOpQrStUv";
+pub(crate) const FILE: &str = "0123456789abcdef";
+pub(crate) const TOKEN: &str = "AbCdEfGhIjKlMnOpQrStUv";
 const SERVER: &str = "ws://127.0.0.1:47910/";
 
 /// A socket that records what the driver does.
@@ -305,7 +305,7 @@ fn sharing_that_fails_still_joins_the_file() {
 }
 
 /// Run background request `req` to its answer against `answers` (one per message the driver sends).
-fn background(req: NetRequest, answers: &[ServerMsg]) -> (NetReply, Vec<ClientMsg>) {
+pub(crate) fn background(req: NetRequest, answers: &[ServerMsg]) -> (NetReply, Vec<ClientMsg>) {
     let t0 = Instant::now();
     let (mut d, inbox) = run(exchange::background(7, req).unwrap(), t0);
     let mut connections = 0;
@@ -350,7 +350,23 @@ fn background_requests_ask_about_hosting_and_sharing() {
     }
 }
 
-fn library(r: LibraryReply) -> ServerMsg {
+#[test]
+fn a_file_request_with_the_server_key_goes_as_its_operator() {
+    let keyed = |server: &str, r| NetRequest::Hosting { server: format!("{server}?key=k3y"), file: String::new(), owner: String::new(), req: r };
+    let (reply, sent) = background(keyed(SERVER, Some(Admin::Files)), &[admin(AdminReply::Ready), admin(AdminReply::Files(Vec::new()))]);
+    assert!(matches!(reply, NetReply::Hosting(Ok((_, Some(AdminReply::Files(f))))) if f.is_empty()));
+    assert!(matches!(sent.as_slice(), [ClientMsg::Manage(m), ClientMsg::Admin(Admin::Files)] if m.key == "k3y"));
+    // Only asking about the hosting needs no key: it isn't sent.
+    let (_, sent) = background(keyed(SERVER, None), &[hosting()]);
+    assert!(matches!(sent.as_slice(), [ClientMsg::OpenHosting(_)]));
+    // Never in the clear to another machine.
+    let Some(Next::Done(events, None)) = exchange::background(1, keyed("ws://10.0.0.9:47910/", Some(Admin::Files))) else {
+        panic!("not answered at once")
+    };
+    assert!(matches!(events.as_slice(), [Event::Net { reply, .. }] if matches!(&**reply, NetReply::Hosting(Err(e)) if e.contains("wss://"))));
+}
+
+pub(crate) fn library(r: LibraryReply) -> ServerMsg {
     ServerMsg::Library(Box::new(r))
 }
 
@@ -398,6 +414,42 @@ fn background_requests_ask_a_plugin_directory() {
     assert!(matches!(exchange::background(1, bad), Some(Next::Done(..))));
 }
 
+/// A plugin that reads the web is published only to a directory that lists its hosts: an older
+/// server (which opens with `ready`) isn't sent it; a newer one's answers keep the hosts.
+#[test]
+fn a_plugin_that_reads_the_web_goes_only_to_a_directory_that_lists_hosts() {
+    let publish = || NetRequest::Plugins { server: format!("{SERVER}?key=k3y"), req: PluginReq::PublishWithHosts { bundle: vec![1] } };
+    let (reply, sent) = background(publish(), &[directory(PluginReply::Ready { publisher: true })]);
+    assert!(matches!(reply, NetReply::Plugins(Ok(PluginReply::Failed { reason })) if reason == message::NO_PLUGIN_HOSTS));
+    assert!(matches!(sent.as_slice(), [ClientMsg::OpenPlugins(o)] if message::reads_plugin_hosts(&o.client_version)), "nothing was sent");
+    let entry = PluginEntry { id: "org.example.web".into(), hosts: vec!["api.example.org".into()], ..PluginEntry::default() };
+    let answers = [directory(PluginReply::ReadyWithHosts { publisher: true }), directory(PluginReply::PublishedWithHosts(entry.clone()))];
+    let (reply, sent) = background(publish(), &answers);
+    assert!(matches!(reply, NetReply::Plugins(Ok(PluginReply::Published(e))) if e == entry));
+    assert!(matches!(sent.as_slice(), [ClientMsg::OpenPlugins(_), ClientMsg::Plugins(PluginReq::PublishWithHosts { .. })]));
+}
+
+/// A plugin that enables team libraries is published only to a directory that lists them: a server
+/// that lists hosts alone isn't sent it; a newer one's answers keep the libraries.
+#[test]
+fn a_plugin_that_enables_team_libraries_goes_only_to_a_directory_that_lists_them() {
+    let publish = || NetRequest::Plugins { server: format!("{SERVER}?key=k3y"), req: PluginReq::PublishWithTeamLibraries { bundle: vec![1] } };
+    for opening in [PluginReply::Ready { publisher: true }, PluginReply::ReadyWithHosts { publisher: true }] {
+        let (reply, sent) = background(publish(), &[directory(opening)]);
+        assert!(matches!(reply, NetReply::Plugins(Ok(PluginReply::Failed { reason })) if reason == message::NO_PLUGIN_TEAM_LIBRARIES));
+        assert!(
+            matches!(sent.as_slice(), [ClientMsg::OpenPlugins(o)] if message::plugin_reads(&o.client_version) == message::PluginReads::TeamLibraries)
+        );
+    }
+    let lib = figcraft_collab::address::TeamLibrary { server: "ws://127.0.0.1:7878/".into(), file: Some("f1".into()) };
+    let entry = PluginEntry { id: "org.example.team".into(), team_libraries: vec![lib], ..PluginEntry::default() };
+    let answers =
+        [directory(PluginReply::ReadyWithTeamLibraries { publisher: true }), directory(PluginReply::PublishedWithTeamLibraries(entry.clone()))];
+    let (reply, sent) = background(publish(), &answers);
+    assert!(matches!(reply, NetReply::Plugins(Ok(PluginReply::Published(e))) if e == entry));
+    assert!(matches!(sent.as_slice(), [ClientMsg::OpenPlugins(_), ClientMsg::Plugins(PluginReq::PublishWithTeamLibraries { .. })]));
+}
+
 /// A file's check of its team libraries runs its requests in order, each on a connection of its
 /// own; only fetches come back, whatever a report's answer, and a bad link doesn't stop the rest.
 #[test]
@@ -428,6 +480,28 @@ fn a_library_check_runs_in_order_and_answers_only_its_fetches() {
     assert_eq!(replies.len(), 2, "{events:#?}");
     assert!(replies[0].is_err());
     assert!(matches!(replies[1], Ok(LibraryReply::Empty)));
+}
+
+/// A check whose last request is a report hands the UI nothing at the end, yet wakes it once the
+/// way is clear for the next check: a fetch a library notice queued behind it goes on that frame.
+#[test]
+fn a_library_check_ending_in_a_report_still_wakes_the_ui() {
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w = wakes.clone();
+    let inbox = Inbox::new(Arc::new(move || {
+        w.fetch_add(1, Ordering::SeqCst);
+    }));
+    let jobs = vec![(link(), LibraryReq::ReportDetached(Detached::default()))];
+    let fetching = Arc::new(AtomicBool::new(true));
+    let t0 = Instant::now();
+    let mut d = Driver::asking(Script::default(), config(), exchange::libraries(jobs.into(), fetching.clone()), inbox.clone(), t0);
+    d.opened(t0);
+    say(&mut d, &library(LibraryReply::Ready { access: Access::View }), t0);
+    let before = wakes.load(Ordering::SeqCst);
+    say(&mut d, &library(LibraryReply::Noted), t0);
+    assert!(!fetching.load(Ordering::SeqCst) && d.done());
+    assert!(inbox.drain().is_empty(), "a report's answer isn't handed over");
+    assert!(wakes.load(Ordering::SeqCst) > before, "the UI is woken once the check is over");
 }
 
 /// A fetch's answer reaches the UI as it comes, not at the end of the check: a report after it

@@ -113,15 +113,25 @@ mod library_assets_tests;
 #[cfg(test)]
 mod library_detach_tests;
 #[cfg(test)]
+mod library_modes_tests;
+#[cfg(test)]
+mod library_notice_tests;
+#[cfg(test)]
 mod library_tests;
 #[cfg(test)]
 mod owned_tests;
+#[cfg(test)]
+mod plugin_team_library_tests;
 #[cfg(test)]
 mod public_tests;
 #[cfg(test)]
 mod server_tests;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+mod team_library_tests;
+#[cfg(test)]
+mod team_publish_tests;
 #[cfg(test)]
 mod team_tests;
 #[cfg(test)]

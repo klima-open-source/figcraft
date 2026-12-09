@@ -53,6 +53,13 @@ impl<'d> Exporter<'d> {
     /// layers (an instance's come from its main).
     pub(super) fn layer(&mut self, n: &Node, parent: Option<&Node>, f: &mut Fields, nested: bool) -> bool {
         let doc = self.doc;
+        // On a whiteboard a sticky or a shape with text is the whiteboard's own record.
+        if self.board
+            && !nested
+            && let Some(children) = self.board_record(n, parent, f)
+        {
+            return children;
+        }
         if let Some((outline, original)) = outlined(n) {
             // The format's variable width is the same on both sides of the path: a stroke wider on
             // one side is written as the area it paints, with the stroke itself kept as plugin data
@@ -201,7 +208,7 @@ impl<'d> Exporter<'d> {
     }
 
     /// Fields every layer kind shares.
-    fn common(&mut self, n: &Node, parent: Option<&Node>, f: &mut Fields) {
+    pub(super) fn common(&mut self, n: &Node, parent: Option<&Node>, f: &mut Fields) {
         f.extend([
             ("visible", b(n.visible)),
             ("locked", b(n.locked)),
@@ -235,7 +242,7 @@ impl<'d> Exporter<'d> {
         f.extend([("fillPaints", fills), ("strokePaints", strokes)]);
         self.stroke(n, f);
         if !n.effects.is_empty() {
-            let effects = n.effects.iter().enumerate().map(|(i, x)| self.effect(x, i, &bound)).collect();
+            let effects = n.effects.iter().enumerate().filter_map(|(i, x)| self.effect(x, i, &bound)).collect();
             f.push(("effects", arr(effects)));
         }
         if n.kind.has_corner_radius() {
@@ -331,7 +338,12 @@ impl<'d> Exporter<'d> {
         {
             self.warn("Developer Mode annotations, statuses, resources, measurements and code links were left out");
         }
-        if !n.plugin_data.is_empty() {
+        // The identity a paste records (#2022) and the library key an import leaves on an unlinked
+        // instance (#2442) are FigCraft's own bookkeeping, not plugin data.
+        let own = |k: &str| {
+            matches!(k, "fig.main" | figcraft_doc::FIGMA_MAIN_KEY | figcraft_doc::FIGMA_MAIN_PROPS) || figcraft_doc::FIGMA_IDENTITY_KEYS.contains(&k)
+        };
+        if n.plugin_data.keys().any(|k| !own(k)) {
             self.warn("plugin data was left out");
         }
     }

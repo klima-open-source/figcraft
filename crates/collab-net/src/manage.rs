@@ -128,15 +128,20 @@ pub fn share(
     Ok(Some(shared(server, file, links, codes)))
 }
 
-/// Send one library request about the file behind share link `link`; the reply. Fails when the
-/// link isn't one, the server can't be reached or refuses the link (a request it can't do is a
+/// Send one library request about the file behind share link `link` (or a file of a server's team
+/// list: the server is asked for its link first); the reply. Fails when the link isn't one, the
+/// server can't be reached or refuses the link (a request it can't do is a
 /// [`LibraryReply::Failed`] reply). Never echoes the link.
 pub fn library(link: &str, req: LibraryReq, limits: &NetLimits, timeout: Duration) -> Result<LibraryReply, String> {
     let lib = |m: ServerMsg| match m {
         ServerMsg::Library(r) => Some(*r),
         _ => None,
     };
-    let invite = Invite::parse(link)?;
+    let (mut invite, team) = Invite::parse_library(link)?;
+    if team {
+        let (file, token) = resolve(&invite, &Lookup::Team, limits, timeout)?;
+        invite = invite.with_team_token(&file, token)?;
+    }
     let open = OpenLibrary { protocol: PROTOCOL, file: invite.file, token: invite.token, client_version: message::client_version() };
     let mut ws = connect(&invite.server, limits, timeout)?;
     send(&mut ws, &ClientMsg::OpenLibrary(open))?;
@@ -159,19 +164,28 @@ pub fn plugins(server: &Endpoint, key: &str, req: PluginReq, limits: &NetLimits,
         ServerMsg::Plugins(r) => Some(*r),
         _ => None,
     };
-    let open = OpenPlugins { protocol: PROTOCOL, key: key.to_string(), client_version: env!("CARGO_PKG_VERSION").to_string() };
+    let client_version = format!("{} {} {}", env!("CARGO_PKG_VERSION"), message::PLUGIN_HOSTS, message::PLUGIN_TEAM_LIBRARIES);
+    let open = OpenPlugins { protocol: PROTOCOL, key: key.to_string(), client_version };
     let mut ws = connect(server, limits, timeout)?;
     send(&mut ws, &ClientMsg::OpenPlugins(open))?;
-    match reply(&mut ws, limits, pick) {
-        Ok(PluginReply::Ready { .. }) => {}
+    let lists = match reply(&mut ws, limits, pick) {
+        Ok(r) => match r.lists() {
+            Some(lists) => lists,
+            None => return Err(format!("the server answered {r:?} instead of opening its plugin directory")),
+        },
         // An older server can't read the request at all.
         Err(e) => return Err(directory_error(server, e)),
-        Ok(other) => return Err(format!("the server answered {other:?} instead of opening its plugin directory")),
+    };
+    // A plugin that reads from the web or enables team libraries isn't published where those
+    // couldn't be shown.
+    if let Some(why) = req.unshown_by(lists) {
+        close(ws);
+        return Ok(PluginReply::Failed { reason: why.into() });
     }
     send(&mut ws, &ClientMsg::Plugins(req))?;
     let r = reply(&mut ws, limits, pick)?;
     close(ws);
-    Ok(r)
+    Ok(r.plain())
 }
 
 /// A WebSocket to `server` that waits for answers up to the request-reply timeout (a large upload
@@ -200,6 +214,7 @@ fn close(mut ws: Ws) {
 
 fn send(ws: &mut Ws, msg: &ClientMsg) -> Result<(), String> {
     let bytes = message::encode(msg).map_err(|e| e.to_string())?;
+    crate::net::queued(bytes.len());
     ws.send(Message::Binary(Bytes::from(bytes))).map_err(|e| format!("the connection to the server dropped ({e})"))
 }
 

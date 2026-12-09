@@ -49,9 +49,44 @@ pub const DESIGN_REVIEW: &str = "design-review";
 /// compressed snapshot instead of `Vec<Change>` (#1819, #2041).
 pub const DELTA_SNAPSHOT: &str = "delta-snapshot";
 
+/// The word a client puts in its [`Hello::client_version`] when it reads
+/// [`ServerMsg::LibraryPublished`]: a server tells only clients that say so about team libraries
+/// published while they are in a file (older ones keep asking now and then).
+pub const LIBRARY_NOTICES: &str = "library-notices";
+
+/// The word a client puts in its [`Hello::client_version`] when it reads
+/// [`ServerMsg::BranchVersion`]: a server syncs the version history of shared branches only with
+/// clients that say so (older ones keep a branch's history on their own computer).
+pub const BRANCH_VERSIONS: &str = "branch-versions";
+
+/// The word a client puts in its [`OpenPlugins::client_version`] when it reads the hosts a plugin
+/// reads from the web ([`PluginEntry::hosts`]): a server that keeps them opens its directory with
+/// [`PluginReply::ReadyWithHosts`] and answers with the `…WithHosts` replies only to clients that
+/// say so (older ones get entries without hosts, and refuse such plugins when installing).
+pub const PLUGIN_HOSTS: &str = "plugin-hosts";
+
+/// What a client answers itself, without sending it, to a [`PluginReq::PublishWithHosts`] when the
+/// server opened its directory with [`PluginReply::Ready`]: an older server, which couldn't show the
+/// hosts the plugin reads from the web.
+pub const NO_PLUGIN_HOSTS: &str = "this server's plugin directory can't show the hosts a plugin reads from the web";
+
+/// The word a client puts in its [`OpenPlugins::client_version`] when it reads the team libraries a
+/// plugin may enable ([`PluginEntry::team_libraries`]) as well as its hosts: a server that keeps
+/// them opens its directory with [`PluginReply::ReadyWithTeamLibraries`] and answers with the
+/// `…WithTeamLibraries` replies only to clients that say so.
+pub const PLUGIN_TEAM_LIBRARIES: &str = "plugin-team-libraries";
+
+/// What a client answers itself, without sending it, to a [`PluginReq::PublishWithTeamLibraries`]
+/// when the server didn't open its directory with [`PluginReply::ReadyWithTeamLibraries`]: an older
+/// server, which couldn't show the team libraries the plugin enables.
+pub const NO_PLUGIN_TEAM_LIBRARIES: &str = "this server's plugin directory can't show the team libraries a plugin enables";
+
 /// The `client_version` this build announces: its version, then what it reads beyond the protocol.
 pub fn client_version() -> String {
-    format!("{} {SIGNALS} {HOSTING} {COMMENTS} {PACKED} {DESIGN_REVIEW} {BRANCHES} {DELTA_SNAPSHOT}", env!("CARGO_PKG_VERSION"))
+    format!(
+        "{} {SIGNALS} {HOSTING} {COMMENTS} {PACKED} {DESIGN_REVIEW} {BRANCHES} {DELTA_SNAPSHOT} {LIBRARY_NOTICES} {BRANCH_VERSIONS} {PLUGIN_HOSTS} {PLUGIN_TEAM_LIBRARIES}",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 /// Whether `client_version` announces `word`.
@@ -89,13 +124,51 @@ pub fn reads_branches(client_version: &str) -> bool {
     announces(client_version, BRANCHES)
 }
 
+/// A [`Hello::client_version`] that announces [`BRANCH_VERSIONS`].
+pub fn reads_branch_versions(client_version: &str) -> bool {
+    announces(client_version, BRANCH_VERSIONS)
+}
+
 /// A [`Hello::client_version`] that announces [`DELTA_SNAPSHOT`].
 pub fn reads_delta_snapshot(client_version: &str) -> bool {
     announces(client_version, DELTA_SNAPSHOT)
 }
 
+/// An [`OpenPlugins::client_version`] that announces [`PLUGIN_HOSTS`].
+pub fn reads_plugin_hosts(client_version: &str) -> bool {
+    announces(client_version, PLUGIN_HOSTS)
+}
+
+/// What a plugin directory client reads of an entry, by what its [`OpenPlugins::client_version`]
+/// announces: each level reads all of the one before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PluginReads {
+    /// Neither the hosts nor the team libraries (before [`PLUGIN_HOSTS`]).
+    Plain,
+    /// The hosts a plugin reads from the web ([`PLUGIN_HOSTS`]).
+    Hosts,
+    /// Its hosts and the team libraries it enables ([`PLUGIN_TEAM_LIBRARIES`]).
+    TeamLibraries,
+}
+
+/// What a client whose [`OpenPlugins::client_version`] is `client_version` reads of an entry.
+pub fn plugin_reads(client_version: &str) -> PluginReads {
+    if announces(client_version, PLUGIN_TEAM_LIBRARIES) {
+        PluginReads::TeamLibraries
+    } else if reads_plugin_hosts(client_version) {
+        PluginReads::Hosts
+    } else {
+        PluginReads::Plain
+    }
+}
+
+/// A [`Hello::client_version`] that announces [`LIBRARY_NOTICES`].
+pub fn reads_library_notices(client_version: &str) -> bool {
+    announces(client_version, LIBRARY_NOTICES)
+}
+
 /// Join a file's session.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hello {
     pub protocol: u32,
     /// The file's session id (from the invite).
@@ -110,6 +183,20 @@ pub struct Hello {
     /// Coming back after a dropped connection: who this client was and the last sequence number
     /// it applied (`None`: a new participant).
     pub resume: Option<Resume>,
+}
+
+impl std::fmt::Debug for Hello {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hello")
+            .field("protocol", &self.protocol)
+            .field("file", &self.file)
+            .field("token", &"<redacted>")
+            .field("name", &self.name)
+            .field("color", &self.color)
+            .field("client_version", &self.client_version)
+            .field("resume", &self.resume)
+            .finish()
+    }
 }
 
 /// What a participant may do: edit, only view (a view link), or view and comment (a comment
@@ -247,11 +334,11 @@ pub struct EditingText {
 /// ignored: a server drops them, a client skips them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signal {
-    /// [`Signal::CHAT`], [`Signal::SPOTLIGHT`], (client to server) [`Signal::NAME`] or (server to
-    /// client) [`Signal::READY`].
+    /// [`Signal::CHAT`], [`Signal::SPOTLIGHT`], [`Signal::EMOTE`], (client to server)
+    /// [`Signal::NAME`] or (server to client) [`Signal::READY`].
     pub kind: String,
     /// Chat: the message (empty: closed). Spotlight: `"on"`, or empty when it stopped. Name: the
-    /// new name.
+    /// new name. Emote: `"<kind> <page> <x> <y>"` (see [`Signal::emote`]).
     pub text: String,
 }
 
@@ -265,6 +352,10 @@ impl Signal {
     /// To the server: the client was renamed. The server keeps the new name and tells everyone,
     /// the client too, with its [`ServerMsg::PeerJoined`] (it isn't passed on as a signal).
     pub const NAME: &str = "name";
+    /// A short-lived reaction burst on a board, at a point of a page: passed on, never kept.
+    pub const EMOTE: &str = "emote";
+    /// Longest emote kind (ASCII letters; the client knows which kinds it draws).
+    pub const MAX_EMOTE_KIND: usize = 16;
     /// Longest name shown to others (characters).
     pub const MAX_NAME: usize = 64;
     /// Longest chat message (characters).
@@ -288,6 +379,25 @@ impl Signal {
         Signal { kind: Signal::NAME.into(), text: name.into() }
     }
 
+    /// A `kind` reaction at `(x, y)` on `page`.
+    pub fn emote(kind: &str, page: NodeId, x: f64, y: f64) -> Signal {
+        Signal { kind: Signal::EMOTE.into(), text: format!("{kind} {} {x} {y}", page.0) }
+    }
+
+    /// An emote's kind, page and point; `None` for anything else, a kind that isn't 1 to
+    /// [`MAX_EMOTE_KIND`](Self::MAX_EMOTE_KIND) ASCII letters, or a point that isn't finite.
+    pub fn emote_of(&self) -> Option<(&str, NodeId, f64, f64)> {
+        if self.kind != Signal::EMOTE {
+            return None;
+        }
+        let mut parts = self.text.split(' ');
+        let kind = parts.next().filter(|k| (1..=Signal::MAX_EMOTE_KIND).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_alphabetic()))?;
+        let page = NodeId(parts.next()?.parse().ok()?);
+        let mut num = || parts.next()?.parse::<f64>().ok().filter(|v| v.is_finite());
+        let (x, y) = (num()?, num()?);
+        parts.next().is_none().then_some((kind, page, x, y))
+    }
+
     /// A spotlight that is on.
     pub fn on(&self) -> bool {
         self.text == "on"
@@ -296,7 +406,9 @@ impl Signal {
     /// Untrusted input made safe to pass on or show: `None` for an unknown kind, a malformed
     /// spotlight, a blank name or anything oversized; a chat's control characters become spaces and
     /// it is cut to [`MAX_CHAT`](Self::MAX_CHAT) characters (an all-blank one is empty: closed); a
-    /// name is trimmed, loses its control characters and is cut to [`MAX_NAME`](Self::MAX_NAME).
+    /// name is trimmed, loses its control characters and is cut to [`MAX_NAME`](Self::MAX_NAME);
+    /// an emote is written again from what [`emote_of`](Self::emote_of) reads (`None` if it reads
+    /// nothing).
     pub fn clean(self) -> Option<Signal> {
         if self.kind.len() + self.text.len() > Signal::MAX_BYTES {
             return None;
@@ -308,6 +420,7 @@ impl Signal {
             }
             Signal::SPOTLIGHT if self.text.is_empty() || self.on() => Some(self),
             Signal::READY if self.text.is_empty() => Some(self),
+            Signal::EMOTE => self.emote_of().map(|(kind, page, x, y)| Signal::emote(kind, page, x, y)),
             Signal::NAME => {
                 let name: String = self.text.trim().chars().filter(|c| !c.is_control()).take(Signal::MAX_NAME).collect();
                 let name = name.trim_end();
@@ -487,10 +600,16 @@ pub struct LinkInfo {
 }
 
 /// A link just made, with its token: shown this once.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewLink {
     pub link: LinkInfo,
     pub token: String,
+}
+
+impl std::fmt::Debug for NewLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewLink").field("link", &self.link).field("token", &"<redacted>").finish()
+    }
 }
 
 impl AdminReply {
@@ -635,12 +754,23 @@ pub struct HostInfo {
 
 /// Opens a connection that uses a file's team library (instead of [`Hello`]), with one of the
 /// file's share links. Answered with [`LibraryReply::Ready`] or `Refused`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpenLibrary {
     pub protocol: u32,
     pub file: String,
     pub token: String,
     pub client_version: String,
+}
+
+impl std::fmt::Debug for OpenLibrary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenLibrary")
+            .field("protocol", &self.protocol)
+            .field("file", &self.file)
+            .field("token", &"<redacted>")
+            .field("client_version", &self.client_version)
+            .finish()
+    }
 }
 
 /// How one file uses a library, as its app reports it: the file's name and its instances of each
@@ -815,7 +945,112 @@ pub struct PluginEntry {
     pub published: u64,
     /// In listings: every version the directory keeps of it, newest first.
     pub versions: Vec<String>,
+    /// The hosts it reads from the web (its manifest's `permissions.network`), empty when it
+    /// doesn't. Only the `…WithHosts` replies carry them: the older ones leave them out, as
+    /// servers and clients before [`PLUGIN_HOSTS`] encode an entry.
+    pub hosts: Vec<String>,
+    /// The team libraries it may enable (its manifest's `permissions.teamLibraries`, read as the
+    /// server and file each names, never a link's token), empty when it enables none. Only the
+    /// `…WithTeamLibraries` replies carry them: the older ones leave them out, as servers and
+    /// clients before [`PLUGIN_TEAM_LIBRARIES`] encode an entry.
+    #[serde(rename = "teamLibraries")]
+    pub team_libraries: Vec<crate::address::TeamLibrary>,
 }
+
+/// A serde adapter (`serde(with)`) that encodes a [`PluginEntry`] as an older plugin reply does:
+/// with the fields listed, in [`PluginEntry`]'s order, and none after them, so an older peer's
+/// postcard decoder reads exactly what it expects. What it leaves out decodes empty.
+macro_rules! older_entry {
+    ($(#[$doc:meta])* $module:ident { $($field:ident: $ty:ty),* $(,)? }) => {
+        $(#[$doc])*
+        mod $module {
+            use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+            use super::PluginEntry;
+
+            #[derive(Default, Serialize, Deserialize)]
+            #[serde(default)]
+            struct Entry {
+                $($field: $ty,)*
+            }
+
+            impl From<&PluginEntry> for Entry {
+                fn from(e: &PluginEntry) -> Self {
+                    Entry { $($field: e.$field.clone(),)* }
+                }
+            }
+
+            impl From<Entry> for PluginEntry {
+                fn from(e: Entry) -> Self {
+                    PluginEntry { $($field: e.$field,)* ..PluginEntry::default() }
+                }
+            }
+
+            pub fn serialize<S: Serializer>(e: &PluginEntry, s: S) -> Result<S::Ok, S::Error> {
+                Entry::from(e).serialize(s)
+            }
+
+            pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PluginEntry, D::Error> {
+                Entry::deserialize(d).map(PluginEntry::from)
+            }
+
+            /// A list of them.
+            pub mod list {
+                use serde::{Deserialize, Deserializer, Serializer};
+
+                use super::{Entry, PluginEntry};
+
+                pub fn serialize<S: Serializer>(list: &[PluginEntry], s: S) -> Result<S::Ok, S::Error> {
+                    s.collect_seq(list.iter().map(Entry::from))
+                }
+
+                pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PluginEntry>, D::Error> {
+                    Vec::<Entry>::deserialize(d).map(|list| list.into_iter().map(PluginEntry::from).collect())
+                }
+            }
+        }
+    };
+}
+
+older_entry!(
+    /// An entry as the `…WithHosts` plugin replies encode it: with [`PluginEntry::hosts`] but without
+    /// [`PluginEntry::team_libraries`].
+    entry_without_team_libraries {
+        id: String,
+        name: String,
+        version: String,
+        description: String,
+        author: String,
+        api: u32,
+        access: String,
+        commands: Vec<String>,
+        widget: bool,
+        bytes: u64,
+        sha256: String,
+        published: u64,
+        versions: Vec<String>,
+        hosts: Vec<String>,
+    }
+);
+
+older_entry!(
+    /// An entry as the older plugin replies encode it: without [`PluginEntry::hosts`].
+    entry_without_hosts {
+        id: String,
+        name: String,
+        version: String,
+        description: String,
+        author: String,
+        api: u32,
+        access: String,
+        commands: Vec<String>,
+        widget: bool,
+        bytes: u64,
+        sha256: String,
+        published: u64,
+        versions: Vec<String>,
+    }
+);
 
 /// A request on a plugin directory connection; each gets one [`PluginReply`], in order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -830,6 +1065,28 @@ pub enum PluginReq {
     Publish { bundle: Vec<u8> },
     /// Remove version `version` of a plugin, or all of them. Needs the key.
     Unpublish { id: String, version: Option<String> },
+    // Newer, appended so the earlier postcard discriminants stay as they are.
+    /// [`Publish`](Self::Publish) a bundle whose plugin reads from the web. Sent only to a server
+    /// that opened with [`PluginReply::ReadyWithHosts`], which lists the plugin with its hosts; a
+    /// client answers itself [`NO_PLUGIN_HOSTS`] otherwise. Needs the key.
+    PublishWithHosts { bundle: Vec<u8> },
+    /// [`Publish`](Self::Publish) a bundle whose plugin enables team libraries (and may read from
+    /// the web). Sent only to a server that opened with [`PluginReply::ReadyWithTeamLibraries`],
+    /// which lists the plugin with its team libraries and hosts; a client answers itself
+    /// [`NO_PLUGIN_TEAM_LIBRARIES`] otherwise. Needs the key.
+    PublishWithTeamLibraries { bundle: Vec<u8> },
+}
+
+impl PluginReq {
+    /// Why this request isn't sent to a directory that lists `lists` of an entry, if it isn't: a
+    /// publish whose plugin it couldn't show as it is (the client answers it itself).
+    pub fn unshown_by(&self, lists: PluginReads) -> Option<&'static str> {
+        match self {
+            PluginReq::PublishWithHosts { .. } if lists < PluginReads::Hosts => Some(NO_PLUGIN_HOSTS),
+            PluginReq::PublishWithTeamLibraries { .. } if lists < PluginReads::TeamLibraries => Some(NO_PLUGIN_TEAM_LIBRARIES),
+            _ => None,
+        }
+    }
 }
 
 /// The answer to a [`PluginReq`] (the first one on a connection answers [`OpenPlugins`]).
@@ -840,19 +1097,96 @@ pub enum PluginReply {
     Ready {
         publisher: bool,
     },
-    List(Vec<PluginEntry>),
+    /// The entries, without their hosts (see [`PluginEntry::hosts`]).
+    List(#[serde(with = "entry_without_hosts::list")] Vec<PluginEntry>),
     /// A plugin's entry and its bundle's bytes (their SHA-256 is the entry's).
     Bundle {
+        #[serde(with = "entry_without_hosts")]
         entry: PluginEntry,
         bundle: Vec<u8>,
     },
-    Published(PluginEntry),
+    Published(#[serde(with = "entry_without_hosts")] PluginEntry),
     /// Unpublished: the versions removed.
     Removed(Vec<String>),
     /// The request couldn't be done (the connection stays open).
     Failed {
         reason: String,
     },
+    // Newer, sent only to clients announcing [`PLUGIN_HOSTS`] (see [`PluginReply::for_client`]):
+    // the replies above with each entry's hosts.
+    /// [`Ready`](Self::Ready), from a server that lists the hosts plugins read from the web.
+    ReadyWithHosts {
+        publisher: bool,
+    },
+    ListWithHosts(#[serde(with = "entry_without_team_libraries::list")] Vec<PluginEntry>),
+    BundleWithHosts {
+        #[serde(with = "entry_without_team_libraries")]
+        entry: PluginEntry,
+        bundle: Vec<u8>,
+    },
+    PublishedWithHosts(#[serde(with = "entry_without_team_libraries")] PluginEntry),
+    // Newer still, sent only to clients announcing [`PLUGIN_TEAM_LIBRARIES`]: the replies above
+    // with each entry's hosts and team libraries.
+    /// [`Ready`](Self::Ready), from a server that lists the hosts and the team libraries of plugins.
+    ReadyWithTeamLibraries {
+        publisher: bool,
+    },
+    ListWithTeamLibraries(Vec<PluginEntry>),
+    BundleWithTeamLibraries {
+        entry: PluginEntry,
+        bundle: Vec<u8>,
+    },
+    PublishedWithTeamLibraries(PluginEntry),
+}
+
+impl PluginReply {
+    /// The reply as a server sends it to a client that reads `reads` of an entry: the older
+    /// replies leave out what that client can't read.
+    pub fn for_client(self, reads: PluginReads) -> Self {
+        let publisher = match self {
+            PluginReply::Ready { publisher } | PluginReply::ReadyWithHosts { publisher } | PluginReply::ReadyWithTeamLibraries { publisher } => {
+                Some(publisher)
+            }
+            _ => None,
+        };
+        match (reads, publisher, self.plain()) {
+            (PluginReads::Plain, Some(publisher), _) => PluginReply::Ready { publisher },
+            (PluginReads::Hosts, Some(publisher), _) => PluginReply::ReadyWithHosts { publisher },
+            (PluginReads::TeamLibraries, Some(publisher), _) => PluginReply::ReadyWithTeamLibraries { publisher },
+            (PluginReads::Hosts, None, PluginReply::List(entries)) => PluginReply::ListWithHosts(entries),
+            (PluginReads::Hosts, None, PluginReply::Bundle { entry, bundle }) => PluginReply::BundleWithHosts { entry, bundle },
+            (PluginReads::Hosts, None, PluginReply::Published(entry)) => PluginReply::PublishedWithHosts(entry),
+            (PluginReads::TeamLibraries, None, PluginReply::List(entries)) => PluginReply::ListWithTeamLibraries(entries),
+            (PluginReads::TeamLibraries, None, PluginReply::Bundle { entry, bundle }) => PluginReply::BundleWithTeamLibraries { entry, bundle },
+            (PluginReads::TeamLibraries, None, PluginReply::Published(entry)) => PluginReply::PublishedWithTeamLibraries(entry),
+            (_, _, other) => other,
+        }
+    }
+
+    /// The reply as a client handles it: the `…WithHosts` and `…WithTeamLibraries` answers as the
+    /// older ones, their entries keeping what they carry (`ReadyWithHosts` and
+    /// `ReadyWithTeamLibraries` stay: they say what the server lists).
+    pub fn plain(self) -> Self {
+        match self {
+            PluginReply::ListWithHosts(entries) | PluginReply::ListWithTeamLibraries(entries) => PluginReply::List(entries),
+            PluginReply::BundleWithHosts { entry, bundle } | PluginReply::BundleWithTeamLibraries { entry, bundle } => {
+                PluginReply::Bundle { entry, bundle }
+            }
+            PluginReply::PublishedWithHosts(entry) | PluginReply::PublishedWithTeamLibraries(entry) => PluginReply::Published(entry),
+            other => other,
+        }
+    }
+
+    /// What the server that opened its directory with this reply lists of an entry (`None`: it
+    /// isn't an opening reply).
+    pub fn lists(&self) -> Option<PluginReads> {
+        match self {
+            PluginReply::Ready { .. } => Some(PluginReads::Plain),
+            PluginReply::ReadyWithHosts { .. } => Some(PluginReads::Hosts),
+            PluginReply::ReadyWithTeamLibraries { .. } => Some(PluginReads::TeamLibraries),
+            _ => None,
+        }
+    }
 }
 
 /// Most shared branches one session keeps.
@@ -948,6 +1282,133 @@ impl BranchEvent {
     }
 }
 
+/// Most versions one shared branch's history keeps on the server.
+pub const MAX_SHARED_VERSIONS: usize = 100;
+
+/// Longest version name and description the server keeps, in characters.
+pub const MAX_SHARED_VERSION_NAME: usize = 200;
+pub const MAX_SHARED_VERSION_DESCRIPTION: usize = 2000;
+
+/// A version in a shared branch's history. `diff` turns the branch's base into the version's
+/// document: the base the server holds when it sends the message (the base revision a `Save`
+/// names, when the client sends it).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SharedVersion {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// When it was saved (Unix seconds).
+    pub time: u64,
+    /// Saved automatically (a checkpoint) rather than by someone.
+    pub auto: bool,
+    pub diff: Vec<Change>,
+}
+
+/// Client -> server changes to a shared branch's version history (only to a server that sent
+/// [`BranchVersionEvent::Ready`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BranchVersionReq {
+    /// A new version at the end of the history, diffed from the branch's base as it was at
+    /// `base_rev` (the `rev` of the branch's last update from main the sender heard of, or of its
+    /// history). The server refuses it, to be sent again, when the base changed since.
+    Save {
+        branch: String,
+        base_rev: u64,
+        version: SharedVersion,
+    },
+    /// A version's new name and description (no longer an autosave).
+    Rename {
+        branch: String,
+        id: String,
+        name: String,
+        description: String,
+    },
+    Delete {
+        branch: String,
+        id: String,
+    },
+}
+
+impl BranchVersionReq {
+    /// The branch this request targets.
+    pub fn branch(&self) -> &str {
+        match self {
+            BranchVersionReq::Save { branch, .. } | BranchVersionReq::Rename { branch, .. } | BranchVersionReq::Delete { branch, .. } => branch,
+        }
+    }
+
+    /// The version this request targets.
+    pub fn version(&self) -> &str {
+        match self {
+            BranchVersionReq::Save { version, .. } => &version.id,
+            BranchVersionReq::Rename { id, .. } | BranchVersionReq::Delete { id, .. } => id,
+        }
+    }
+}
+
+/// Server -> client updates of shared branches' version histories, sent to clients announcing
+/// [`BRANCH_VERSIONS`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BranchVersionEvent {
+    /// The server syncs branch histories: sent after [`ServerMsg::Branches`], before the
+    /// histories.
+    Ready,
+    /// A shared branch's whole history, oldest first, after `Ready`: as many messages per branch
+    /// as it takes to stay within the message size limit, the last one `done`. `base_rev`: the
+    /// revision of the base its diffs are from (what the next `Save` names). `withheld`: versions
+    /// the server keeps but can't send within the limit (it was lowered since they were saved),
+    /// listed in `versions` by id with an empty diff, no description and a name cut to fit: a
+    /// client keeps its own copy, name and description included.
+    History {
+        branch: String,
+        base_rev: u64,
+        versions: Vec<SharedVersion>,
+        withheld: Vec<String>,
+        done: bool,
+    },
+    Saved {
+        branch: String,
+        author: u32,
+        version: SharedVersion,
+    },
+    Renamed {
+        branch: String,
+        author: u32,
+        id: String,
+        name: String,
+        description: String,
+    },
+    Deleted {
+        branch: String,
+        author: u32,
+        id: String,
+    },
+    /// Sent only to the sender of a refused [`BranchVersionReq`]. `retry`: a `Save` made from an
+    /// older base, to send again from the base the sender gets next.
+    Rejected {
+        branch: String,
+        id: String,
+        reason: String,
+        retry: bool,
+    },
+}
+
+impl BranchVersionEvent {
+    /// The branch this event targets (none for `Ready`).
+    pub fn branch(&self) -> Option<&str> {
+        match self {
+            BranchVersionEvent::Ready => None,
+            BranchVersionEvent::History { branch, .. }
+            | BranchVersionEvent::Saved { branch, .. }
+            | BranchVersionEvent::Renamed { branch, .. }
+            | BranchVersionEvent::Deleted { branch, .. }
+            | BranchVersionEvent::Rejected { branch, .. } => Some(branch),
+        }
+    }
+}
+
 /// Client → server.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -995,6 +1456,9 @@ pub enum ClientMsg {
     ResolveTeam(ResolveTeam),
     /// Shared branch actions (only to a server that sent [`ServerMsg::Branches`]).
     Branch(Box<BranchReq>),
+    /// Shared branch version history changes (only to a server that sent
+    /// [`BranchVersionEvent::Ready`]).
+    BranchVersion(Box<BranchVersionReq>),
 }
 
 /// Server → client.
@@ -1070,6 +1534,16 @@ pub enum ServerMsg {
     Branches(Vec<SharedBranch>),
     /// A shared branch update, sent to clients announcing [`BRANCHES`].
     Branch(Box<BranchEvent>),
+    /// A team library the file enables was published again on this server: `library` is its id
+    /// (the enabled library's, as the document names it) and `version` the one now kept. Sent at
+    /// once to clients announcing [`LIBRARY_NOTICES`], so they fetch it without waiting for their
+    /// next check.
+    LibraryPublished {
+        library: String,
+        version: u64,
+    },
+    /// A shared branch history update, sent to clients announcing [`BRANCH_VERSIONS`].
+    BranchVersion(Box<BranchVersionEvent>),
 }
 
 /// (days since 1970-01-01, seconds-of-day, nanos) → (proleptic Gregorian year, the same wall-clock

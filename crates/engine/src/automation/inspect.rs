@@ -92,6 +92,7 @@ pub const NODE_KEYS: &[&str] = &[
     "rotation",
     "sectionContentsHidden",
     "segments",
+    "showMask",
     "sizing",
     "slot",
     "startCap",
@@ -115,6 +116,7 @@ pub const NODE_KEYS: &[&str] = &[
     "textDirection",
     "textPath",
     "textPosition",
+    "textStyleChanges",
     "textStyleRanges",
     "type",
     "variableModes",
@@ -122,6 +124,7 @@ pub const NODE_KEYS: &[&str] = &[
     "visible",
     "width",
     "widthProfile",
+    "wordBreak",
     "wrapStyle",
     "x",
     "y",
@@ -209,7 +212,16 @@ fn node_json_in(doc: &Document, id: NodeId, depth: usize, options: &InspectOptio
         insert_prop(o, options, "pluginData", || json!(n.plugin_data));
     }
     match &n.kind {
-        NodeKind::Text(t) => text_props(t, o, options),
+        NodeKind::Text(t) => {
+            text_props(t, o, options);
+            // What linked chars set unlike their text styles (their local changes), by field.
+            if options.includes("textStyleChanges") {
+                let changes = crate::style_vars::text_style_changes(doc, n.id, t.spans().into_iter().map(|(_, _, s)| s));
+                if !changes.is_empty() {
+                    o.insert("textStyleChanges".into(), json!(changes));
+                }
+            }
+        }
         _ => kind_props(doc, n, o, options),
     }
     if !n.children.is_empty() {
@@ -373,6 +385,7 @@ fn dev_props(doc: &Document, n: &Node, o: &mut serde_json::Map<String, Value>, o
     if n.is_mask {
         insert_prop(o, options, "isMask", || json!(true));
         insert_prop(o, options, "maskType", || json!(n.mask_type.id()));
+        insert_prop(o, options, "showMask", || json!(n.show_mask));
     }
     if !n.grids.is_empty() {
         insert_prop(o, options, "grids", || camel(serde_json::to_value(&n.grids).unwrap_or(Value::Null)));
@@ -455,6 +468,7 @@ fn text_props(t: &TextData, o: &mut serde_json::Map<String, Value>, options: &In
         insert_prop(o, options, "textAlignVertical", || json!(t.align_v));
     }
     insert_prop(o, options, "textAutoResize", || json!(t.auto_resize));
+    insert_prop(o, options, "wordBreak", || json!(t.word_break));
     case_props(&t.style, o, options);
     for (k, v) in [("paragraphSpacing", t.paragraph_spacing), ("paragraphIndent", t.paragraph_indent)] {
         if v != 0.0 {

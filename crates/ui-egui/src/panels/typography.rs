@@ -10,7 +10,7 @@ use std::sync::Arc;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use figcraft_doc::{
     DecorationLength, Document, LeadingTrim, LetterSpacing, LineHeight, ListStyle, NodeId, NodeKind, TextAlignH, TextAlignV, TextAutoResize,
-    TextCase, TextData, TextDecoration, TextDirection, TextStyle, VariableType, trim_num,
+    TextCase, TextData, TextDecoration, TextDirection, TextStyle, VariableType, WordBreak, trim_num,
 };
 use serde_json::{Value, json};
 
@@ -28,7 +28,7 @@ mod picker;
 mod spacing;
 
 use fields::{font_rows, paragraph_rows};
-pub(crate) use picker::font_picker;
+pub(crate) use picker::{font_picker, installed_font_picker};
 pub(crate) use spacing::{letter_spacing_of, line_height_of, parse_letter_spacing, parse_line_height};
 
 /// Font sizes offered by the size dropdown.

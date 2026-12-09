@@ -178,6 +178,30 @@ fn style(id: &str) -> Style {
 }
 
 #[test]
+fn timeline_settings_round_trip() {
+    let (a, page, _, _) = setup();
+    let mut b = a.document().clone();
+    b.timelines.insert(page, figcraft_doc::anim::motion::TimelineSettings { duration_ms: 4000, fps: 24, looping: true });
+    let changes = round_trip(&a, &b);
+    assert!(matches!(changes.as_slice(), [Change::Put { entry: Entry::Timeline(p), .. }] if *p == page), "{changes:#?}");
+    assert!(round_trip(&a, a.document()).is_empty(), "a file without timeline settings sends nothing");
+    // Each page's timeline is its own entry, so two pages are two changes.
+    let a2 = diff(&a, &b).unwrap().replica;
+    let mut c = b.clone();
+    let other = c.add_page("Second");
+    c.timelines.insert(other, figcraft_doc::anim::motion::TimelineSettings { duration_ms: 1000, fps: 12, looping: false });
+    let changes = round_trip(&a2, &c);
+    assert!(
+        changes.iter().any(|ch| matches!(ch, Change::Put { entry: Entry::Timeline(p), .. } if *p == other)),
+        "the new page's timeline travels on its own: {changes:#?}"
+    );
+    assert!(
+        !changes.iter().any(|ch| matches!(ch, Change::Put { entry: Entry::Timeline(p), .. } if *p == page)),
+        "the page set up earlier is not sent again"
+    );
+}
+
+#[test]
 fn document_level_data_round_trips() {
     let (a, page, _, kids) = setup();
     let mut b = a.document().clone();
@@ -190,13 +214,15 @@ fn document_level_data_round_trips() {
         x: 1.0,
         y: 2.0,
         anchor: None,
+        // An area comment reaches the others with its region.
+        area: Some([30.0, 0.0, 0.0, 40.0]),
         first: Message { author: "Ada".into(), text: "Hi".into(), created: 1, edited: 0, reactions: vec![], agent: false },
         resolved: false,
         // An AI agent's reply reaches the others with its name and marker.
         replies: vec![Message { agent: true, ..Message::new("Claude (agent)", "Done", 2) }],
         read_by: None,
     });
-    b.images.insert("hash".into(), ImageData { bytes: Arc::new(vec![1, 2, 3, 250]), width: 2, height: 1 });
+    b.images.insert("hash".into(), ImageData::new(Arc::new(vec![1, 2, 3, 250]), 2, 1));
     let snap = DevSnapshot { nodes: vec![Arc::new(b.node(kids[0]).unwrap().clone())] };
     b.dev_snapshots.insert(kids[0], Arc::new(snap));
     let changes = round_trip(&a, &b);

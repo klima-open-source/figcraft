@@ -36,6 +36,8 @@ pub(crate) struct Room {
     pub(crate) server: Server,
     people: Vec<Person>,
     rng: Rng,
+    /// What the server runs with (a [`restart`](Self::restart) takes changes to it).
+    pub(crate) limits: Limits,
 }
 
 fn welcome_of(out: &[Outgoing], id: u32) -> ServerMsg {
@@ -48,7 +50,7 @@ impl Room {
     }
 
     pub(crate) fn new_with_limits(doc: Document, n: usize, seed: u64, limits: Limits) -> Room {
-        let mut room = Room { server: Server::new(doc, "t", limits), people: Vec::new(), rng: Rng::new(seed) };
+        let mut room = Room { server: Server::new(doc, "t", limits), people: Vec::new(), rng: Rng::new(seed), limits };
         for _ in 0..n {
             let mut s = Session::new();
             let script = Arc::new(Mutex::new(Script::default()));
@@ -79,7 +81,12 @@ impl Room {
             };
             if !matches!(
                 msg,
-                ServerMsg::Changes(_) | ServerMsg::Reject { .. } | ServerMsg::Welcome { .. } | ServerMsg::Branches(_) | ServerMsg::Branch(_)
+                ServerMsg::Changes(_)
+                    | ServerMsg::Reject { .. }
+                    | ServerMsg::Welcome { .. }
+                    | ServerMsg::Branches(_)
+                    | ServerMsg::Branch(_)
+                    | ServerMsg::BranchVersion(_)
             ) {
                 continue;
             }
@@ -156,6 +163,28 @@ impl Room {
         p.online = true;
         p.down.push_back(Event::Welcome { info: info(Role::Guest, id), peers: vec![] });
         self.route(out);
+    }
+
+    /// The server takes everything person `i` sent so far (what it answers waits to be delivered).
+    pub(crate) fn send_up(&mut self, i: usize) {
+        self.pump();
+        while let Some(msg) = self.people[i].up.pop_front() {
+            let out = self.server.receive(self.people[i].id, msg);
+            self.route(out);
+        }
+    }
+
+    /// The server restarts from its saved state (what is in flight is lost) and everyone comes
+    /// back.
+    pub(crate) fn restart(&mut self) {
+        for i in 0..self.people.len() {
+            self.disconnect(i);
+        }
+        let state = self.server.state().unwrap();
+        self.server = Server::restore(state, "t", self.limits).unwrap();
+        for i in 0..self.people.len() {
+            self.reconnect(i);
+        }
     }
 
     /// Everyone holds the server's document, in the session and on the canvas.
@@ -357,6 +386,30 @@ fn reconnecting_can_be_told_to_try_now_and_shows_as_disconnected() {
     assert_eq!(room.s(0).execute("collab.reconnect", &json!({})).unwrap()["status"], "reconnecting");
     let session = room.s(0).live().id;
     assert_eq!(room.people[0].script.lock().unwrap().retried, [session]);
+}
+
+#[test]
+fn confined_reconnect_reaches_only_an_allowed_server() {
+    let dir = std::env::temp_dir().join(format!("figcraft-reconnect-allow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let roots = |server: &str| {
+        Arc::new(crate::file_access::Roots::new(&[], &[dir.to_string_lossy().into_owned()]).unwrap().with_allowed_servers(vec![server.into()]))
+    };
+    let (allowed, other) = (roots("127.0.0.1:47900"), roots("figcraft.example.com"));
+    let mut room = Room::new(base(), 1, 7);
+    room.people[0].script.lock().unwrap().automation_join_allowed = true;
+    room.disconnect(0);
+    let session = room.s(0).live().id;
+    crate::file_access::confined(Some(&other), || assert!(room.s(0).execute("collab.reconnect", &json!({})).is_err()));
+    crate::file_access::confined(Some(&allowed), || assert!(room.s(0).execute("collab.reconnect", &json!({})).is_ok()));
+    assert_eq!(room.people[0].script.lock().unwrap().retried, [session]);
+    // A session that couldn't go on is joined again only on an allowed server too.
+    room.event(0, Event::Status(Status::Failed { reason: "no answer".into() }));
+    crate::file_access::confined(Some(&other), || assert!(room.s(0).execute("collab.reconnect", &json!({})).is_err()));
+    let joined = room.people[0].script.lock().unwrap().joined.len();
+    crate::file_access::confined(Some(&allowed), || assert!(room.s(0).execute("collab.reconnect", &json!({})).is_ok()));
+    assert!(room.people[0].script.lock().unwrap().joined.len() > joined);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
