@@ -1,7 +1,8 @@
 //! The home screen: Recents (new file, open, join with a code, the Getting started tips, open and
 //! recent files ([`crate::home_recents`]), and templates to start from on a first run), Online (your online files:
 //! [`crate::online`]) and Templates (the starter templates as cards with thumbnails rendered from
-//! the documents themselves, searched and filtered by kind).
+//! the documents themselves, searched and filtered by kind); for owners and admins of an
+//! organization, Organization ([`org_admin`]).
 
 use std::collections::BTreeMap;
 
@@ -17,6 +18,7 @@ use crate::theme::{ACCENT, Tokens, regular, semibold};
 use crate::widgets;
 pub mod home_recents;
 pub mod online;
+pub mod org_admin;
 pub mod server_files;
 
 /// The section the home screen shows.
@@ -26,14 +28,17 @@ pub enum Section {
     Recents,
     Online,
     Templates,
+    /// Only in the sidebar for an organization's owners and admins ([`org_admin`]).
+    Organization,
 }
 
 impl Section {
     /// The sidebar, top to bottom.
-    const ALL: [(Section, Icon, &str); 3] = [
+    const ALL: [(Section, Icon, &str); 4] = [
         (Section::Recents, Icon::Home, tr_noop("Recents")),
         (Section::Online, Icon::Online, tr_noop("Online")),
         (Section::Templates, Icon::Assets, tr_noop("Templates")),
+        (Section::Organization, Icon::People, tr_noop("Organization")),
     ];
 
     /// The id `ui.set {homeSection}` and `ui.inspect` use.
@@ -42,6 +47,7 @@ impl Section {
             Section::Recents => "recents",
             Section::Online => "online",
             Section::Templates => "templates",
+            Section::Organization => "organization",
         }
     }
 
@@ -61,6 +67,8 @@ pub struct Home {
     pub kind: Option<Kind>,
     /// The recent files: what is known about each, and the selection.
     pub recents: crate::home_recents::Recents,
+    /// Whether the account manages an organization (the Organization section shows).
+    pub orgs: org_admin::OrgCheck,
 }
 
 const SIDEBAR: f32 = 240.0;
@@ -151,6 +159,7 @@ fn listed(ui: &mut Ui, t: &Tokens, id: Id, height: f32, row: &FileRow) -> bool {
 pub fn show(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     dropped(app, ui.ctx());
+    org_admin::check(app, &ui.ctx().clone());
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.panel)).show(ui, |ui| {
         let rect = ui.max_rect();
         let rtl = crate::i18n::right_to_left();
@@ -180,6 +189,7 @@ pub fn show(app: &mut FigApp, ui: &mut Ui) {
                         if app.ui.home_view.file_query.trim().is_empty() {
                             match app.ui.home_view.section {
                                 Section::Templates => templates(app, ui, &t),
+                                Section::Organization => org_admin::section(app, ui, &t),
                                 _ => recents(app, ui, &t),
                             }
                         } else {
@@ -232,6 +242,9 @@ fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, left: Rect) {
     });
     y += widgets::FIELD_H + 12.0;
     for (section, icon, label) in Section::ALL {
+        if section == Section::Organization && !app.ui.home_view.orgs.manages {
+            continue;
+        }
         let r = Rect::from_min_size(pos2(left.min.x + 8.0, y), vec2(SIDEBAR - 16.0, 32.0));
         let resp = ui.interact(r, ui.scope_id().with(("home_section", label)), Sense::click());
         let current = app.ui.home_view.file_query.trim().is_empty() && app.ui.home_view.section == section;

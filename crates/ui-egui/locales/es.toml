@@ -2553,9 +2553,6 @@ status = "draft — needs native review"
 "The drawing can't be read. Clear it and draw again." = "No se puede leer el dibujo. Bórralo y vuelve a dibujar."
 "Getting the icons ready to compare with your drawing…" = "Preparando los iconos para compararlos con tu dibujo…"
 "None of these icons could be compared with a drawing. Search them by name instead." = "Ninguno de estos iconos se pudo comparar con un dibujo. Búscalos por nombre."
-
-[commands]
-"file.refresh" = "Volver a cargar los archivos guardados"
 "Organizations…" = "Organizaciones…"
 "Organizations" = "Organizaciones"
 "On {server}" = "En {server}"
@@ -2596,6 +2593,11 @@ status = "draft — needs native review"
 "New owner (email)" = "Nuevo dueño (correo)"
 "Transfer ownership" = "Transferir propiedad"
 "Now {who} owns it" = "Ahora es de {who}"
+"Organization" = "Organización"
+"Sign in to the server for online sharing in Preferences to manage your organization." = "Inicia sesión en el servidor para compartir en línea, en Preferencias, para administrar tu organización."
+
+[commands]
+"file.refresh" = "Volver a cargar los archivos guardados"
 "account.files" = "Tus archivos en el servidor"
 "account.signIn" = "Iniciar sesión"
 "account.signOut" = "Cerrar sesión"

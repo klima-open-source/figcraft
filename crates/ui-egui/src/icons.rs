@@ -258,6 +258,8 @@ icons! {
     /// one coming back into it (return it).
     PopOut,
     PopIn,
+    /// People in an organization: two heads and shoulders, one behind the other.
+    People,
 }
 
 /// Points along a circular arc from angle `a0` to `a1` (radians, y down: increasing is clockwise).

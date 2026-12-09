@@ -1137,6 +1137,8 @@ pub struct FigApp {
     pub monitors_ppp: Option<f32>,
     /// Keeping and restoring the session.
     restore: restore::Restore,
+    /// Those of them whose failure is only logged ([`FigApp::run_background_quiet`]).
+    quiet: Vec<String>,
     /// Native dialogs complete asynchronously so their modal event loop never re-enters winit.
     pending_dialog: Option<PendingDialog>,
     /// The latest UI context schedules the first poll and wakes the app when a dialog completes.

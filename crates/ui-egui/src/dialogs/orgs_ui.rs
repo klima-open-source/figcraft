@@ -13,6 +13,9 @@ use super::{FigApp, Tokens, regular, semibold, tr, trf, window};
 #[derive(Debug, Default)]
 pub struct OrgsUi {
     pub server: String,
+    /// Shown as the Organizations window (opened from Preferences); otherwise the home screen's
+    /// Organization section shows it ([`crate::home::org_admin`]).
+    pub window: bool,
     /// The organizations (`org.list`'s `orgs`), once the server answered.
     pub orgs: Option<Vec<Value>>,
     /// The organization shown, and what `org.info` said about it.
@@ -45,7 +48,12 @@ pub struct OrgsUi {
 
 /// Open the window for `server` and ask for its organizations.
 pub(crate) fn open_orgs(app: &mut FigApp, ctx: &Context, server: &str) {
-    app.ui.orgs = Some(OrgsUi { server: server.to_string(), share_access: "edit".into(), ..OrgsUi::default() });
+    start(app, ctx, server, true);
+}
+
+/// Ask for `server`'s organizations, shown in the window (`window`) or on the home screen.
+pub(crate) fn start(app: &mut FigApp, ctx: &Context, server: &str, window: bool) {
+    app.ui.orgs = Some(OrgsUi { server: server.to_string(), window, share_access: "edit".into(), ..OrgsUi::default() });
     reload(app, ctx, None);
     load_files(app, ctx);
 }
@@ -104,6 +112,7 @@ fn reload(app: &mut FigApp, ctx: &Context, show: Option<String>) {
         "org.list",
         json!({"server": server}),
         Box::new(move |app, ctx, v| {
+            crate::home::org_admin::seen(app, &v);
             let orgs = v["orgs"].as_array().cloned().unwrap_or_default();
             let pick = show.or_else(|| orgs.first().and_then(|o| o["org"].as_str()).map(str::to_string));
             if let Some(o) = app.ui.orgs.as_mut() {
@@ -310,497 +319,522 @@ fn role_label(r: Role) -> String {
     .to_string()
 }
 
+/// What was asked while drawing, done once it is drawn (drawing borrows the state).
+#[derive(Default)]
+struct Actions {
+    select_org: Option<String>,
+    run: Option<(&'static str, Value)>,
+    project_run: Option<(&'static str, Value)>,
+    show_project: Option<String>,
+    share_file: Option<String>,
+    share_run: Option<(&'static str, Value)>,
+    close_share: bool,
+    group_run: Option<(&'static str, Value)>,
+    audit_org: Option<String>,
+    transfer_to: Option<(String, String)>,
+}
+
+/// The commands the window waits on: while one is on its way, its buttons wait too.
+const WAITS: &[&str] = &[
+    "org.list",
+    "org.info",
+    "org.create",
+    "org.invite",
+    "org.setRole",
+    "org.remove",
+    "org.leave",
+    "org.delete",
+    "project.create",
+    "project.moveFile",
+    "project.open",
+    "sharing.add",
+    "sharing.remove",
+    "sharing.general",
+    "sharing.open",
+    "sharing.transfer",
+    "sharing.addGroup",
+    "sharing.removeGroup",
+    "group.create",
+    "group.setMembers",
+    "group.delete",
+];
+
+/// Whether a command the window runs is on its way, and your email address on its server.
+fn context(app: &FigApp) -> (bool, String) {
+    let waiting = WAITS.iter().any(|c| app.session.waiting_for(c));
+    let me = app.ui.orgs.as_ref().and_then(|o| app.session.signed_in(&o.server)).map(|a| a.email.to_lowercase()).unwrap_or_default();
+    (waiting, me)
+}
+
 pub(super) fn orgs_dialog(app: &mut FigApp, ctx: &Context) {
-    if app.ui.orgs.is_none() {
+    if !app.ui.orgs.as_ref().is_some_and(|o| o.window) {
         return;
     }
     let t = Tokens::get(ctx);
     let mut open = true;
-    // What was asked this frame, done once the window is drawn (the closures borrow the state).
-    let mut select_org: Option<String> = None;
-    let mut run: Option<(&'static str, Value)> = None;
-    let mut project_run: Option<(&'static str, Value)> = None;
-    let mut show_project: Option<String> = None;
-    let mut share_file: Option<String> = None;
-    let mut share_run: Option<(&'static str, Value)> = None;
-    let mut close_share = false;
-    let mut group_run: Option<(&'static str, Value)> = None;
-    let mut audit_org: Option<String> = None;
-    let mut transfer_to: Option<(String, String)> = None;
-    let waiting = [
-        "org.list",
-        "org.info",
-        "org.create",
-        "org.invite",
-        "org.setRole",
-        "org.remove",
-        "org.leave",
-        "org.delete",
-        "project.create",
-        "project.moveFile",
-        "project.open",
-        "sharing.add",
-        "sharing.remove",
-        "sharing.general",
-        "sharing.open",
-        "sharing.transfer",
-        "sharing.addGroup",
-        "sharing.removeGroup",
-        "group.create",
-        "group.setMembers",
-        "group.delete",
-    ]
-    .iter()
-    .any(|c| app.session.waiting_for(c));
-    let me = app.ui.orgs.as_ref().and_then(|o| app.session.signed_in(&o.server)).map(|a| a.email.to_lowercase()).unwrap_or_default();
+    let mut acts = Actions::default();
+    let (waiting, me) = context(app);
     let Some(state) = app.ui.orgs.as_mut() else { return };
     window(tr("Organizations"), ctx).open(&mut open).show(ctx, |ui| {
         ui.set_width(560.0);
-        ui.label(RichText::new(trf("On {server}", &[("server", &state.server)])).color(t.text_secondary).font(regular(11.0)));
-        ui.add_space(8.0);
-        ui.horizontal_top(|ui| {
-            // The organizations you are in, then a new one.
-            ui.vertical(|ui| {
-                ui.set_width(180.0);
-                match &state.orgs {
-                    None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
-                    Some(list) if list.is_empty() => crate::widgets::label(ui, tr("You aren't in an organization yet."), t.text_secondary),
-                    Some(list) => {
-                        for o in list {
-                            let id = o["org"].as_str().unwrap_or_default();
-                            let on = state.selected.as_deref() == Some(id);
-                            let label = o["name"].as_str().unwrap_or_default();
-                            if ui.selectable_label(on, label).clicked() && !on {
-                                select_org = Some(id.to_string());
-                            }
-                        }
-                    }
-                }
-                ui.add_space(12.0);
-                ui.label(RichText::new(tr("New organization")).font(semibold(11.0)));
-                if let Some(name) =
-                    crate::widgets::text_field_named(ui, egui::Id::unique("org_new_name"), &state.new_name, 170.0, tr("New organization"))
-                {
-                    state.new_name = name;
-                }
-                let name = state.new_name.trim().to_string();
-                if crate::widgets::button(ui, tr("Create"), false, !name.is_empty() && !waiting).clicked() {
-                    run = Some(("org.create", json!({"name": name})));
-                    state.new_name.clear();
-                }
-                // Files others shared with you, and your own (to share).
-                ui.add_space(12.0);
-                ui.label(RichText::new(tr("Shared with you")).font(semibold(11.0)));
-                match &state.shared_with_me {
-                    None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
-                    Some(files) if files.is_empty() => crate::widgets::label(ui, tr("Nothing yet."), t.text_secondary),
-                    Some(files) => {
-                        for f in files {
-                            let file = f["file"].as_str().unwrap_or_default().to_string();
-                            ui.horizontal(|ui| {
-                                ui.add_sized(
-                                    [110.0, 18.0],
-                                    egui::Label::new(RichText::new(f["name"].as_str().unwrap_or_default()).font(regular(11.0))).truncate(),
-                                );
-                                if crate::widgets::button(ui, tr("Open"), false, !waiting).clicked() {
-                                    project_run = Some(("sharing.open", json!({"file": file})));
-                                }
-                            });
-                        }
-                    }
-                }
-                ui.add_space(12.0);
-                ui.label(RichText::new(tr("Your files")).font(semibold(11.0)));
-                for f in state.my_files.iter().flatten() {
-                    let file = f["file"].as_str().unwrap_or_default().to_string();
-                    ui.horizontal(|ui| {
-                        ui.add_sized(
-                            [110.0, 18.0],
-                            egui::Label::new(RichText::new(f["name"].as_str().unwrap_or_default()).font(regular(11.0))).truncate(),
-                        );
-                        if crate::widgets::button(ui, tr("Share…"), false, true).clicked() {
-                            share_file = Some(file);
-                        }
-                    });
-                }
-            });
-            ui.separator();
-            // Who is in the one shown.
-            ui.vertical(|ui| {
-                let Some(d) = state.detail.clone() else {
-                    if state.selected.is_some() {
-                        crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary);
-                    }
-                    return;
-                };
-                let org = d["org"].as_str().unwrap_or_default().to_string();
-                let mine = d["role"].as_str().and_then(Role::parse).unwrap_or(Role::Guest);
-                let manages = matches!(mine, Role::Owner | Role::Admin);
-                ui.label(RichText::new(d["name"].as_str().unwrap_or_default()).font(semibold(13.0)));
-                crate::widgets::label(ui, &trf("Your role: {role}", &[("role", &role_label(mine))]), t.text_secondary);
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                    for p in d["people"].as_array().into_iter().flatten() {
-                        let email = p["email"].as_str().unwrap_or_default().to_string();
-                        let role = p["role"].as_str().and_then(Role::parse).unwrap_or(Role::Guest);
-                        let name = p["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&email).to_string();
-                        ui.horizontal(|ui| {
-                            let who = if p["pending"] == true { trf("{who} (invited)", &[("who", &name)]) } else { name.clone() };
-                            ui.add_sized([190.0, 18.0], egui::Label::new(RichText::new(who).font(regular(11.0))).truncate()).on_hover_text(&email);
-                            // An owner manages everyone; an admin everyone but owners, and makes no owners.
-                            let can = manages && (mine == Role::Owner || role != Role::Owner) && email != me;
-                            if can {
-                                for r in Role::ALL {
-                                    if r == Role::Owner && mine != Role::Owner {
-                                        continue;
-                                    }
-                                    if ui.selectable_label(r == role, role_label(r)).clicked() && r != role {
-                                        run = Some(("org.setRole", json!({"org": org, "email": email, "role": r.id()})));
-                                    }
-                                }
-                                if crate::widgets::button(ui, tr("Remove"), false, !waiting).clicked() {
-                                    run = Some(("org.remove", json!({"org": org, "email": email})));
-                                }
-                            } else {
-                                crate::widgets::label(ui, &role_label(role), t.text_secondary);
-                            }
-                        });
-                    }
-                });
-                if manages {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(tr("Invite by email")).font(semibold(11.0)));
-                    ui.horizontal(|ui| {
-                        if let Some(e) = crate::widgets::text_field_named(
-                            ui,
-                            egui::Id::unique("org_invite_email"),
-                            &state.invite_email,
-                            200.0,
-                            tr("Invite by email"),
-                        ) {
-                            state.invite_email = e;
-                        }
-                        for r in Role::ALL {
-                            if r == Role::Owner && mine != Role::Owner {
-                                continue;
-                            }
-                            if ui.selectable_label(state.invite_role == r, role_label(r)).clicked() {
-                                state.invite_role = r;
-                            }
-                        }
-                    });
-                    let email = state.invite_email.trim().to_string();
-                    if crate::widgets::button(ui, tr("Invite"), true, email.contains('@') && !waiting).clicked() {
-                        run = Some(("org.invite", json!({"org": org, "email": email, "role": state.invite_role.id()})));
-                        state.invite_email.clear();
-                    }
-                    crate::widgets::label(ui, tr("They are in the organization the first time they sign in with that address."), t.text_secondary);
-                }
-                // Its projects (none shown to guests).
-                ui.add_space(12.0);
-                ui.label(RichText::new(tr("Projects")).font(semibold(11.0)));
-                match &state.projects {
-                    None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
-                    Some(list) if list.is_empty() => crate::widgets::label(ui, tr("No projects yet."), t.text_secondary),
-                    Some(list) => {
-                        for p in list {
-                            let id = p["project"].as_str().unwrap_or_default();
-                            let on = state.project.as_deref() == Some(id);
-                            let label =
-                                format!("{} · {}", p["name"].as_str().unwrap_or_default(), access_label(p["yours"].as_str().unwrap_or_default()));
-                            if ui.selectable_label(on, label).clicked() && !on {
-                                show_project = Some(id.to_string());
-                            }
-                        }
-                    }
-                }
-                if let Some(pid) = state.project.clone() {
-                    ui.add_space(6.0);
-                    match &state.project_files {
-                        None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
-                        Some(files) if files.is_empty() => crate::widgets::label(ui, tr("This project has no files yet."), t.text_secondary),
-                        Some(files) => {
-                            for f in files {
-                                let file = f["file"].as_str().unwrap_or_default().to_string();
-                                ui.horizontal(|ui| {
-                                    ui.add_sized(
-                                        [260.0, 18.0],
-                                        egui::Label::new(RichText::new(f["name"].as_str().unwrap_or_default()).font(regular(11.0))).truncate(),
-                                    );
-                                    if crate::widgets::button(ui, tr("Open"), false, !waiting).clicked() {
-                                        project_run = Some(("project.open", json!({"file": file.clone()})));
-                                    }
-                                    if crate::widgets::button(ui, tr("Share…"), false, true).clicked() {
-                                        share_file = Some(file);
-                                    }
-                                });
-                            }
-                        }
-                    }
-                    // Your files not in this project yet, to add.
-                    let inside: Vec<String> = state.project_files.iter().flatten().filter_map(|f| f["file"].as_str().map(str::to_string)).collect();
-                    let yours: Vec<&Value> =
-                        state.my_files.iter().flatten().filter(|f| f["file"].as_str().is_some_and(|id| !inside.iter().any(|i| i == id))).collect();
-                    if mine != Role::Guest && !yours.is_empty() {
-                        ui.add_space(4.0);
-                        crate::widgets::label(ui, tr("Add one of your files:"), t.text_secondary);
-                        for f in yours {
-                            let file = f["file"].as_str().unwrap_or_default().to_string();
-                            if ui.small_button(f["name"].as_str().unwrap_or_default()).clicked() && !waiting {
-                                project_run = Some(("project.moveFile", json!({"file": file, "org": org, "project": pid})));
-                            }
-                        }
-                    }
-                }
-                if mine != Role::Guest {
-                    ui.horizontal(|ui| {
-                        if let Some(n) =
-                            crate::widgets::text_field_named(ui, egui::Id::unique("org_new_project"), &state.new_project, 200.0, tr("New project"))
-                        {
-                            state.new_project = n;
-                        }
-                        let name = state.new_project.trim().to_string();
-                        if crate::widgets::button(ui, tr("New project"), false, !name.is_empty() && !waiting).clicked() {
-                            project_run = Some(("project.create", json!({"org": org, "name": name})));
-                            state.new_project.clear();
-                        }
-                    });
-                }
-                // Its groups: who is in each (owners and admins change that).
-                ui.add_space(12.0);
-                ui.label(RichText::new(tr("Groups")).font(semibold(11.0)));
-                match &state.groups {
-                    None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
-                    Some(list) if list.is_empty() => crate::widgets::label(ui, tr("No groups yet."), t.text_secondary),
-                    Some(list) => {
-                        for g in list.clone() {
-                            let id = g["id"].as_str().unwrap_or_default().to_string();
-                            let members: Vec<&str> = g["members"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                            let joined = members.join(", ");
-                            ui.label(RichText::new(g["name"].as_str().unwrap_or_default()).font(regular(11.0)));
-                            if manages {
-                                ui.horizontal(|ui| {
-                                    let shown = state.group_edit.get(&id).cloned().unwrap_or_else(|| joined.clone());
-                                    let name = trf("Members of {group}", &[("group", &g["name"].as_str().unwrap_or_default())]);
-                                    if let Some(v) =
-                                        crate::widgets::text_field_named(ui, egui::Id::unique(("group_members", id.as_str())), &shown, 260.0, &name)
-                                    {
-                                        state.group_edit.insert(id.clone(), v);
-                                    }
-                                    if crate::widgets::button(ui, tr("Save"), false, state.group_edit.contains_key(&id) && !waiting).clicked() {
-                                        let emails: Vec<String> =
-                                            shown.split([',', ' ', ';']).map(str::trim).filter(|e| !e.is_empty()).map(str::to_string).collect();
-                                        group_run = Some(("group.setMembers", json!({"org": org, "group": id, "emails": emails})));
-                                    }
-                                    if crate::widgets::button(ui, tr("Delete"), false, !waiting).clicked() {
-                                        group_run = Some(("group.delete", json!({"org": org, "group": id})));
-                                    }
-                                });
-                            } else {
-                                crate::widgets::label(ui, &joined, t.text_secondary);
-                            }
-                        }
-                    }
-                }
-                if manages {
-                    ui.horizontal(|ui| {
-                        if let Some(n) =
-                            crate::widgets::text_field_named(ui, egui::Id::unique("org_new_group"), &state.new_group, 200.0, tr("New group"))
-                        {
-                            state.new_group = n;
-                        }
-                        let name = state.new_group.trim().to_string();
-                        if crate::widgets::button(ui, tr("New group"), false, !name.is_empty() && !waiting).clicked() {
-                            group_run = Some(("group.create", json!({"org": org, "name": name})));
-                            state.new_group.clear();
-                        }
-                    });
-                    // What was done in it lately.
-                    ui.add_space(8.0);
-                    if crate::widgets::button(ui, tr("Activity"), false, true).clicked() {
-                        audit_org = Some(org.clone());
-                    }
-                    if let Some(entries) = &state.audit {
-                        egui::ScrollArea::vertical().id_salt("org_audit").max_height(140.0).show(ui, |ui| {
-                            if entries.is_empty() {
-                                crate::widgets::label(ui, tr("Nothing yet."), t.text_secondary);
-                            }
-                            for e in entries {
-                                let when = figcraft_engine::live::utc_date(e["at"].as_u64().unwrap_or_default());
-                                let line = format!(
-                                    "{when} · {} · {} {}",
-                                    e["by"].as_str().unwrap_or_default(),
-                                    e["action"].as_str().unwrap_or_default(),
-                                    e["detail"].as_str().unwrap_or_default()
-                                );
-                                crate::widgets::label(ui, &line, t.text_secondary);
-                            }
-                        });
-                    }
-                }
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if crate::widgets::button(ui, tr("Leave"), false, !waiting).clicked() {
-                        run = Some(("org.leave", json!({"org": org})));
-                    }
-                    if mine == Role::Owner && crate::widgets::button(ui, tr("Delete organization"), false, !waiting).clicked() {
-                        run = Some(("org.delete", json!({"org": org})));
-                    }
-                });
-            });
-        });
-        // Who the file being shared has access.
-        if let Some(sh) = state.share.clone() {
-            ui.separator();
-            let file = sh["file"].as_str().unwrap_or_default().to_string();
-            let can = sh["canShare"] == true;
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(trf("Share “{name}”", &[("name", &sh["name"].as_str().unwrap_or_default())])).font(semibold(13.0)));
-                if crate::widgets::button(ui, tr("Done"), false, true).clicked() {
-                    close_share = true;
-                }
-            });
-            crate::widgets::label(ui, &trf("Owner: {owner}", &[("owner", &sh["owner"].as_str().unwrap_or_default())]), t.text_secondary);
-            for p in sh["people"].as_array().into_iter().flatten() {
-                let email = p["email"].as_str().unwrap_or_default().to_string();
-                let access = p["access"].as_str().unwrap_or_default().to_string();
-                // A group: changed and removed by its id.
-                if let Some(group) = p["group"].as_str().map(str::to_string) {
-                    ui.horizontal(|ui| {
-                        ui.add_sized(
-                            [220.0, 18.0],
-                            egui::Label::new(RichText::new(trf("{group} (group)", &[("group", &email)])).font(regular(11.0))).truncate(),
-                        );
-                        if can {
-                            for a in ["edit", "comment", "view"] {
-                                if ui.selectable_label(access == a, access_label(a)).clicked() && access != a {
-                                    share_run = Some(("sharing.addGroup", json!({"file": file, "group": group, "access": a})));
-                                }
-                            }
-                            if crate::widgets::button(ui, tr("Remove"), false, !waiting).clicked() {
-                                share_run = Some(("sharing.removeGroup", json!({"file": file, "group": group})));
-                            }
-                        } else {
-                            crate::widgets::label(ui, &access_label(&access), t.text_secondary);
-                        }
-                    });
-                    continue;
-                }
-                ui.horizontal(|ui| {
-                    let who = if p["pending"] == true { trf("{who} (invited)", &[("who", &email)]) } else { email.clone() };
-                    ui.add_sized([220.0, 18.0], egui::Label::new(RichText::new(who).font(regular(11.0))).truncate());
-                    if can {
-                        for a in ["edit", "comment", "view"] {
-                            if ui.selectable_label(access == a, access_label(a)).clicked() && access != a {
-                                share_run = Some(("sharing.add", json!({"file": file, "email": email, "access": a})));
-                            }
-                        }
-                        if crate::widgets::button(ui, tr("Remove"), false, !waiting).clicked() {
-                            share_run = Some(("sharing.remove", json!({"file": file, "email": email})));
-                        }
-                    } else {
-                        crate::widgets::label(ui, &access_label(&access), t.text_secondary);
-                    }
-                });
-            }
-            if can {
-                ui.horizontal(|ui| {
-                    if let Some(e) =
-                        crate::widgets::text_field_named(ui, egui::Id::unique("share_email"), &state.share_email, 200.0, tr("Share with (email)"))
-                    {
-                        state.share_email = e;
-                    }
-                    for a in ["edit", "comment", "view"] {
-                        if ui.selectable_label(state.share_access == a, access_label(a)).clicked() {
-                            state.share_access = a.to_string();
-                        }
-                    }
-                    let email = state.share_email.trim().to_string();
-                    if crate::widgets::button(ui, tr("Share"), true, email.contains('@') && !waiting).clicked() {
-                        share_run = Some(("sharing.add", json!({"file": file, "email": email, "access": state.share_access})));
-                        state.share_email.clear();
-                    }
-                });
-                // The selected organization's groups, to share with.
-                let groups: Vec<Value> = state.groups.clone().unwrap_or_default();
-                if !groups.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(tr("Share with a group:")).font(regular(11.0)));
-                        for g in &groups {
-                            if ui.small_button(g["name"].as_str().unwrap_or_default()).clicked() && !waiting {
-                                share_run = Some(("sharing.addGroup", json!({"file": file, "group": g["group"], "access": state.share_access})));
-                            }
-                        }
-                    });
-                }
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr("Anyone signed in to this server:")).font(regular(11.0)));
-                    let general = sh["general"].as_str().unwrap_or("none").to_string();
-                    for a in ["none", "view", "comment", "edit"] {
-                        let label = if a == "none" { tr("Restricted").to_string() } else { access_label(a) };
-                        if ui.selectable_label(general == a, label).clicked() && general != a {
-                            share_run = Some(("sharing.general", json!({"file": file, "access": a})));
-                        }
-                    }
-                });
-            }
-            // Its owner gives it to someone else.
-            if sh["owner"].as_str().is_some_and(|o| o.eq_ignore_ascii_case(&me)) {
-                ui.horizontal(|ui| {
-                    if let Some(e) = crate::widgets::text_field_named(
-                        ui,
-                        egui::Id::unique("transfer_email"),
-                        &state.transfer_email,
-                        200.0,
-                        tr("New owner (email)"),
-                    ) {
-                        state.transfer_email = e;
-                    }
-                    let email = state.transfer_email.trim().to_string();
-                    if crate::widgets::button(ui, tr("Transfer ownership"), false, email.contains('@') && !waiting).clicked() {
-                        transfer_to = Some((file.clone(), email));
-                        state.transfer_email.clear();
-                    }
-                });
-            }
-        }
-        if waiting {
-            ui.add_space(6.0);
-            crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary);
-        }
+        draw(ui, &t, state, waiting, &me, &mut acts);
     });
     if !open {
         app.ui.orgs = None;
         return;
     }
-    if let Some(org) = select_org {
+    apply(app, ctx, acts);
+}
+
+/// The organizations in `ui`, outside the window: the home screen's Organization section. The
+/// state must be there ([`start`]).
+pub(crate) fn embedded(app: &mut FigApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let t = Tokens::get(&ctx);
+    let mut acts = Actions::default();
+    let (waiting, me) = context(app);
+    let Some(state) = app.ui.orgs.as_mut() else { return };
+    draw(ui, &t, state, waiting, &me, &mut acts);
+    apply(app, &ctx, acts);
+}
+
+/// The organizations, their people, projects and groups, and the file being shared.
+fn draw(ui: &mut egui::Ui, t: &Tokens, state: &mut OrgsUi, waiting: bool, me: &str, acts: &mut Actions) {
+    ui.label(RichText::new(trf("On {server}", &[("server", &state.server)])).color(t.text_secondary).font(regular(11.0)));
+    ui.add_space(8.0);
+    ui.horizontal_top(|ui| {
+        // The organizations you are in, then a new one.
+        ui.vertical(|ui| {
+            ui.set_width(180.0);
+            match &state.orgs {
+                None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
+                Some(list) if list.is_empty() => crate::widgets::label(ui, tr("You aren't in an organization yet."), t.text_secondary),
+                Some(list) => {
+                    for o in list {
+                        let id = o["org"].as_str().unwrap_or_default();
+                        let on = state.selected.as_deref() == Some(id);
+                        let label = o["name"].as_str().unwrap_or_default();
+                        if ui.selectable_label(on, label).clicked() && !on {
+                            acts.select_org = Some(id.to_string());
+                        }
+                    }
+                }
+            }
+            ui.add_space(12.0);
+            ui.label(RichText::new(tr("New organization")).font(semibold(11.0)));
+            if let Some(name) = crate::widgets::text_field_named(ui, egui::Id::unique("org_new_name"), &state.new_name, 170.0, tr("New organization"))
+            {
+                state.new_name = name;
+            }
+            let name = state.new_name.trim().to_string();
+            if crate::widgets::button(ui, tr("Create"), false, !name.is_empty() && !waiting).clicked() {
+                acts.run = Some(("org.create", json!({"name": name})));
+                state.new_name.clear();
+            }
+            // Files others shared with you, and your own (to share).
+            ui.add_space(12.0);
+            ui.label(RichText::new(tr("Shared with you")).font(semibold(11.0)));
+            match &state.shared_with_me {
+                None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
+                Some(files) if files.is_empty() => crate::widgets::label(ui, tr("Nothing yet."), t.text_secondary),
+                Some(files) => {
+                    for f in files {
+                        let file = f["file"].as_str().unwrap_or_default().to_string();
+                        ui.horizontal(|ui| {
+                            ui.add_sized(
+                                [110.0, 18.0],
+                                egui::Label::new(RichText::new(f["name"].as_str().unwrap_or_default()).font(regular(11.0))).truncate(),
+                            );
+                            if crate::widgets::button(ui, tr("Open"), false, !waiting).clicked() {
+                                acts.project_run = Some(("sharing.open", json!({"file": file})));
+                            }
+                        });
+                    }
+                }
+            }
+            ui.add_space(12.0);
+            ui.label(RichText::new(tr("Your files")).font(semibold(11.0)));
+            for f in state.my_files.iter().flatten() {
+                let file = f["file"].as_str().unwrap_or_default().to_string();
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [110.0, 18.0],
+                        egui::Label::new(RichText::new(f["name"].as_str().unwrap_or_default()).font(regular(11.0))).truncate(),
+                    );
+                    if crate::widgets::button(ui, tr("Share…"), false, true).clicked() {
+                        acts.share_file = Some(file);
+                    }
+                });
+            }
+        });
+        ui.separator();
+        // Who is in the one shown.
+        ui.vertical(|ui| {
+            let Some(d) = state.detail.clone() else {
+                if state.selected.is_some() {
+                    crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary);
+                }
+                return;
+            };
+            let org = d["org"].as_str().unwrap_or_default().to_string();
+            let mine = d["role"].as_str().and_then(Role::parse).unwrap_or(Role::Guest);
+            let manages = matches!(mine, Role::Owner | Role::Admin);
+            ui.label(RichText::new(d["name"].as_str().unwrap_or_default()).font(semibold(13.0)));
+            crate::widgets::label(ui, &trf("Your role: {role}", &[("role", &role_label(mine))]), t.text_secondary);
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                for p in d["people"].as_array().into_iter().flatten() {
+                    let email = p["email"].as_str().unwrap_or_default().to_string();
+                    let role = p["role"].as_str().and_then(Role::parse).unwrap_or(Role::Guest);
+                    let name = p["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&email).to_string();
+                    ui.horizontal(|ui| {
+                        let who = if p["pending"] == true { trf("{who} (invited)", &[("who", &name)]) } else { name.clone() };
+                        ui.add_sized([190.0, 18.0], egui::Label::new(RichText::new(who).font(regular(11.0))).truncate()).on_hover_text(&email);
+                        // An owner manages everyone; an admin everyone but owners, and makes no owners.
+                        let can = manages && (mine == Role::Owner || role != Role::Owner) && email != me;
+                        if can {
+                            for r in Role::ALL {
+                                if r == Role::Owner && mine != Role::Owner {
+                                    continue;
+                                }
+                                if ui.selectable_label(r == role, role_label(r)).clicked() && r != role {
+                                    acts.run = Some(("org.setRole", json!({"org": org, "email": email, "role": r.id()})));
+                                }
+                            }
+                            if crate::widgets::button(ui, tr("Remove"), false, !waiting).clicked() {
+                                acts.run = Some(("org.remove", json!({"org": org, "email": email})));
+                            }
+                        } else {
+                            crate::widgets::label(ui, &role_label(role), t.text_secondary);
+                        }
+                    });
+                }
+            });
+            if manages {
+                ui.add_space(8.0);
+                ui.label(RichText::new(tr("Invite by email")).font(semibold(11.0)));
+                ui.horizontal(|ui| {
+                    if let Some(e) =
+                        crate::widgets::text_field_named(ui, egui::Id::unique("org_invite_email"), &state.invite_email, 200.0, tr("Invite by email"))
+                    {
+                        state.invite_email = e;
+                    }
+                    for r in Role::ALL {
+                        if r == Role::Owner && mine != Role::Owner {
+                            continue;
+                        }
+                        if ui.selectable_label(state.invite_role == r, role_label(r)).clicked() {
+                            state.invite_role = r;
+                        }
+                    }
+                });
+                let email = state.invite_email.trim().to_string();
+                if crate::widgets::button(ui, tr("Invite"), true, email.contains('@') && !waiting).clicked() {
+                    acts.run = Some(("org.invite", json!({"org": org, "email": email, "role": state.invite_role.id()})));
+                    state.invite_email.clear();
+                }
+                crate::widgets::label(ui, tr("They are in the organization the first time they sign in with that address."), t.text_secondary);
+            }
+            // Its projects (none shown to guests).
+            ui.add_space(12.0);
+            ui.label(RichText::new(tr("Projects")).font(semibold(11.0)));
+            match &state.projects {
+                None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
+                Some(list) if list.is_empty() => crate::widgets::label(ui, tr("No projects yet."), t.text_secondary),
+                Some(list) => {
+                    for p in list {
+                        let id = p["project"].as_str().unwrap_or_default();
+                        let on = state.project.as_deref() == Some(id);
+                        let label = format!("{} · {}", p["name"].as_str().unwrap_or_default(), access_label(p["yours"].as_str().unwrap_or_default()));
+                        if ui.selectable_label(on, label).clicked() && !on {
+                            acts.show_project = Some(id.to_string());
+                        }
+                    }
+                }
+            }
+            if let Some(pid) = state.project.clone() {
+                ui.add_space(6.0);
+                match &state.project_files {
+                    None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
+                    Some(files) if files.is_empty() => crate::widgets::label(ui, tr("This project has no files yet."), t.text_secondary),
+                    Some(files) => {
+                        for f in files {
+                            let file = f["file"].as_str().unwrap_or_default().to_string();
+                            ui.horizontal(|ui| {
+                                ui.add_sized(
+                                    [260.0, 18.0],
+                                    egui::Label::new(RichText::new(f["name"].as_str().unwrap_or_default()).font(regular(11.0))).truncate(),
+                                );
+                                if crate::widgets::button(ui, tr("Open"), false, !waiting).clicked() {
+                                    acts.project_run = Some(("project.open", json!({"file": file.clone()})));
+                                }
+                                if crate::widgets::button(ui, tr("Share…"), false, true).clicked() {
+                                    acts.share_file = Some(file);
+                                }
+                            });
+                        }
+                    }
+                }
+                // Your files not in this project yet, to add.
+                let inside: Vec<String> = state.project_files.iter().flatten().filter_map(|f| f["file"].as_str().map(str::to_string)).collect();
+                let yours: Vec<&Value> =
+                    state.my_files.iter().flatten().filter(|f| f["file"].as_str().is_some_and(|id| !inside.iter().any(|i| i == id))).collect();
+                if mine != Role::Guest && !yours.is_empty() {
+                    ui.add_space(4.0);
+                    crate::widgets::label(ui, tr("Add one of your files:"), t.text_secondary);
+                    for f in yours {
+                        let file = f["file"].as_str().unwrap_or_default().to_string();
+                        if ui.small_button(f["name"].as_str().unwrap_or_default()).clicked() && !waiting {
+                            acts.project_run = Some(("project.moveFile", json!({"file": file, "org": org, "project": pid})));
+                        }
+                    }
+                }
+            }
+            if mine != Role::Guest {
+                ui.horizontal(|ui| {
+                    if let Some(n) =
+                        crate::widgets::text_field_named(ui, egui::Id::unique("org_new_project"), &state.new_project, 200.0, tr("New project"))
+                    {
+                        state.new_project = n;
+                    }
+                    let name = state.new_project.trim().to_string();
+                    if crate::widgets::button(ui, tr("New project"), false, !name.is_empty() && !waiting).clicked() {
+                        acts.project_run = Some(("project.create", json!({"org": org, "name": name})));
+                        state.new_project.clear();
+                    }
+                });
+            }
+            // Its groups: who is in each (owners and admins change that).
+            ui.add_space(12.0);
+            ui.label(RichText::new(tr("Groups")).font(semibold(11.0)));
+            match &state.groups {
+                None => crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary),
+                Some(list) if list.is_empty() => crate::widgets::label(ui, tr("No groups yet."), t.text_secondary),
+                Some(list) => {
+                    for g in list.clone() {
+                        let id = g["id"].as_str().unwrap_or_default().to_string();
+                        let members: Vec<&str> = g["members"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                        let joined = members.join(", ");
+                        ui.label(RichText::new(g["name"].as_str().unwrap_or_default()).font(regular(11.0)));
+                        if manages {
+                            ui.horizontal(|ui| {
+                                let shown = state.group_edit.get(&id).cloned().unwrap_or_else(|| joined.clone());
+                                let name = trf("Members of {group}", &[("group", &g["name"].as_str().unwrap_or_default())]);
+                                if let Some(v) =
+                                    crate::widgets::text_field_named(ui, egui::Id::unique(("group_members", id.as_str())), &shown, 260.0, &name)
+                                {
+                                    state.group_edit.insert(id.clone(), v);
+                                }
+                                if crate::widgets::button(ui, tr("Save"), false, state.group_edit.contains_key(&id) && !waiting).clicked() {
+                                    let emails: Vec<String> =
+                                        shown.split([',', ' ', ';']).map(str::trim).filter(|e| !e.is_empty()).map(str::to_string).collect();
+                                    acts.group_run = Some(("group.setMembers", json!({"org": org, "group": id, "emails": emails})));
+                                }
+                                if crate::widgets::button(ui, tr("Delete"), false, !waiting).clicked() {
+                                    acts.group_run = Some(("group.delete", json!({"org": org, "group": id})));
+                                }
+                            });
+                        } else {
+                            crate::widgets::label(ui, &joined, t.text_secondary);
+                        }
+                    }
+                }
+            }
+            if manages {
+                ui.horizontal(|ui| {
+                    if let Some(n) = crate::widgets::text_field_named(ui, egui::Id::unique("org_new_group"), &state.new_group, 200.0, tr("New group"))
+                    {
+                        state.new_group = n;
+                    }
+                    let name = state.new_group.trim().to_string();
+                    if crate::widgets::button(ui, tr("New group"), false, !name.is_empty() && !waiting).clicked() {
+                        acts.group_run = Some(("group.create", json!({"org": org, "name": name})));
+                        state.new_group.clear();
+                    }
+                });
+                // What was done in it lately.
+                ui.add_space(8.0);
+                if crate::widgets::button(ui, tr("Activity"), false, true).clicked() {
+                    acts.audit_org = Some(org.clone());
+                }
+                if let Some(entries) = &state.audit {
+                    egui::ScrollArea::vertical().id_salt("org_audit").max_height(140.0).show(ui, |ui| {
+                        if entries.is_empty() {
+                            crate::widgets::label(ui, tr("Nothing yet."), t.text_secondary);
+                        }
+                        for e in entries {
+                            let when = figcraft_engine::live::utc_date(e["at"].as_u64().unwrap_or_default());
+                            let line = format!(
+                                "{when} · {} · {} {}",
+                                e["by"].as_str().unwrap_or_default(),
+                                e["action"].as_str().unwrap_or_default(),
+                                e["detail"].as_str().unwrap_or_default()
+                            );
+                            crate::widgets::label(ui, &line, t.text_secondary);
+                        }
+                    });
+                }
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if crate::widgets::button(ui, tr("Leave"), false, !waiting).clicked() {
+                    acts.run = Some(("org.leave", json!({"org": org})));
+                }
+                if mine == Role::Owner && crate::widgets::button(ui, tr("Delete organization"), false, !waiting).clicked() {
+                    acts.run = Some(("org.delete", json!({"org": org})));
+                }
+            });
+        });
+    });
+    // Who the file being shared has access.
+    if let Some(sh) = state.share.clone() {
+        ui.separator();
+        let file = sh["file"].as_str().unwrap_or_default().to_string();
+        let can = sh["canShare"] == true;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(trf("Share “{name}”", &[("name", &sh["name"].as_str().unwrap_or_default())])).font(semibold(13.0)));
+            if crate::widgets::button(ui, tr("Done"), false, true).clicked() {
+                acts.close_share = true;
+            }
+        });
+        crate::widgets::label(ui, &trf("Owner: {owner}", &[("owner", &sh["owner"].as_str().unwrap_or_default())]), t.text_secondary);
+        for p in sh["people"].as_array().into_iter().flatten() {
+            let email = p["email"].as_str().unwrap_or_default().to_string();
+            let access = p["access"].as_str().unwrap_or_default().to_string();
+            // A group: changed and removed by its id.
+            if let Some(group) = p["group"].as_str().map(str::to_string) {
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [220.0, 18.0],
+                        egui::Label::new(RichText::new(trf("{group} (group)", &[("group", &email)])).font(regular(11.0))).truncate(),
+                    );
+                    if can {
+                        for a in ["edit", "comment", "view"] {
+                            if ui.selectable_label(access == a, access_label(a)).clicked() && access != a {
+                                acts.share_run = Some(("sharing.addGroup", json!({"file": file, "group": group, "access": a})));
+                            }
+                        }
+                        if crate::widgets::button(ui, tr("Remove"), false, !waiting).clicked() {
+                            acts.share_run = Some(("sharing.removeGroup", json!({"file": file, "group": group})));
+                        }
+                    } else {
+                        crate::widgets::label(ui, &access_label(&access), t.text_secondary);
+                    }
+                });
+                continue;
+            }
+            ui.horizontal(|ui| {
+                let who = if p["pending"] == true { trf("{who} (invited)", &[("who", &email)]) } else { email.clone() };
+                ui.add_sized([220.0, 18.0], egui::Label::new(RichText::new(who).font(regular(11.0))).truncate());
+                if can {
+                    for a in ["edit", "comment", "view"] {
+                        if ui.selectable_label(access == a, access_label(a)).clicked() && access != a {
+                            acts.share_run = Some(("sharing.add", json!({"file": file, "email": email, "access": a})));
+                        }
+                    }
+                    if crate::widgets::button(ui, tr("Remove"), false, !waiting).clicked() {
+                        acts.share_run = Some(("sharing.remove", json!({"file": file, "email": email})));
+                    }
+                } else {
+                    crate::widgets::label(ui, &access_label(&access), t.text_secondary);
+                }
+            });
+        }
+        if can {
+            ui.horizontal(|ui| {
+                if let Some(e) =
+                    crate::widgets::text_field_named(ui, egui::Id::unique("share_email"), &state.share_email, 200.0, tr("Share with (email)"))
+                {
+                    state.share_email = e;
+                }
+                for a in ["edit", "comment", "view"] {
+                    if ui.selectable_label(state.share_access == a, access_label(a)).clicked() {
+                        state.share_access = a.to_string();
+                    }
+                }
+                let email = state.share_email.trim().to_string();
+                if crate::widgets::button(ui, tr("Share"), true, email.contains('@') && !waiting).clicked() {
+                    acts.share_run = Some(("sharing.add", json!({"file": file, "email": email, "access": state.share_access})));
+                    state.share_email.clear();
+                }
+            });
+            // The selected organization's groups, to share with.
+            let groups: Vec<Value> = state.groups.clone().unwrap_or_default();
+            if !groups.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(tr("Share with a group:")).font(regular(11.0)));
+                    for g in &groups {
+                        if ui.small_button(g["name"].as_str().unwrap_or_default()).clicked() && !waiting {
+                            acts.share_run = Some(("sharing.addGroup", json!({"file": file, "group": g["group"], "access": state.share_access})));
+                        }
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Anyone signed in to this server:")).font(regular(11.0)));
+                let general = sh["general"].as_str().unwrap_or("none").to_string();
+                for a in ["none", "view", "comment", "edit"] {
+                    let label = if a == "none" { tr("Restricted").to_string() } else { access_label(a) };
+                    if ui.selectable_label(general == a, label).clicked() && general != a {
+                        acts.share_run = Some(("sharing.general", json!({"file": file, "access": a})));
+                    }
+                }
+            });
+        }
+        // Its owner gives it to someone else.
+        if sh["owner"].as_str().is_some_and(|o| o.eq_ignore_ascii_case(me)) {
+            ui.horizontal(|ui| {
+                if let Some(e) =
+                    crate::widgets::text_field_named(ui, egui::Id::unique("transfer_email"), &state.transfer_email, 200.0, tr("New owner (email)"))
+                {
+                    state.transfer_email = e;
+                }
+                let email = state.transfer_email.trim().to_string();
+                if crate::widgets::button(ui, tr("Transfer ownership"), false, email.contains('@') && !waiting).clicked() {
+                    acts.transfer_to = Some((file.clone(), email));
+                    state.transfer_email.clear();
+                }
+            });
+        }
+    }
+    if waiting {
+        ui.add_space(6.0);
+        crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary);
+    }
+}
+
+/// Do what was asked while drawing.
+fn apply(app: &mut FigApp, ctx: &Context, acts: Actions) {
+    if let Some(org) = acts.select_org {
         select(app, ctx, &org);
     }
-    if let Some((cmd, params)) = run {
+    if let Some((cmd, params)) = acts.run {
         change(app, ctx, cmd, params);
     }
-    if let Some(p) = show_project {
+    if let Some(p) = acts.show_project {
         open_project(app, ctx, &p);
     }
-    if let Some((cmd, params)) = project_run {
+    if let Some((cmd, params)) = acts.project_run {
         project_change(app, ctx, cmd, params);
     }
-    if let Some(file) = share_file {
+    if let Some(file) = acts.share_file {
         load_share(app, ctx, &file);
     }
-    if let Some((cmd, params)) = share_run {
+    if let Some((cmd, params)) = acts.share_run {
         share_change(app, ctx, cmd, params);
     }
-    if close_share && let Some(o) = app.ui.orgs.as_mut() {
+    if acts.close_share
+        && let Some(o) = app.ui.orgs.as_mut()
+    {
         o.share = None;
     }
-    if let Some((cmd, params)) = group_run {
+    if let Some((cmd, params)) = acts.group_run {
         group_change(app, ctx, cmd, params);
     }
-    if let Some(org) = audit_org {
+    if let Some(org) = acts.audit_org {
         load_audit(app, ctx, &org);
     }
-    if let Some((file, email)) = transfer_to {
+    if let Some((file, email)) = acts.transfer_to {
         transfer(app, ctx, &file, &email);
     }
 }

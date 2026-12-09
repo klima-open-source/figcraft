@@ -125,6 +125,7 @@ impl FigApp {
     /// the answer arrives (the network wakes the window then); errors show as with [`run`](Self::run).
     /// [`Session::waiting_for`] tells the panels to show that it's on its way.
     pub fn run_background(&mut self, ctx: &egui::Context, id: &str, params: Value, done: Done) {
+        self.quiet.retain(|c| c != id);
         self.waiting.retain(|(c, _)| c != id);
         let r = self.session.start_background(id, params);
         self.handle_ui_requests();
@@ -135,9 +136,26 @@ impl FigApp {
         }
     }
 
+    /// [`run_background`](Self::run_background) for a look the user didn't ask for (whether the
+    /// home screen shows a section): a failure is logged, not shown.
+    pub(crate) fn run_background_quiet(&mut self, ctx: &egui::Context, id: &str, params: Value, done: Done) {
+        self.waiting.retain(|(c, _)| c != id);
+        let r = self.session.start_background(id, params);
+        self.handle_ui_requests();
+        match r {
+            Ok(Some(v)) => done(self, ctx, v),
+            Ok(None) => {
+                self.waiting.push((id.to_string(), done));
+                self.quiet.push(id.to_string());
+            }
+            Err(e) => log::info!("{id}: {}", e.to_string().escape_debug()),
+        }
+    }
+
     /// Stop waiting for command `id` (Cancel, or its window closed): its answer is dropped.
     pub fn cancel_background(&mut self, id: &str) {
         self.session.cancel_background(id);
+        self.quiet.retain(|c| c != id);
         self.waiting.retain(|(c, _)| c != id);
     }
 
@@ -146,9 +164,11 @@ impl FigApp {
         while let Some((id, r)) = self.session.take_background_done() {
             self.handle_ui_requests();
             let done = self.waiting.iter().position(|(c, _)| *c == id).map(|i| self.waiting.remove(i).1);
+            let quiet = self.quiet.iter().position(|c| *c == id).map(|i| self.quiet.remove(i)).is_some();
             match (r, done) {
                 (Ok(v), Some(done)) => done(self, ctx, v),
                 (Ok(_), None) => {}
+                (Err(e), _) if quiet => log::info!("{id}: {}", e.to_string().escape_debug()),
                 (Err(e), _) => self.failed(&id, &e),
             }
         }

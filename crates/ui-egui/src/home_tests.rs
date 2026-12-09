@@ -1043,3 +1043,25 @@ fn a_discarded_pass_does_not_reopen_a_second_tab_on_the_home_screen() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(opened, 0, "the missing file is reported; the one closed before it waits for the next press");
 }
+
+#[test]
+fn the_organization_section_shows_only_for_an_organizations_owners_and_admins() {
+    let mut u = first_run();
+    let s = shapes(&mut u);
+    assert!(!has_text(&s, "Organization"), "signed out: no Organization section");
+    // An `org.list` answer where you only are a member leaves it out; one where you administer shows it.
+    let member = json!({"orgs": [{"org": "a", "role": "member"}, {"org": "b", "role": "guest"}]});
+    let admin = json!({"orgs": [{"org": "a", "role": "member"}, {"org": "b", "role": "admin"}]});
+    assert!(!crate::home::org_admin::manages_one(&member) && crate::home::org_admin::manages_one(&admin));
+    u.app.ui.home_view.orgs.manages = true;
+    let s = shapes(&mut u);
+    let top = |s: &[Shape], label: &str| text_center(s, label).y;
+    assert!(top(&s, "Templates") < top(&s, "Organization"), "below the other sections");
+    click(&mut u, text_center(&s, "Organization"));
+    assert_eq!(u.app.ui.home_view.section, Section::Organization);
+    assert_eq!(u.app.inspect()["homeSection"], "organization");
+    // Not signed in to a server: it says where to sign in instead of asking a server.
+    let s = shapes(&mut u);
+    assert!(has_text(&s, "Sign in to the server for online sharing in Preferences to manage your organization."));
+    assert!(u.app.ui.orgs.is_none());
+}

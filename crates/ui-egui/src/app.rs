@@ -55,6 +55,7 @@ impl FigApp {
             monitor_scales: Vec::new(),
             monitors_ppp: None,
             restore: crate::restore::Restore::default(),
+            quiet: Vec::new(),
             pending_dialog: None,
             ui_context: None,
             automation_roots: None,

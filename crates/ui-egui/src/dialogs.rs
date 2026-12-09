@@ -31,6 +31,7 @@ pub(crate) use export::{fig_exported, file_saved};
 use menu_input::menu_input_dialog;
 pub use menu_input::{MenuInput, SIMPLIFY_DEFAULT, simplify_tolerance};
 pub use orgs_ui::OrgsUi;
+pub(crate) use orgs_ui::{embedded as orgs_embedded, start as orgs_start};
 use orgs_ui::{open_orgs, orgs_dialog};
 pub mod branch_ui;
 pub mod credits;
@@ -212,7 +213,7 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
     let u = &mut app.ui;
     if u.menu_input.take().is_some()
         || u.color_profile.take().is_some()
-        || u.orgs.take().is_some()
+        || u.orgs.take_if(|o| o.window).is_some()
         || u.find.take().is_some()
         || u.batch_rename.take().is_some()
         || u.import_report.take().is_some()
@@ -234,7 +235,7 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
 /// Whether one of the dialogs Escape closes ([`keys`]) is open.
 pub(crate) fn open(u: &crate::UiState) -> bool {
     u.color_profile.is_some()
-        || u.orgs.is_some()
+        || u.orgs.as_ref().is_some_and(|o| o.window)
         || u.menu_input.is_some()
         || u.find.is_some()
         || u.batch_rename.is_some()
