@@ -109,18 +109,38 @@ impl Store {
             Ok(_) => return AdminReply::Failed { reason: "only the organization's owners and admins read what was done in it".into() }.into(),
             Err(e) => return AdminReply::Failed { reason: e }.into(),
         }
+        let out = self.audit_entries(Some(org), MAX_AUDIT).into_iter().map(|(_, e)| e).collect();
+        AdminReply::Audit(out).into()
+    }
+
+    /// The email address each account that changed something had then, by account id (the server's
+    /// administrators aren't in the organizations they make, so this is where theirs is known).
+    pub(super) fn audit_emails(&self) -> std::collections::HashMap<String, String> {
+        let path = self.root.join(AUDIT);
+        let bytes = if path.exists() { disk::read_capped(&path, MAX_READ).unwrap_or_default() } else { Vec::new() };
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Line>(l).ok())
+            .filter(|l| !l.account.is_empty() && !l.email.is_empty())
+            .map(|l| (l.account, l.email))
+            .collect()
+    }
+
+    /// The latest `max` entries, newest first, each with its organization: those of `org`, or of
+    /// the whole server (`None`).
+    pub(super) fn audit_entries(&self, org: Option<&str>, max: usize) -> Vec<(String, AuditEntry)> {
         let path = self.root.join(AUDIT);
         let bytes = if path.exists() { disk::read_capped(&path, MAX_READ).unwrap_or_default() } else { Vec::new() };
         let text = String::from_utf8_lossy(&bytes);
-        let mut out: Vec<AuditEntry> = text
+        let mut out: Vec<(String, AuditEntry)> = text
             .lines()
             .rev()
             .filter_map(|l| serde_json::from_str::<Line>(l).ok())
-            .filter(|l| l.org == org)
-            .take(MAX_AUDIT)
-            .map(|l| AuditEntry { at: l.at, by: l.email, action: l.action, file: l.file, detail: l.detail })
+            .filter(|l| org.is_none_or(|o| l.org == o))
+            .take(max)
+            .map(|l| (l.org, AuditEntry { at: l.at, by: l.email, action: l.action, file: l.file, detail: l.detail }))
             .collect();
-        out.sort_by_key(|e| std::cmp::Reverse(e.at));
-        AdminReply::Audit(out).into()
+        out.sort_by_key(|(_, e)| std::cmp::Reverse(e.at));
+        out
     }
 }

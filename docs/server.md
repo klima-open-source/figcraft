@@ -521,11 +521,28 @@ admin_url = "https://kligma.example.com/admin/"
   `<admin_url>callback` as a redirect: with the bundled `authentication-system` provider, add the
   dashboard's host to `OAUTH_REDIRECT_HOSTS`. Someone signed in who isn't in `superadmins` is told
   the dashboard isn't for them.
-- **What it does.** It lists every organization with its owners (an owner who hasn't signed in since
-  shows as *invited*) and how many people are in it; makes an organization for an owner's email
-  address (they are its owner from the first time they sign in with it, and get an invitation mail
-  when [invitation mails](#invitation-mails) are on); adds an owner to one; and deletes one. The
-  owner then manages its people, groups and projects in the app, as before.
+- **What it shows.** Its text is Spanish (it is for Unergy's administrators).
+  - **Resumen** (`/admin/`): the server in numbers (organizations, people who signed in and those
+    only invited, projects, files in projects and on the whole server, space on disk, skills), every
+    organization with its owners (an owner who hasn't signed in since shows as *invitado*), people,
+    projects, files, space, whether it has a design system and how many skills, and the latest 50
+    changes on the server with the organization each was in.
+  - **An organization** (`/admin/orgs/<id>`): its people (role, signed in or only invited, when and
+    by whom they were added), projects (what members may do, how many files), files (project, owner,
+    size, last change, how many people are in it now), groups, design system (official library,
+    documentation link, guidelines), skills (each one's `SKILL.md` readable as plain text at
+    `/admin/orgs/<id>/skills/<skill>`; the dashboard serves no other file content), and its latest
+    200 changes.
+  - **Cuentas** (`/admin/accounts`): everyone in any organization, by email address, with each
+    organization they are in and their role there.
+  - Long lists stop at 500 rows and say so. The server answers these pages with the administrators'
+    read-only requests `AdminOverview`, `AdminOrg` and `AdminAccounts`, which it refuses to anyone
+    else.
+- **What it changes.** It makes an organization for an owner's email address (they are its owner
+  from the first time they sign in with it, and get an invitation mail when
+  [invitation mails](#invitation-mails) are on); adds an owner to one; and deletes one (from the
+  organization's page, after ticking a confirmation). Everything else is read-only: the owner
+  manages its people, groups, projects, design system and skills in the app, as before.
 - **How it is safe.** The page has no script. Every change is asked of the server's own hub on an
   account connection with the person's access token, so the server checks the token, refuses
   whoever isn't an administrator, and records the change in `audit.jsonl` (`createOrgFor`,

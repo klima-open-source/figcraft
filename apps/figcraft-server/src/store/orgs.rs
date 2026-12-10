@@ -66,7 +66,7 @@ impl Member {
         if self.id.is_empty() { !me.email.is_empty() && self.email == me.email.to_lowercase() } else { self.id == me.id }
     }
 
-    fn info(&self) -> OrgMember {
+    pub(super) fn info(&self) -> OrgMember {
         OrgMember {
             id: self.id.clone(),
             email: self.email.clone(),

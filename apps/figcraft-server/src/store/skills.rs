@@ -44,7 +44,7 @@ fn failed(reason: impl Into<String>) -> AdminReply {
 }
 
 impl Kept {
-    fn info(&self, instructions: String) -> SkillInfo {
+    pub(super) fn info(&self, instructions: String) -> SkillInfo {
         SkillInfo {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -72,6 +72,11 @@ impl Store {
                 Contents::default()
             }
         }
+    }
+
+    /// The instructions of `org`'s skill `id` (empty when they can't be read).
+    pub(super) fn skill_instructions(&self, org: &str, id: &str) -> String {
+        self.skill_contents(org, id).instructions
     }
 
     /// `org`'s skills as `me` (a member) sees them, by name, each with its instructions.
