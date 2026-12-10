@@ -8,7 +8,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape};
 use figcraft_engine::Session;
 use figcraft_engine::online::OnlineFile;
 use figcraft_engine::templates::TEMPLATES;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::home::{Section, cached_thumbnails};
 use crate::layers_drag_tests::Ui;
@@ -1045,15 +1045,12 @@ fn a_discarded_pass_does_not_reopen_a_second_tab_on_the_home_screen() {
 }
 
 #[test]
-fn the_organization_section_shows_only_for_an_organizations_owners_and_admins() {
+fn the_organization_section_shows_for_everyone_in_an_organization() {
     let mut u = first_run();
     let s = shapes(&mut u);
     assert!(!has_text(&s, "Organization"), "signed out: no Organization section");
-    // An `org.list` answer where you only are a member leaves it out; one where you administer shows it.
-    let member = json!({"orgs": [{"org": "a", "role": "member"}, {"org": "b", "role": "guest"}]});
-    let admin = json!({"orgs": [{"org": "a", "role": "member"}, {"org": "b", "role": "admin"}]});
-    assert!(!crate::home::org_admin::manages_one(&member) && crate::home::org_admin::manages_one(&admin));
-    u.app.ui.home_view.orgs.manages = true;
+    // A member who manages nothing gets the section too (to read who is in it).
+    u.app.ui.home_view.orgs.member = true;
     let s = shapes(&mut u);
     let top = |s: &[Shape], label: &str| text_center(s, label).y;
     assert!(top(&s, "Templates") < top(&s, "Organization"), "below the other sections");
@@ -1088,6 +1085,7 @@ fn the_organization_page_lists_people_under_tabs_and_searches_them() {
     ]});
     u.app.ui.orgs = Some(crate::dialogs::OrgsUi {
         server: server.clone(),
+        account: "ada@example.com".into(),
         orgs: Some(vec![org.clone()]),
         selected: Some("o1".into()),
         detail: Some(org),
@@ -1099,7 +1097,7 @@ fn the_organization_page_lists_people_under_tabs_and_searches_them() {
     u.app.ui.home_view.section = Section::Organization;
     u.ctx.enable_accesskit();
     let s = settle(&mut u);
-    assert!(has_text(&s, "carol@example.com") && has_text(&s, "bob@example.com") && has_text(&s, "Pending"));
+    assert!(has_text(&s, "carol@example.com") && has_text(&s, "bob@example.com") && has_text(&s, "Invited"), "bob hasn't signed in yet");
     let nodes: Vec<_> = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
     let tab = |label: &str| nodes.iter().find(|n| n.role() == Role::Tab && n.label() == Some(label)).unwrap_or_else(|| panic!("no tab {label}"));
     for label in ["People", "Groups", "Activity", "Settings"] {
@@ -1111,6 +1109,152 @@ fn the_organization_page_lists_people_under_tabs_and_searches_them() {
     u.app.ui.home_view.org_page.query = "bob".into();
     let s = settle(&mut u);
     assert!(has_text(&s, "bob@example.com") && !has_text(&s, "carol@example.com"), "the search keeps the matching rows");
+}
+
+/// Signed in to `server` as Ada, with `org` (an `org.info` answer, its role yours) the only one,
+/// and the server's answer about who makes organizations.
+fn in_org(u: &mut Ui, org: Value, policy: Value) {
+    let server = "ws://127.0.0.1:9/".to_string();
+    u.app.session.prefs.publish_server = server.clone();
+    u.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
+        server: server.clone(),
+        email: "ada@example.com".into(),
+        name: "Ada".into(),
+        ..Default::default()
+    });
+    let orgs = if org.is_null() { vec![] } else { vec![org.clone()] };
+    u.app.ui.orgs = Some(crate::dialogs::OrgsUi {
+        server: server.clone(),
+        account: "ada@example.com".into(),
+        selected: orgs.first().and_then(|o| o["org"].as_str()).map(str::to_string),
+        detail: (!org.is_null()).then_some(org),
+        orgs: Some(orgs),
+        policy: Some(policy),
+        groups: Some(vec![]),
+        projects: Some(vec![]),
+        my_files: Some(vec![]),
+        shared_with_me: Some(vec![]),
+        ..Default::default()
+    });
+    u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", false);
+    u.app.ui.home_view.section = Section::Organization;
+}
+
+fn nodes(u: &mut Ui) -> Vec<egui::accesskit::Node> {
+    u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect()
+}
+
+/// A member reads the organization: who is in it and its tabs, but no invitations, no role menus
+/// and no activity.
+#[test]
+fn a_member_reads_the_organization_without_managing_it() {
+    let mut u = first_run();
+    let org = json!({"org": "o1", "name": "Studio", "role": "member", "people": [
+        {"email": "ada@example.com", "name": "Ada", "role": "member", "added": 1},
+        {"email": "carol@example.com", "name": "Carol", "role": "owner", "added": 1},
+    ]});
+    in_org(&mut u, org, json!({"create": false}));
+    u.ctx.enable_accesskit();
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Carol") && has_text(&s, "Only its owners and admins change it."));
+    let n = nodes(&mut u);
+    assert!(!n.iter().any(|n| n.label() == Some("Invite people")), "no invitations for a member");
+    assert!(!n.iter().any(|n| n.label().is_some_and(|l| l.starts_with("Actions for"))), "no role menus");
+    assert!(n.iter().any(|n| n.role() == Role::Tab && n.label() == Some("People")));
+    assert!(!n.iter().any(|n| n.role() == Role::Tab && n.label() == Some("Activity")), "the activity is the managers'");
+    assert!(n.iter().any(|n| n.role() == Role::ComboBox && n.label().is_some_and(|l| l.starts_with("Organization: Studio"))), "a named switcher");
+}
+
+/// With no organization, the page says who makes them: where the server's administrators do, it
+/// offers its admin dashboard (to an administrator) instead of a New organization button that
+/// would be refused; where anyone may, it offers New organization….
+#[test]
+fn with_no_organization_the_page_says_who_makes_them() {
+    let mut u = first_run();
+    in_org(&mut u, Value::Null, json!({"create": false, "dashboard": "https://kligma.example.com/admin/"}));
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Open admin dashboard") && !has_text(&s, "New organization…"));
+    assert!(texts(&s).iter().any(|(t, _, _)| t.starts_with("Organizations are created by your server")));
+
+    let mut u = first_run();
+    in_org(&mut u, Value::Null, json!({"create": false, "dashboard": null}));
+    let s = settle(&mut u);
+    assert!(!has_text(&s, "Open admin dashboard") && !has_text(&s, "New organization…"), "nothing to press but Check again");
+
+    let mut u = first_run();
+    in_org(&mut u, Value::Null, json!({"create": true}));
+    let s = settle(&mut u);
+    assert!(has_text(&s, "New organization…") && !has_text(&s, "Open admin dashboard"));
+    click(&mut u, text_center(&s, "New organization…"));
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Create organization"), "a window asks for its name");
+}
+
+/// The Invite window takes several addresses at once, refuses what isn't one (saying which), and
+/// sends nothing until every word is an address.
+#[test]
+fn the_invite_window_takes_several_addresses_and_names_the_bad_ones() {
+    let (good, bad) = crate::home::org_admin::addresses("Ana@Example.com, luis@partner.co\nana@example.com; nope");
+    assert_eq!(good, ["ana@example.com", "luis@partner.co"], "lower case, each once");
+    assert_eq!(bad, ["nope"]);
+    let mut u = first_run();
+    let org = json!({"org": "o1", "name": "Studio", "role": "owner", "people": [
+        {"email": "ada@example.com", "name": "Ada", "role": "owner", "added": 1},
+    ]});
+    in_org(&mut u, org, json!({"create": false}));
+    let s = settle(&mut u);
+    click(&mut u, text_center(&s, "Invite people"));
+    u.app.ui.home_view.org_page.invite.as_mut().unwrap().emails = "ana@example.com, nope".into();
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Not an email address: nope") && has_text(&s, "Send invitation"));
+    u.app.ui.home_view.org_page.invite.as_mut().unwrap().emails = "ana@example.com\nluis@partner.co".into();
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Send 2 invitations"), "the button counts them");
+}
+
+/// Signing in as someone else on the same server shows their organizations, not the last person's.
+#[test]
+fn another_sign_in_on_the_same_server_asks_for_its_own_organizations() {
+    let mut u = first_run();
+    let org = json!({"org": "o1", "name": "Studio", "role": "owner", "people": []});
+    in_org(&mut u, org, json!({"create": false}));
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Studio"));
+    u.app.session.prefs.accounts.clear();
+    u.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
+        server: "ws://127.0.0.1:9/".into(),
+        email: "eve@example.com".into(),
+        name: "Eve".into(),
+        ..Default::default()
+    });
+    // The sidebar's look already answered for Eve (no server here to ask).
+    u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered("ws://127.0.0.1:9/", "eve@example.com", false);
+    let s = shapes(&mut u);
+    assert!(!has_text(&s, "Studio"), "Ada's organization is gone");
+    assert_eq!(u.app.ui.orgs.as_ref().map(|o| o.account.as_str()), Some("eve@example.com"), "asked again, for Eve");
+}
+
+/// Deleting an organization waits for its name to be typed: the button stays off until it is.
+#[test]
+fn deleting_an_organization_waits_for_its_name() {
+    let mut u = first_run();
+    let org = json!({"org": "o1", "name": "Studio", "role": "owner", "people": [
+        {"email": "ada@example.com", "name": "Ada", "role": "owner", "added": 1},
+    ]});
+    in_org(&mut u, org, json!({"create": false}));
+    let page = &mut u.app.ui.home_view.org_page;
+    page.tab = crate::home::org_admin::OrgTab::Settings;
+    page.confirm_delete = true;
+    u.ctx.enable_accesskit();
+    settle(&mut u);
+    let off = |u: &mut Ui| nodes(u).iter().find(|n| n.label() == Some("Delete Studio")).map(|n| n.is_disabled()).expect("a Delete Studio button");
+    assert!(off(&mut u), "nothing typed: off");
+    u.app.ui.home_view.org_page.delete_typed = "Studi".into();
+    settle(&mut u);
+    assert!(off(&mut u), "not the name: off");
+    u.app.ui.home_view.org_page.delete_typed = "Studio".into();
+    settle(&mut u);
+    assert!(!off(&mut u), "the name: on");
 }
 
 /// The Design system tab: the official library and the strictness are named combo boxes, and
@@ -1131,6 +1275,7 @@ fn the_design_system_tab_names_its_choices_and_refuses_bad_radii() {
     ]});
     u.app.ui.orgs = Some(crate::dialogs::OrgsUi {
         server: server.clone(),
+        account: "ada@example.com".into(),
         orgs: Some(vec![org.clone()]),
         selected: Some("o1".into()),
         detail: Some(org),
@@ -1175,6 +1320,7 @@ fn the_frontends_tab_offers_each_frontend_and_edits_only_for_admins() {
     ]});
     u.app.ui.orgs = Some(crate::dialogs::OrgsUi {
         server: server.clone(),
+        account: "ada@example.com".into(),
         orgs: Some(vec![org.clone()]),
         selected: Some("o1".into()),
         detail: Some(org),
@@ -1226,6 +1372,7 @@ fn projects_show_as_folders_that_open_on_their_files() {
     ];
     u.app.ui.orgs = Some(crate::dialogs::OrgsUi {
         server: server.clone(),
+        account: "ada@example.com".into(),
         orgs: Some(vec![org.clone()]),
         selected: Some("o1".into()),
         detail: Some(org),
@@ -1243,7 +1390,7 @@ fn projects_show_as_folders_that_open_on_their_files() {
     u.ctx.enable_accesskit();
     let s = settle(&mut u);
     assert!(texts(&s).iter().any(|(t, _, _)| t.starts_with("Sign-in")), "a folder's tile names its file (cut to fit)");
-    assert!(!has_text(&s, "Organization") && has_text(&s, "Projects"), "a member gets Projects, not Organization");
+    assert!(has_text(&s, "Organization") && has_text(&s, "Projects"), "a member gets both sections");
     let nodes: Vec<_> = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
     for name in ["Mobile app", "Brand"] {
         assert!(nodes.iter().any(|n| n.role() == Role::Button && n.label() == Some(name)), "a button for folder {name}");

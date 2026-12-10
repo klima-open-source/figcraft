@@ -281,6 +281,7 @@ impl Store {
             Admin::Frontends { org } => return self.frontends(me, org).into(),
             Admin::SaveFrontend { org, frontend } => return self.save_frontend(me, org, frontend).into(),
             Admin::DeleteFrontend { org, frontend } => return self.delete_frontend(me, org, frontend).into(),
+            Admin::OrgPolicy => return self.org_policy(me).into(),
             Admin::Team => return self.team(open).into(),
             Admin::Owned { files } => return self.owned(files).into(),
             Admin::Links { file }

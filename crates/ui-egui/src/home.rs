@@ -1,8 +1,8 @@
 //! The home screen: Recents (new file, open, join with a code, the Getting started tips, open and
 //! recent files ([`crate::home_recents`]), and templates to start from on a first run), Online (your online files:
 //! [`crate::online`]) and Templates (the starter templates as cards with thumbnails rendered from
-//! the documents themselves, searched and filtered by kind); for owners and admins of an
-//! organization, Organization, and for everyone in one, Projects ([`org_admin`]).
+//! the documents themselves, searched and filtered by kind); once signed in to the server for
+//! online sharing, Organization and Projects ([`org_admin`]).
 
 use std::collections::BTreeMap;
 
@@ -29,9 +29,9 @@ pub enum Section {
     Recents,
     Online,
     Templates,
-    /// Only in the sidebar for an organization's owners and admins ([`org_admin`]).
+    /// In the sidebar once signed in to the server for online sharing ([`org_admin`]).
     Organization,
-    /// Only in the sidebar for people in an organization who see its projects ([`org_admin`]).
+    /// In the sidebar once signed in to the server for online sharing ([`org_admin`]).
     Projects,
 }
 
@@ -251,7 +251,7 @@ fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, left: Rect) {
     y += widgets::FIELD_H + 12.0;
     for (section, icon, label) in Section::ALL {
         let check = &app.ui.home_view.orgs;
-        if (section == Section::Organization && !check.manages) || (section == Section::Projects && !check.member) {
+        if matches!(section, Section::Organization | Section::Projects) && !check.shows() {
             continue;
         }
         let r = Rect::from_min_size(pos2(left.min.x + 8.0, y), vec2(SIDEBAR - 16.0, 32.0));

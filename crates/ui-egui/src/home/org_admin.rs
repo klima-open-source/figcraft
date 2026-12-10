@@ -1,15 +1,21 @@
-//! Home ▸ Organization: for whoever owns or administers an organization on the server for online
-//! sharing (Preferences ▸ Server for online sharing), signed in there. The section is in the
-//! sidebar only for them: once per account the home screen asks the server (`org.list`, quietly:
-//! an unreachable server leaves the section out without an error).
+//! Home ▸ Organization and Home ▸ Projects: the one place for the organizations on the server for
+//! online sharing (Preferences ▸ Server for online sharing), shown once signed in there. Account ▸
+//! Organizations… and Preferences come here too ([`go_to`]).
 //!
-//! The page is an administration console laid out as such consoles usually are: a header with the
-//! organization and the one primary action (Invite people), then tabs. People is a table (person,
-//! role, when added, a row menu) with a search and a role filter; Groups, Projects and Activity
-//! follow, and Settings keeps renaming, leaving and deleting apart. It runs the same `org.*`,
-//! `project.*` and `group.*` commands as the Organizations window ([`crate::dialogs::orgs_ui`]),
-//! on the same state, so the two stay in step. Text is in egui labels, so it is in the
-//! accessibility tree; tabs are tab nodes and every control is named.
+//! The Organization page is laid out as administration consoles usually are: a header with the
+//! organization (a switcher between yours, each with your role in it), your role, how many people
+//! are in it and the one primary action (Invite people, for owners and admins), then tabs. People
+//! is a table (person, role, status, when added, a row menu) with a search and a role filter;
+//! Groups, Design system, Frontends and Activity follow, and Settings keeps renaming apart from a
+//! danger zone (leaving, and deleting after typing the organization's name). Members and guests
+//! see the same page to read: no invitations, no role menus. Inviting is a window: several
+//! addresses at once, a role with what it allows, and what became of each address.
+//!
+//! Who makes organizations is the server's to say (`org.policy`): where its administrators make
+//! them in its admin dashboard, the page says so, and gives them the dashboard; elsewhere New
+//! organization… makes one here. Everything runs the `org.*`, `project.*`, `group.*` and
+//! `sharing.*` commands on the state in [`crate::dialogs::orgs_ui`]. Text is in egui labels, so it
+//! is in the accessibility tree; tabs are tab nodes and every control is named.
 
 use egui::{Align, CornerRadius, Id, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use figcraft_engine::orgs::Role;
@@ -40,6 +46,24 @@ impl OrgCheck {
     #[cfg(test)]
     pub(crate) fn answered(server: &str, email: &str, manages: bool) -> Self {
         OrgCheck { asked: Some((server.to_string(), email.to_string())), manages, member: true }
+    }
+
+    /// Whether Organization and Projects are in the sidebar: signed in to the server for online
+    /// sharing (or in an organization, as the server last said).
+    pub fn shows(&self) -> bool {
+        self.asked.is_some() || self.manages || self.member
+    }
+}
+
+/// Go to Home ▸ Organization (from Account ▸ Organizations… or Preferences): the home screen, the
+/// section, and the organizations asked for again.
+pub(crate) fn go_to(app: &mut FigApp, ctx: &egui::Context) {
+    app.ui.preferences = false;
+    app.ui.home = true;
+    app.ui.home_view.file_query.clear();
+    app.ui.home_view.section = Section::Organization;
+    if let Some((server, _)) = account(app) {
+        crate::dialogs::orgs_start(app, ctx, &server);
     }
 }
 
@@ -131,14 +155,20 @@ pub struct OrgPage {
     /// The People search and role filter.
     pub query: String,
     pub role: Option<Role>,
-    /// The invite form is open (and its field takes focus once).
-    pub inviting: bool,
-    focus_invite: bool,
+    /// The Invite people window, while open.
+    pub invite: Option<InviteForm>,
+    /// The New organization window, while open: the name typed, and whether its field takes focus.
+    pub new_org: Option<(String, bool)>,
+    /// Someone about to be removed (their email address and name), waiting for a yes.
+    pub removing: Option<(String, String)>,
     /// The organization whose activity was asked for.
     audit_for: Option<String>,
-    /// A new name being typed in Settings, and a delete waiting for its confirmation.
+    /// A new name being typed in Settings; a delete waiting for its confirmation, and the name
+    /// typed to confirm it.
     pub rename: Option<String>,
     pub confirm_delete: bool,
+    pub delete_typed: String,
+    focus_delete: bool,
     /// Projects: the folder open (a project id), how folders are ordered and shown, and each
     /// folder's files as the server last listed them (for its tiles and last change), with the
     /// organization they were asked for.
@@ -162,6 +192,42 @@ pub struct OrgPage {
     frontends_for: Option<String>,
     pub(crate) frontends: Option<Value>,
     pub(crate) frontend_form: Option<FrontendForm>,
+}
+
+/// The Invite people window: the addresses typed (one or several, separated by commas, spaces or
+/// new lines), the role they get, whether the field takes focus, and what became of each address
+/// sent (`None` while on its way, then `Ok` or why not).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct InviteForm {
+    pub emails: String,
+    pub role: Role,
+    focus: bool,
+    pub results: Vec<(String, Option<Result<(), String>>)>,
+    /// The organization the addresses are invited to, and the one on its way to the server
+    /// (invitations go one at a time: a second request would replace the first's answer).
+    org: String,
+    sending: Option<String>,
+}
+
+impl InviteForm {
+    fn new() -> Self {
+        InviteForm { focus: true, ..InviteForm::default() }
+    }
+}
+
+/// The addresses in `text`, one or several (commas, semicolons, spaces or new lines between them),
+/// in lower case, each once; and the words that aren't addresses.
+pub(crate) fn addresses(text: &str) -> (Vec<String>, Vec<String>) {
+    let (mut good, mut bad) = (Vec::new(), Vec::new());
+    for word in text.split([',', ';', ' ', '\n', '\t']).map(str::trim).filter(|w| !w.is_empty()) {
+        let w = word.trim_matches(['<', '>']).to_lowercase();
+        let ok = w.split('@').count() == 2 && !w.starts_with('@') && w.rsplit('@').next().is_some_and(|d| d.contains('.') && !d.ends_with('.'));
+        let list = if ok { &mut good } else { &mut bad };
+        if !list.contains(&w) {
+            list.push(w);
+        }
+    }
+    (good, bad)
 }
 
 /// A frontend being added (`id` empty) or changed in the Frontends tab.
@@ -265,12 +331,15 @@ pub enum FolderSort {
 enum Act {
     Select(String),
     Org(&'static str, Value),
-    Invite(Value),
+    /// Ask for the organizations again (after an invitation, someone may be in one now).
+    Reload,
     Project(&'static str, Value),
     Group(&'static str, Value),
     Audit(String),
     /// Ask for a project's files, for its folder's tiles.
     Preview(String),
+    /// Show who a file is shared with, in the Share window.
+    Share(String),
     /// An `org.*DesignSystem` command; its answer fills the Design system tab (applying says what
     /// it did instead).
     Design(&'static str, Value),
@@ -300,14 +369,14 @@ pub(crate) fn projects_section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
 /// A page on the organizations of the server for online sharing: asks for them first, draws with
 /// `draw`, then does what was clicked.
 fn page(app: &mut FigApp, ui: &mut Ui, t: &Tokens, title: &str, draw: Draw) {
-    let Some((server, _)) = account(app) else {
+    let Some((server, email)) = account(app) else {
         super::heading(ui, t, title);
         widgets::label(ui, tr("Sign in to the server for online sharing in Preferences to manage your organization."), t.text_secondary);
         return;
     };
     let ctx = ui.ctx().clone();
-    if app.ui.orgs.as_ref().is_none_or(|o| o.server != server) {
-        crate::dialogs::orgs_start(app, &ctx, &server, false);
+    if app.ui.orgs.as_ref().is_none_or(|o| o.server != server || o.account != email) {
+        crate::dialogs::orgs_start(app, &ctx, &server);
     }
     let (waiting, me) = orgs_ui::context(app);
     app.ui.home_view.org_page.loading = app.session.waiting_for("project.files");
@@ -320,8 +389,63 @@ fn page(app: &mut FigApp, ui: &mut Ui, t: &Tokens, title: &str, draw: Draw) {
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             draw(ui, t, state, page, waiting, &me, &mut acts);
         });
+        windows(&ctx, t, state, page, waiting, &mut acts);
     }
     apply(app, &ctx, &server, acts);
+    send_invitations(app, &ctx, &server);
+}
+
+/// Whether one of the page's windows is open (Escape closes it: [`crate::dialogs::keys`]).
+pub(crate) fn window_open(u: &crate::UiState) -> bool {
+    let page = &u.home_view.org_page;
+    u.orgs.as_ref().is_some_and(|o| o.share.is_some()) || page.invite.is_some() || page.new_org.is_some() || page.removing.is_some()
+}
+
+/// Close the topmost of the page's windows; false when none is open.
+pub(crate) fn close_window(u: &mut crate::UiState) -> bool {
+    if let Some(o) = u.orgs.as_mut()
+        && o.share.take().is_some()
+    {
+        return true;
+    }
+    let page = &mut u.home_view.org_page;
+    page.removing.take().is_some() || page.new_org.take().is_some() || page.invite.take().is_some()
+}
+
+/// Send the Invite window's next address once the last one's answer is in, and note what became
+/// of the last one (its error, when the server said no).
+fn send_invitations(app: &mut FigApp, ctx: &egui::Context, server: &str) {
+    if app.session.waiting_for("org.invite") {
+        return;
+    }
+    let last_error = app.ui.last_error.clone();
+    let Some(form) = app.ui.home_view.org_page.invite.as_mut() else { return };
+    if let Some(email) = form.sending.take()
+        && let Some(slot) = form.results.iter_mut().find(|(e, r)| *e == email && r.is_none())
+    {
+        slot.1 = Some(Err(last_error.unwrap_or_else(|| tr("The server didn't take it: try again.").to_string())));
+    }
+    let Some(next) = form.results.iter().find(|(_, r)| r.is_none()).map(|(e, _)| e.clone()) else { return };
+    form.sending = Some(next.clone());
+    let params = json!({"server": server, "org": form.org, "email": next, "role": form.role.id()});
+    app.ui.last_error = None;
+    app.run_background(
+        ctx,
+        "org.invite",
+        params,
+        Box::new(move |app, ctx, v| {
+            orgs_ui::shown(app, ctx, v);
+            if let Some(f) = app.ui.home_view.org_page.invite.as_mut() {
+                if let Some(slot) = f.results.iter_mut().find(|(e, _)| *e == next) {
+                    slot.1 = Some(Ok(()));
+                }
+                if f.sending.as_deref() == Some(next.as_str()) {
+                    f.sending = None;
+                }
+            }
+            app.toast(trf("Invitation sent to {email}", &[("email", &next)]));
+        }),
+    );
 }
 
 /// Do what was clicked.
@@ -338,19 +462,8 @@ fn apply(app: &mut FigApp, ctx: &egui::Context, server: &str, acts: Vec<Act>) {
                 orgs_ui::select(app, ctx, &org);
             }
             Act::Org(cmd, params) => orgs_ui::change(app, ctx, cmd, params),
-            Act::Invite(mut params) => {
-                let email = params["email"].as_str().unwrap_or_default().to_string();
-                params["server"] = json!(server);
-                app.run_background(
-                    ctx,
-                    "org.invite",
-                    params,
-                    Box::new(move |app, ctx, v| {
-                        orgs_ui::shown(app, ctx, v);
-                        app.toast(trf("Invitation sent to {email}", &[("email", &email)]));
-                    }),
-                );
-            }
+            Act::Reload => orgs_ui::reload(app, ctx, None),
+            Act::Share(file) => orgs_ui::load_share(app, ctx, &file),
             Act::Project(cmd, params) => orgs_ui::project_change(app, ctx, cmd, params),
             Act::Group(cmd, params) => orgs_ui::group_change(app, ctx, cmd, params),
             Act::Audit(org) => orgs_ui::load_audit(app, ctx, &org),
@@ -432,12 +545,13 @@ fn listed<'a>(state: &orgs_ui::OrgsUi, orgs: &'a [Value], keep: impl Fn(Role) ->
     listed
 }
 
-/// A switcher between the organizations listed, when there are several.
-fn org_switcher(ui: &mut Ui, listed: &[&Value], shown: &str, acts: &mut Vec<Act>) {
+/// A small switcher between the organizations listed (Projects), when there are several.
+fn small_switcher(ui: &mut Ui, listed: &[&Value], shown: &str, acts: &mut Vec<Act>) {
     if listed.len() < 2 {
         return;
     }
     let resp = widgets::dropdown(ui, shown, 200.0, None);
+    a11y::combo(&resp, &trf("Organization: {name}", &[("name", &shown)]), shown, a11y::menu_open(&resp));
     crate::right::menu_popup(&resp).show(|ui| {
         for o in listed {
             if crate::right::menu_item(ui, o["name"].as_str().unwrap_or_default(), "") {
@@ -457,29 +571,131 @@ fn draw_projects(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mu
     let detail = state.detail.clone().filter(|d| d["org"].as_str() == state.selected.as_deref());
     let Some(d) = detail else {
         super::heading(ui, t, tr("Projects"));
-        let say = if state.orgs.as_ref().is_some_and(Vec::is_empty) { tr("You aren't in an organization yet.") } else { tr("Asking the server…") };
+        let say = if state.orgs.as_ref().is_some_and(Vec::is_empty) {
+            tr("You aren't in an organization yet. Its projects show here once you are.")
+        } else {
+            tr("Asking the server…")
+        };
         widgets::label(ui, say, t.text_secondary);
+        outside_projects(ui, t, state, waiting, acts);
         return;
     };
     let mine = role_of(&d);
     let name = d["name"].as_str().unwrap_or_default().to_string();
     let org = d["org"].as_str().unwrap_or_default().to_string();
-    // The organization's mark: its initial on a rounded square in its colour.
     ui.horizontal(|ui| {
-        let (mark, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
-        let fill = crate::canvas::comments::author_color(&org);
-        ui.painter().rect_filled(mark, CornerRadius::same(8), fill);
-        let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-        ui.painter().text(mark.center(), egui::Align2::CENTER_CENTER, initial, semibold(17.0), crate::live::text_on(fill));
+        mark(ui, &org, &name, 36.0);
         ui.add_space(6.0);
         ui.label(RichText::new(&name).font(semibold(20.0)).color(t.text));
         ui.add_space(6.0);
         tag(ui, t, &role_label(mine));
         ui.add_space(6.0);
-        org_switcher(ui, &listed, &name, acts);
+        small_switcher(ui, &listed, &name, acts);
     });
     ui.add_space(20.0);
+    let in_folder = page.folder.is_some();
     projects_tab(ui, t, state, page, &org, mine, waiting, acts);
+    if !in_folder {
+        outside_projects(ui, t, state, waiting, acts);
+    }
+}
+
+/// Below the folders: your files on the server (to share, or to put in one of the projects) and
+/// the files others shared with you (to open).
+fn outside_projects(ui: &mut Ui, t: &Tokens, state: &orgs_ui::OrgsUi, waiting: bool, acts: &mut Vec<Act>) {
+    let projects: Vec<(String, String)> = state
+        .projects
+        .iter()
+        .flatten()
+        .filter(|p| p["yours"].as_str().is_some_and(|a| a == "edit"))
+        .filter_map(|p| Some((p["project"].as_str()?.to_string(), p["name"].as_str().unwrap_or_default().to_string())))
+        .collect();
+    let org = state.selected.clone();
+    ui.add_space(28.0);
+    ui.label(RichText::new(tr("Your files on the server")).font(semibold(14.0)).color(t.text));
+    ui.add_space(8.0);
+    match &state.my_files {
+        None => widgets::label(ui, tr("Asking the server…"), t.text_secondary),
+        Some(files) if files.is_empty() => {
+            widgets::label(ui, tr("None yet. Files you publish while signed in, or make in a project, show here."), t.text_secondary)
+        }
+        Some(files) => {
+            for f in files {
+                let file = f["file"].as_str().unwrap_or_default().to_string();
+                let name = f["name"].as_str().unwrap_or_default().to_string();
+                let r = row(ui, t, 40.0);
+                cell(ui, r, r.min.x, r.max.x - 300.0, |ui| {
+                    icons::paint(
+                        ui.painter(),
+                        Rect::from_center_size(ui.cursor().min + vec2(8.0, 10.0), vec2(16.0, 16.0)),
+                        Icon::Page,
+                        t.icon_secondary,
+                    );
+                    ui.add_space(22.0);
+                    ui.add(egui::Label::new(RichText::new(&name).font(regular(12.0)).color(t.text)).truncate());
+                });
+                cell(ui, r, r.max.x - 300.0, r.max.x, |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(ui, &trf("Share {name}…", &[("name", &name)]), false, !waiting).clicked() {
+                            acts.push(Act::Share(file.clone()));
+                        }
+                        if let Some(org) = &org
+                            && !projects.is_empty()
+                        {
+                            let resp = widgets::dropdown(ui, tr("Add to project"), 140.0, None);
+                            a11y::combo(&resp, &trf("Add {name} to a project", &[("name", &name)]), "", a11y::menu_open(&resp));
+                            crate::right::menu_popup(&resp).show(|ui| {
+                                for (pid, pname) in &projects {
+                                    if crate::right::menu_item(ui, pname, "") {
+                                        if !waiting {
+                                            acts.push(Act::Project("project.moveFile", json!({"file": file, "org": org, "project": pid})));
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                });
+            }
+        }
+    }
+    ui.add_space(24.0);
+    ui.label(RichText::new(tr("Shared with you")).font(semibold(14.0)).color(t.text));
+    ui.add_space(8.0);
+    match &state.shared_with_me {
+        None => widgets::label(ui, tr("Asking the server…"), t.text_secondary),
+        Some(files) if files.is_empty() => {
+            widgets::label(ui, tr("Nothing yet. Files people share with your email address show here."), t.text_secondary)
+        }
+        Some(files) => {
+            for f in files {
+                let file = f["file"].as_str().unwrap_or_default().to_string();
+                let name = f["name"].as_str().unwrap_or_default().to_string();
+                let r = row(ui, t, 40.0);
+                cell(ui, r, r.min.x, r.max.x - 160.0, |ui| {
+                    icons::paint(
+                        ui.painter(),
+                        Rect::from_center_size(ui.cursor().min + vec2(8.0, 10.0), vec2(16.0, 16.0)),
+                        Icon::Page,
+                        t.icon_secondary,
+                    );
+                    ui.add_space(22.0);
+                    ui.add(egui::Label::new(RichText::new(&name).font(regular(12.0)).color(t.text)).truncate());
+                    if let Some(a) = f["access"].as_str() {
+                        ui.label(RichText::new(access_label(a)).font(regular(11.0)).color(t.text_secondary));
+                    }
+                });
+                cell(ui, r, r.max.x - 160.0, r.max.x, |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(ui, &trf("Open {name}", &[("name", &name)]), false, !waiting).clicked() {
+                            acts.push(Act::Project("sharing.open", json!({"file": file})));
+                        }
+                    });
+                });
+            }
+        }
+    }
 }
 
 /// The role in an `org.list` or `org.info` entry.
@@ -493,53 +709,45 @@ fn manages(r: Role) -> bool {
 
 fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage, waiting: bool, me: &str, acts: &mut Vec<Act>) {
     let orgs = state.orgs.clone().unwrap_or_default();
-    // The ones you manage; the page shows another only when you manage none.
-    let listed = listed(state, &orgs, manages, acts);
+    let listed = listed(state, &orgs, |_| true, acts);
     let detail = state.detail.clone().filter(|d| d["org"].as_str() == state.selected.as_deref());
-    let mine = detail.as_ref().map_or(Role::Guest, role_of);
-    let org = detail.as_ref().and_then(|d| d["org"].as_str()).unwrap_or_default().to_string();
-    let people: Vec<Value> = detail.as_ref().and_then(|d| d["people"].as_array().cloned()).unwrap_or_default();
+    let Some(d) = detail else {
+        super::heading(ui, t, tr("Organization"));
+        match &state.orgs {
+            Some(list) if list.is_empty() => empty_state(ui, t, state, page, acts),
+            _ => widgets::label(ui, tr("Asking the server…"), t.text_secondary),
+        }
+        return;
+    };
+    let mine = role_of(&d);
+    let org = d["org"].as_str().unwrap_or_default().to_string();
+    let name = d["name"].as_str().unwrap_or_default().to_string();
+    let people: Vec<Value> = d["people"].as_array().cloned().unwrap_or_default();
 
-    // Header: the page and the organization on the left, the primary action on the right.
+    // Header: the organization (a switcher between yours), your role and how many people are in
+    // it on the left; the primary action on the right.
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tr("Organization")).font(semibold(18.0)).color(t.text));
-        ui.add_space(8.0);
-        org_switcher(ui, &listed, detail.as_ref().and_then(|d| d["name"].as_str()).unwrap_or_default(), acts);
-        if manages(mine) {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let resp = widgets::button(ui, tr("Invite people"), true, !waiting);
-                if resp.clicked() {
-                    page.inviting = !page.inviting;
-                    page.focus_invite = page.inviting;
-                }
-            });
+        mark(ui, &org, &name, 36.0);
+        ui.add_space(4.0);
+        org_switcher(ui, t, state, &listed, &name, page, acts);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if manages(mine) && widgets::button(ui, tr("Invite people"), true, !waiting).clicked() {
+                page.invite = Some(InviteForm { role: Role::Member, ..InviteForm::new() });
+            }
+        });
+    });
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(44.0);
+        tag(ui, t, &role_label(mine));
+        ui.label(RichText::new(crate::i18n::trn("{n} people", people.len(), &[])).font(regular(12.0)).color(t.text_secondary));
+        if !manages(mine) {
+            ui.label(RichText::new("·").font(regular(12.0)).color(t.text_tertiary));
+            ui.label(RichText::new(tr("Only its owners and admins change it.")).font(regular(12.0)).color(t.text_secondary));
         }
     });
-    ui.add_space(4.0);
-    match &detail {
-        None if state.orgs.as_ref().is_some_and(Vec::is_empty) => {
-            widgets::label(ui, tr("You aren't in an organization yet."), t.text_secondary);
-            return;
-        }
-        None => {
-            widgets::label(ui, tr("Asking the server…"), t.text_secondary);
-            return;
-        }
-        Some(d) => {
-            let count = crate::i18n::trn("{n} people", people.len(), &[]);
-            let line = trf(
-                "{org} · {people} · your role: {role}",
-                &[("org", &d["name"].as_str().unwrap_or_default()), ("people", &count), ("role", &role_label(mine))],
-            );
-            widgets::label(ui, &line, t.text_secondary);
-        }
-    }
-    ui.add_space(16.0);
-    if page.inviting && manages(mine) {
-        invite_form(ui, t, state, page, mine, &org, waiting, acts);
-        ui.add_space(16.0);
-    }
-    tabs(ui, t, page);
+    ui.add_space(18.0);
+    tabs(ui, t, page, mine);
     ui.add_space(16.0);
     match page.tab {
         OrgTab::People => people_tab(ui, t, page, &org, &people, mine, me, waiting, acts),
@@ -547,7 +755,7 @@ fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage
         OrgTab::DesignSystem => design_tab(ui, t, page, &org, waiting, acts),
         OrgTab::Frontends => frontends_tab(ui, t, page, &org, waiting, acts),
         OrgTab::Activity => activity_tab(ui, t, state, page, &org, &people, acts),
-        OrgTab::Settings => settings_tab(ui, t, page, &org, detail.as_ref(), mine, waiting, acts),
+        OrgTab::Settings => settings_tab(ui, t, page, &org, &name, mine, waiting, acts),
     }
     if waiting {
         ui.add_space(8.0);
@@ -555,62 +763,271 @@ fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage
     }
 }
 
-/// The invite form: an email address and a role, sent with one button. Escape closes it.
-#[allow(clippy::too_many_arguments)]
-fn invite_form(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage, mine: Role, org: &str, waiting: bool, acts: &mut Vec<Act>) {
-    egui::Frame::NONE.fill(t.panel).stroke(Stroke::new(1.0, t.border)).corner_radius(CornerRadius::same(8)).inner_margin(16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(tr("Invite people")).font(semibold(13.0)).color(t.text));
-        ui.add_space(4.0);
-        widgets::label(ui, tr("They join the organization the first time they sign in with that address."), t.text_secondary);
-        ui.add_space(10.0);
-        let mut send = false;
+/// An organization's mark: its initial on a rounded square in its colour.
+fn mark(ui: &mut Ui, org: &str, name: &str, size: f32) {
+    let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let fill = crate::canvas::comments::author_color(org);
+    ui.painter().rect_filled(r, CornerRadius::same((size / 4.5) as u8), fill);
+    let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, initial, semibold(size * 0.47), crate::live::text_on(fill));
+}
+
+/// No organization yet: what that means here, and the one thing to do about it (make one, or open
+/// the admin dashboard, or look again once invited).
+fn empty_state(ui: &mut Ui, t: &Tokens, state: &orgs_ui::OrgsUi, page: &mut OrgPage, acts: &mut Vec<Act>) {
+    egui::Frame::NONE.fill(t.panel).stroke(Stroke::new(1.0, t.border)).corner_radius(CornerRadius::same(10)).inner_margin(24).show(ui, |ui| {
+        ui.set_width(ui.available_width().min(560.0));
+        ui.label(RichText::new(tr("You aren't in an organization yet")).font(semibold(15.0)).color(t.text));
+        ui.add_space(6.0);
+        let say = if state.may_create() {
+            tr("Make one for your team, then invite people by email address. Its projects keep your files together, and each one says what members may do with them.")
+        } else {
+            tr("Organizations are created by your server's administrators. When one of them makes you an owner or someone invites you, the organization shows here.")
+        };
+        widgets::label(ui, say, t.text_secondary);
+        ui.add_space(14.0);
         ui.horizontal(|ui| {
-            let resp = widgets::text_input(ui, Id::unique("org_invite_email"), &mut state.invite_email, 280.0, tr("name@company.com"));
-            a11y::text(&resp, tr("Email address to invite"), &state.invite_email);
-            if page.focus_invite {
-                resp.request_focus();
-                page.focus_invite = false;
-            }
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                send = true;
-            }
-            if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                page.inviting = false;
-            }
-            let role = widgets::dropdown(ui, &role_label(state.invite_role), 120.0, None);
-            crate::right::menu_popup(&role).show(|ui| {
-                for r in Role::ALL.into_iter().filter(|r| *r != Role::Owner || mine == Role::Owner) {
-                    if crate::right::menu_item(ui, &role_label(r), "") {
-                        state.invite_role = r;
-                        ui.close();
-                    }
+            if state.may_create() {
+                if widgets::button(ui, tr("New organization…"), true, true).clicked() {
+                    page.new_org = Some((String::new(), true));
                 }
-            });
-            let email = state.invite_email.trim().to_string();
-            let ok = email.contains('@') && !waiting;
-            if widgets::button(ui, tr("Send invitation"), true, ok).clicked() {
-                send = true;
+            } else if let Some(url) = state.dashboard()
+                && widgets::button(ui, tr("Open admin dashboard"), true, true).clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             }
-            if widgets::button(ui, tr("Cancel"), false, true).clicked() {
-                page.inviting = false;
+            if widgets::button(ui, tr("Check again"), false, true).clicked() {
+                acts.push(Act::Reload);
             }
         });
-        let email = state.invite_email.trim().to_string();
-        if send && email.contains('@') && !waiting {
-            acts.push(Act::Invite(json!({"org": org, "email": email, "role": state.invite_role.id()})));
-            state.invite_email.clear();
-            page.focus_invite = true;
+    });
+}
+
+/// The switcher: the organization shown, as a menu of yours (each with your role in it), then
+/// making a new one, or where the server's administrators make them.
+fn org_switcher(ui: &mut Ui, t: &Tokens, state: &orgs_ui::OrgsUi, listed: &[&Value], shown: &str, page: &mut OrgPage, acts: &mut Vec<Act>) {
+    let galley = ui.painter().layout_no_wrap(shown.to_string(), semibold(20.0), t.text);
+    let w = (galley.size().x + 40.0).clamp(140.0, 420.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+    let label = trf("Organization: {name}", &[("name", &shown)]);
+    a11y::combo(&resp, &label, shown, a11y::menu_open(&resp));
+    let resp = resp.on_hover_text(tr("Switch organization"));
+    if resp.hovered() {
+        ui.painter().rect_filled(r, CornerRadius::same(6), t.hover);
+    }
+    let text = widgets::elide_font(ui, shown, w - 34.0, semibold(20.0));
+    ui.painter().text(pos2(r.min.x + 8.0, r.center().y), egui::Align2::LEFT_CENTER, text, semibold(20.0), t.text);
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.max.x - 14.0, r.center().y), vec2(14.0, 14.0)), Icon::Chevron, t.icon_secondary);
+    focus_ring(ui, t, r, &resp, 6);
+    crate::right::menu_popup(&resp).width(260.0).show(|ui| {
+        for o in listed {
+            let item = format!("{} · {}", o["name"].as_str().unwrap_or_default(), role_label(role_of(o)));
+            if crate::right::menu_item(ui, &item, "") {
+                if let Some(id) = o["org"].as_str() {
+                    acts.push(Act::Select(id.to_string()));
+                }
+                ui.close();
+            }
+        }
+        ui.separator();
+        if state.may_create() {
+            if crate::right::menu_item(ui, tr("New organization…"), "") {
+                page.new_org = Some((String::new(), true));
+                ui.close();
+            }
+        } else if let Some(url) = state.dashboard() {
+            if crate::right::menu_item(ui, tr("Open admin dashboard"), "") {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                ui.close();
+            }
+        } else {
+            ui.add(egui::Label::new(
+                RichText::new(tr("Organizations are created by your server's administrators.")).font(regular(11.0)).color(t.text_secondary),
+            ));
         }
     });
 }
 
+/// The windows the page opens: Invite people, New organization and removing someone.
+fn windows(ctx: &egui::Context, t: &Tokens, state: &orgs_ui::OrgsUi, page: &mut OrgPage, waiting: bool, acts: &mut Vec<Act>) {
+    let detail = state.detail.as_ref().filter(|d| d["org"].as_str() == state.selected.as_deref());
+    let mine = detail.map_or(Role::Guest, role_of);
+    let org = detail.and_then(|d| d["org"].as_str()).unwrap_or_default().to_string();
+    let org_name = detail.and_then(|d| d["name"].as_str()).unwrap_or_default().to_string();
+    if let Some(form) = page.invite.as_mut() {
+        let (mut open, mut close) = (true, false);
+        let title = trf("Invite people to {org}", &[("org", &org_name)]);
+        crate::dialogs::window(&title, ctx).open(&mut open).show(ctx, |ui| {
+            ui.set_width(480.0);
+            if invite_window(ui, t, form, mine, &org, waiting) {
+                close = true;
+            }
+        });
+        if !open || close {
+            page.invite = None;
+        }
+    }
+    if let Some((name, focus)) = page.new_org.as_mut() {
+        let (mut open, mut close) = (true, false);
+        crate::dialogs::window(tr("New organization"), ctx).open(&mut open).show(ctx, |ui| {
+            ui.set_width(380.0);
+            widgets::label(ui, tr("You become its owner. Then invite people by email address."), t.text_secondary);
+            ui.add_space(10.0);
+            ui.label(RichText::new(tr("Organization name")).font(semibold(12.0)).color(t.text));
+            ui.add_space(4.0);
+            let resp = widgets::text_input(ui, Id::unique("org_new_name"), name, 340.0, tr("Acme Design…"));
+            a11y::text(&resp, tr("Organization name"), name);
+            if std::mem::take(focus) {
+                resp.request_focus();
+            }
+            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                let clean = name.trim().to_string();
+                let make =
+                    widgets::button(ui, tr("Create organization"), true, !clean.is_empty() && !waiting).clicked() || (enter && !clean.is_empty());
+                if make && !waiting {
+                    acts.push(Act::Org("org.create", json!({"name": clean})));
+                    close = true;
+                }
+                if widgets::button(ui, tr("Cancel"), false, true).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if !open || close {
+            page.new_org = None;
+        }
+    }
+    if let Some((email, name)) = page.removing.clone() {
+        let (mut open, mut close) = (true, false);
+        crate::dialogs::window(tr("Remove from organization"), ctx).open(&mut open).show(ctx, |ui| {
+            ui.set_width(380.0);
+            let say = trf(
+                "Remove {name} from {org}? They lose access to its projects and to what is shared with it.",
+                &[("name", &name), ("org", &org_name)],
+            );
+            widgets::label(ui, &say, t.text);
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if danger_button(ui, t, &trf("Remove {name}", &[("name", &name)]), !waiting).clicked() {
+                    acts.push(Act::Org("org.remove", json!({"org": org, "email": email})));
+                    close = true;
+                }
+                let cancel = widgets::button(ui, tr("Cancel"), false, true);
+                // Focus comes into the window, on the choice that changes nothing.
+                if ui.ctx().memory(|m| m.focused().is_none()) {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
+                    close = true;
+                }
+            });
+        });
+        if !open || close {
+            page.removing = None;
+        }
+    }
+}
+
+/// A button for an action that can't be undone: the danger colour, named after what it does.
+fn danger_button(ui: &mut Ui, t: &Tokens, label: &str, enabled: bool) -> egui::Response {
+    // Text that reads on the danger colour in every theme (the contrast the avatars use).
+    let text = RichText::new(label).font(semibold(12.0)).color(if enabled { crate::live::text_on(t.danger) } else { t.text_tertiary });
+    let fill = if enabled { t.danger } else { t.field };
+    let resp = ui.add_enabled(enabled, egui::Button::new(text).fill(fill).corner_radius(CornerRadius::same(6)).min_size(vec2(0.0, widgets::FIELD_H)));
+    a11y::named_button(&resp, label);
+    resp
+}
+
+/// The Invite people window: addresses, the role with what it allows, then what became of each.
+/// True when Done was pressed.
+fn invite_window(ui: &mut Ui, t: &Tokens, form: &mut InviteForm, mine: Role, org: &str, waiting: bool) -> bool {
+    ui.label(RichText::new(tr("Email addresses")).font(semibold(12.0)).color(t.text));
+    ui.add_space(4.0);
+    let resp = ui.add(
+        egui::TextEdit::multiline(&mut form.emails)
+            .id(Id::unique("org_invite_emails"))
+            .hint_text(tr("ana@company.com, luis@partner.co…"))
+            .desired_rows(3)
+            .desired_width(f32::INFINITY),
+    );
+    a11y::text(&resp, tr("Email addresses"), &form.emails);
+    if std::mem::take(&mut form.focus) {
+        resp.request_focus();
+    }
+    let (good, bad) = addresses(&form.emails);
+    ui.add_space(4.0);
+    let hint = if !bad.is_empty() {
+        (trf("Not an email address: {words}", &[("words", &bad.join(", "))]), t.danger)
+    } else {
+        (tr("Separate several with commas or new lines.").to_string(), t.text_secondary)
+    };
+    widgets::label(ui, &hint.0, hint.1);
+    ui.add_space(12.0);
+    ui.label(RichText::new(tr("Role")).font(semibold(12.0)).color(t.text));
+    ui.add_space(4.0);
+    let roles: Vec<Role> = Role::ALL.into_iter().filter(|r| *r != Role::Owner || mine == Role::Owner).collect();
+    let labels: Vec<String> = roles.iter().map(|r| role_label(*r)).collect();
+    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let at = roles.iter().position(|r| *r == form.role).unwrap_or(0);
+    if let Some(i) = widgets::segmented_text(ui, &refs, at) {
+        form.role = roles[i];
+    }
+    ui.add_space(4.0);
+    widgets::label(ui, orgs_ui::role_blurb(form.role), t.text_secondary);
+    ui.add_space(12.0);
+    widgets::label(
+        ui,
+        tr("They join the first time they sign in with that address. People outside your company get a separate email to choose their password."),
+        t.text_secondary,
+    );
+    if !form.results.is_empty() {
+        ui.add_space(12.0);
+        for (email, result) in &form.results {
+            let (mark, text, ink) = match result {
+                None => ("…", tr("Sending…").to_string(), t.text_secondary),
+                Some(Ok(())) => ("✓", tr("Invited").to_string(), t.text),
+                Some(Err(why)) => ("✕", why.clone(), t.danger),
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(mark).font(semibold(12.0)).color(ink));
+                ui.label(RichText::new(email).font(semibold(12.0)).color(t.text));
+                ui.label(RichText::new(text).font(regular(12.0)).color(ink));
+            });
+        }
+    }
+    ui.add_space(16.0);
+    let mut done = false;
+    ui.horizontal(|ui| {
+        let busy = waiting || form.results.iter().any(|(_, r)| r.is_none());
+        let label = match good.len() {
+            0 | 1 => tr("Send invitation").to_string(),
+            n => trf("Send {n} invitations", &[("n", &n.to_string())]),
+        };
+        if widgets::button(ui, &label, true, !good.is_empty() && bad.is_empty() && !busy).clicked() {
+            form.results = good.iter().map(|e| (e.clone(), None)).collect();
+            form.emails.clear();
+            form.org = org.to_string();
+        }
+        if widgets::button(ui, tr("Done"), false, true).clicked() {
+            done = true;
+        }
+    });
+    done
+}
+
 /// The tab row: a tab list, each tab a tab node, the chosen one underlined.
-fn tabs(ui: &mut Ui, t: &Tokens, page: &mut OrgPage) {
+fn tabs(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, mine: Role) {
+    // The activity is its owners' and admins' to read; the others see the rest.
+    let shown = |tab: OrgTab| manages(mine) || tab != OrgTab::Activity;
+    if !shown(page.tab) {
+        page.tab = OrgTab::People;
+    }
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
     ui.painter().line_segment([pos2(row.min.x, row.max.y - 0.5), pos2(row.max.x, row.max.y - 0.5)], Stroke::new(1.0, t.border));
     let mut x = row.min.x;
-    for (tab, label) in OrgTab::ALL {
+    for (tab, label) in OrgTab::ALL.into_iter().filter(|(tab, _)| shown(*tab)) {
         let text = tr(label);
         let galley = ui.painter().layout_no_wrap(text.to_string(), regular(13.0), t.text);
         let r = Rect::from_min_size(pos2(x, row.min.y), vec2(galley.size().x + 24.0, row.height()));
@@ -730,8 +1147,8 @@ fn people_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, people: &[
         });
     });
     ui.add_space(12.0);
-    let at = [0.0, 0.52, 0.74, 0.95];
-    header(ui, t, &[tr("Name"), tr("Role"), tr("Added")], &at);
+    let at = [0.0, 0.44, 0.62, 0.78, 0.95];
+    header(ui, t, &[tr("Name"), tr("Role"), tr("Status"), tr("Added")], &at);
     let query = page.query.trim().to_lowercase();
     let mut count = 0;
     for p in people {
@@ -754,9 +1171,6 @@ fn people_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, people: &[
                     ui.label(RichText::new(&name).font(semibold(12.0)).color(t.text));
                     if email.eq_ignore_ascii_case(me) {
                         tag(ui, t, tr("You"));
-                    }
-                    if p["pending"] == true {
-                        tag(ui, t, tr("Pending"));
                     }
                 });
                 if name != email {
@@ -785,6 +1199,13 @@ fn people_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, people: &[
             }
         });
         cell(ui, r, xs[2], xs[3], |ui| {
+            // Invited: they haven't signed in with that address yet.
+            let (status, ink) = if p["pending"] == true { (tr("Invited"), t.warning) } else { (tr("Has signed in"), t.text_secondary) };
+            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.5, ink);
+            ui.label(RichText::new(status).font(regular(12.0)).color(t.text));
+        });
+        cell(ui, r, xs[3], xs[4], |ui| {
             let at = p["added"].as_u64().unwrap_or_default();
             ui.label(RichText::new(day(at)).font(regular(12.0)).color(t.text_secondary)).on_hover_text(date(at));
         });
@@ -799,9 +1220,9 @@ fn people_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, people: &[
             icons::paint(ui.painter(), widgets::icon_glyph_rect(more), Icon::Dots, t.icon);
             focus_ring(ui, t, more, &resp, 5);
             crate::right::menu_popup(&resp).width(220.0).show(|ui| {
-                if crate::right::menu_item(ui, tr("Remove from organization"), "") {
+                if crate::right::menu_item(ui, tr("Remove from organization…"), "") {
                     if !waiting {
-                        acts.push(Act::Org("org.remove", json!({"org": org, "email": email})));
+                        page.removing = Some((email.clone(), name.clone()));
                     }
                     ui.close();
                 }
@@ -1529,17 +1950,16 @@ fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: b
 }
 
 #[allow(clippy::too_many_arguments)]
-fn settings_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, detail: Option<&Value>, mine: Role, waiting: bool, acts: &mut Vec<Act>) {
-    let name = detail.and_then(|d| d["name"].as_str()).unwrap_or_default().to_string();
+fn settings_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, name: &str, mine: Role, waiting: bool, acts: &mut Vec<Act>) {
     if manages(mine) {
-        ui.label(RichText::new(tr("Name")).font(semibold(12.0)).color(t.text));
+        ui.label(RichText::new(tr("Organization name")).font(semibold(12.0)).color(t.text));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let text = page.rename.get_or_insert_with(|| name.clone());
+            let text = page.rename.get_or_insert_with(|| name.to_string());
             let resp = widgets::text_input(ui, Id::unique("org_rename"), text, 280.0, tr("Organization name"));
             a11y::text(&resp, tr("Organization name"), text);
             let new = text.trim().to_string();
-            if widgets::button(ui, tr("Save"), false, !new.is_empty() && new != name && !waiting).clicked() {
+            if widgets::button(ui, tr("Save name"), false, !new.is_empty() && new != name && !waiting).clicked() {
                 acts.push(Act::Org("org.rename", json!({"org": org, "name": new})));
                 page.rename = None;
             }
@@ -1547,38 +1967,64 @@ fn settings_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, detail: 
         ui.add_space(28.0);
     }
     // Leaving and deleting, apart from everything else.
+    ui.label(RichText::new(tr("Danger zone")).font(semibold(12.0)).color(t.danger));
+    ui.add_space(8.0);
     egui::Frame::NONE.stroke(Stroke::new(1.0, t.danger)).corner_radius(CornerRadius::same(8)).inner_margin(16).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(tr("Leave or delete")).font(semibold(12.0)).color(t.danger));
-        ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if widgets::button(ui, tr("Leave organization"), false, !waiting).clicked() {
-                acts.push(Act::Org("org.leave", json!({"org": org})));
-            }
-            widgets::label(ui, tr("You lose access to its projects and to what is shared with it."), t.text_secondary);
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 200.0).max(200.0));
+                ui.label(RichText::new(tr("Leave organization")).font(semibold(12.0)).color(t.text));
+                widgets::label(ui, tr("You lose access to its projects and to what is shared with it. Someone must invite you again to come back."), t.text_secondary);
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, tr("Leave organization"), false, !waiting).clicked() {
+                    acts.push(Act::Org("org.leave", json!({"org": org})));
+                }
+            });
         });
-        if mine == Role::Owner {
-            ui.add_space(10.0);
-            if page.confirm_delete {
-                widgets::label(ui, &trf("Delete {name}, its projects and groups? This can't be undone.", &[("name", &name)]), t.danger);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if widgets::button(ui, tr("Delete organization"), true, !waiting).clicked() {
-                        acts.push(Act::Org("org.delete", json!({"org": org})));
-                        page.confirm_delete = false;
-                    }
-                    if widgets::button(ui, tr("Cancel"), false, true).clicked() {
-                        page.confirm_delete = false;
-                    }
-                });
-            } else {
-                ui.horizontal(|ui| {
-                    if widgets::button(ui, tr("Delete organization…"), false, !waiting).clicked() {
-                        page.confirm_delete = true;
-                    }
-                    widgets::label(ui, tr("Only owners can delete it."), t.text_secondary);
-                });
-            }
+        if mine != Role::Owner {
+            return;
+        }
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 200.0).max(200.0));
+                ui.label(RichText::new(tr("Delete organization")).font(semibold(12.0)).color(t.text));
+                widgets::label(ui, tr("Deletes its projects, groups and invitations for everyone. Files in its projects go back to their owners. This can't be undone."), t.text_secondary);
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !page.confirm_delete && danger_button(ui, t, tr("Delete organization…"), !waiting).clicked() {
+                    page.confirm_delete = true;
+                    page.focus_delete = true;
+                    page.delete_typed.clear();
+                }
+            });
+        });
+        if page.confirm_delete {
+            ui.add_space(12.0);
+            let ask = trf("Type {name} to confirm.", &[("name", &name)]);
+            widgets::label(ui, &ask, t.text);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let resp = widgets::text_input(ui, Id::unique("org_delete_name"), &mut page.delete_typed, 260.0, name);
+                a11y::text(&resp, &ask, &page.delete_typed);
+                if std::mem::take(&mut page.focus_delete) {
+                    resp.request_focus();
+                }
+                let matches = page.delete_typed.trim() == name.trim();
+                if danger_button(ui, t, &trf("Delete {name}", &[("name", &name)]), matches && !waiting).clicked() {
+                    acts.push(Act::Org("org.delete", json!({"org": org})));
+                    page.confirm_delete = false;
+                    page.delete_typed.clear();
+                }
+                if widgets::button(ui, tr("Cancel"), false, true).clicked() {
+                    page.confirm_delete = false;
+                    page.delete_typed.clear();
+                }
+            });
         }
     });
 }

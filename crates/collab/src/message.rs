@@ -646,6 +646,9 @@ pub enum Admin {
     /// Remove an organization's frontend `frontend` (its id; owners and admins):
     /// [`AdminReply::Frontends`].
     DeleteFrontend { org: String, frontend: String },
+    /// Who may make organizations here, for the one asking ([`AdminReply::OrgPolicy`]). A server
+    /// older than this request doesn't answer it; the app then offers making one as before.
+    OrgPolicy,
 }
 
 /// Something done in an organization ([`Admin::Audit`]).
@@ -1031,6 +1034,13 @@ pub enum AdminReply {
     /// An organization's frontends (the answer to [`Admin::Frontends`], [`Admin::SaveFrontend`]
     /// and [`Admin::DeleteFrontend`]).
     Frontends(Box<OrgFrontends>),
+    /// The answer to [`Admin::OrgPolicy`]: whether the one asking may make an organization in the
+    /// app (`create`; false when the server's administrators make them), and, for one of those
+    /// administrators, the address of the server's admin dashboard (`dashboard`; empty otherwise).
+    OrgPolicy {
+        create: bool,
+        dashboard: String,
+    },
 }
 
 /// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).

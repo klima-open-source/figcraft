@@ -32,8 +32,8 @@ pub(crate) use export::{fig_exported, file_saved};
 use menu_input::menu_input_dialog;
 pub use menu_input::{MenuInput, SIMPLIFY_DEFAULT, simplify_tolerance};
 pub use orgs_ui::OrgsUi;
+use orgs_ui::share_dialog;
 pub(crate) use orgs_ui::start as orgs_start;
-use orgs_ui::{open_orgs, orgs_dialog};
 pub mod branch_ui;
 pub mod credits;
 pub mod import_report;
@@ -214,7 +214,7 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
     let u = &mut app.ui;
     if u.menu_input.take().is_some()
         || u.color_profile.take().is_some()
-        || u.orgs.take_if(|o| o.window).is_some()
+        || crate::home::org_admin::close_window(u)
         || u.find.take().is_some()
         || u.batch_rename.take().is_some()
         || u.import_report.take().is_some()
@@ -236,7 +236,7 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
 /// Whether one of the dialogs Escape closes ([`keys`]) is open.
 pub(crate) fn open(u: &crate::UiState) -> bool {
     u.color_profile.is_some()
-        || u.orgs.as_ref().is_some_and(|o| o.window)
+        || crate::home::org_admin::window_open(u)
         || u.menu_input.is_some()
         || u.find.is_some()
         || u.batch_rename.is_some()
@@ -487,7 +487,7 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
         export_dialog(app, ctx);
     }
     color_profile_dialog(app, ctx);
-    orgs_dialog(app, ctx);
+    share_dialog(app, ctx);
     sign_in::dialog(app, ctx);
     crate::plugins_ui::show(app, ctx);
     crate::live::join_dialog(app, ctx);
@@ -666,7 +666,7 @@ fn account_row(app: &mut FigApp, ui: &mut egui::Ui, server: &str) {
                 crate::widgets::label(ui, &trf("Signed in as {who}", &[("who", &who)]), t.text);
                 if crate::widgets::button(ui, tr("Organizations…"), false, true).clicked() {
                     let ctx = ui.ctx().clone();
-                    open_orgs(app, &ctx, server);
+                    crate::home::org_admin::go_to(app, &ctx);
                 }
                 if crate::widgets::button(ui, tr("Sign out"), false, true).clicked() {
                     let ctx = ui.ctx().clone();

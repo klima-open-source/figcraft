@@ -635,6 +635,8 @@ impl Config {
             max_files: self.max_files,
             max_file_bytes: mib(self.file_mb()),
             superadmins: self.superadmin_emails(),
+            // `check` refused a bad dashboard before the store is made.
+            dashboard: self.dashboard().ok().flatten().map(|(_, url)| url).unwrap_or_default(),
             max_links: self.max_links,
             compact_after: self.compact_after,
             compact_bytes: mib(self.compact_mb),

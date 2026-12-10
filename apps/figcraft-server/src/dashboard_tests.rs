@@ -62,6 +62,16 @@ fn only_administrators_make_organizations_once_there_are_some() {
     }
     let mut root = signed_in(server.addr(), &token("root", json!({})));
     assert!(matches!(ask(&mut root, Admin::CreateOrg { name: "Ours".into() }), AdminReply::Org(_)), "an administrator still may");
+    // The app asks first, so it offers what the server allows.
+    let may = |raw: &mut _| match ask(raw, Admin::OrgPolicy) {
+        AdminReply::OrgPolicy { create, .. } => create,
+        other => panic!("{other:?}"),
+    };
+    assert!(!may(&mut ada) && may(&mut root), "the app tells ada the administrators make them");
+    let dir = TempDir::new("superadmin-none");
+    let open = crate::start_with_mail(&config(dir.path()), Some(verifier()), None).unwrap();
+    let mut bob = signed_in(open.addr(), &token("bob", json!({})));
+    assert!(may(&mut bob), "with no administrators, anyone may");
 }
 
 fn dashboard(server: &crate::Running, dir: &TempDir) -> Dashboard {

@@ -145,6 +145,9 @@ pub struct StoreConfig {
     pub min_free_bytes: u64,
     /// The server's administrators' email addresses, in lower case (`superadmins`).
     pub superadmins: Vec<String>,
+    /// The admin dashboard's public address (`admin_url`, ending in `/`), when it is on: told to
+    /// the administrators who ask the app who makes organizations ([`Admin::OrgPolicy`]).
+    pub dashboard: String,
 }
 
 /// Hosting for the public (see the server's settings).

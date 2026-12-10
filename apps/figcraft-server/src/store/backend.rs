@@ -316,7 +316,8 @@ impl Backend for Store {
             | Admin::SetOrgDesignSystem { .. }
             | Admin::Frontends { .. }
             | Admin::SaveFrontend { .. }
-            | Admin::DeleteFrontend { .. } => failed("organizations are their members': sign in to manage one".into()),
+            | Admin::DeleteFrontend { .. }
+            | Admin::OrgPolicy => failed("organizations are their members': sign in to manage one".into()),
             // The hub removes people itself (it knows who is connected); it never asks the store.
             Admin::RemovePeer { .. } => failed("removing someone from a file is done by the server's hub".into()),
             Admin::Remove { file } => {
