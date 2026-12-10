@@ -331,3 +331,69 @@ fn a_file_of_an_organization_offers_its_skills() {
     ex(&mut a, "file.new", json!({}));
     assert!(a.execute("org.skillBook", &json!({})).is_err());
 }
+
+/// An organization's design system from a Kligma file, end to end: its owner uploads the file
+/// into a project (its components published as its library, and it the official one), links the
+/// documentation and writes the guidelines; a new file of the project follows it, agents read all
+/// of it (`org.standards`), and a raw colour off the brand palette is a finding.
+#[test]
+fn a_kligma_file_becomes_the_organizations_standards() {
+    let (issuer, idp) = provider();
+    let dir = TempDir::new("org-standards-app");
+    let server = crate::start_with(&config(dir.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = Session::new();
+    a.live.install(Box::new(NetLink::new(Arc::new(|| {})).with_guest_config(quick).with_browser(browser(idp))));
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let project =
+        ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Sistema", "access": "edit"}))["projects"][0]["project"].clone();
+
+    // A file with nothing to publish goes into the project but isn't made official.
+    let blank = dir.path().join("blank.figcraft");
+    let mut empty = figcraft_doc::Document::new("Blank");
+    empty.repair();
+    std::fs::write(&blank, figcraft_format::save_bytes(&empty, None).unwrap()).unwrap();
+    let up = ex(&mut a, "org.uploadDesignSystem", json!({"server": url, "org": org, "project": project, "path": blank.to_string_lossy()}));
+    assert_eq!(up["official"], false, "{up}");
+
+    // A kit with a Button component becomes the official library.
+    let f = ex(&mut a, "frame.create", json!({"x": 0, "y": 0, "width": 100, "height": 40, "name": "Button"}));
+    ex(&mut a, "component.create", json!({"ids": [f["id"]]}));
+    let kit = dir.path().join("kit.figcraft");
+    std::fs::write(&kit, figcraft_format::save_bytes(a.doc().unwrap(), None).unwrap()).unwrap();
+    let up = ex(&mut a, "org.uploadDesignSystem", json!({"server": url, "org": org, "project": project, "path": kit.to_string_lossy()}));
+    assert_eq!(up["official"], true, "{up}");
+    assert!(up["library"]["components"].as_u64() >= Some(1), "{up}");
+    assert!(
+        a.execute("org.setDesignSystem", &json!({"server": url, "org": org, "docsUrl": "http://plain.example.test"})).is_err(),
+        "documentation is https"
+    );
+    let review = json!({"preset": "recommended", "brand": ["#8B5CF6"], "radii": [8]});
+    let set = json!({"server": url, "org": org, "docsUrl": "https://design.example.test/kit", "docsLabel": "Kit", "guidelines": "Buttons say what they do.", "review": review});
+    ex(&mut a, "org.setDesignSystem", set);
+
+    // A new file of the project follows it, and agents read all of it.
+    ex(&mut a, "project.newFile", json!({"server": url, "org": org, "project": project, "name": "Pantalla"}));
+    pump(&mut [&mut a], "the new file following the design system", |s| {
+        s[0].doc().is_ok_and(|d| d.name == "Pantalla" && !d.libraries.enabled.is_empty())
+    });
+    let st = ex(&mut a, "org.standards", json!({}));
+    assert_eq!(st["docs"]["url"], "https://design.example.test/kit", "{st}");
+    assert_eq!(st["library"]["enabled"], true, "{st}");
+    assert!(st["library"]["components"].as_array().is_some_and(|c| c.iter().any(|x| x["name"] == "Button")), "{st}");
+    let text = st["text"].as_str().unwrap();
+    assert!(text.contains("Buttons say what they do.") && text.contains("#8B5CF6"), "{text}");
+
+    // A raw red is off the palette; the brand colour isn't.
+    let red = ex(&mut a, "node.create", json!({"type": "rectangle", "x": 0, "y": 0, "width": 40, "height": 40, "props": {"fill": "#FF0000"}}));
+    let violet = ex(&mut a, "node.create", json!({"type": "rectangle", "x": 60, "y": 0, "width": 40, "height": 40, "props": {"fill": "#8B5CF6"}}));
+    let palette = |s: &mut Session, id: &Value| {
+        ex(s, "org.check", json!({"ids": [id]}))["findings"].as_array().is_some_and(|f| f.iter().any(|x| x["rule"] == "org.palette"))
+    };
+    assert!(palette(&mut a, &red["id"]) && !palette(&mut a, &violet["id"]));
+
+    // A file of no organization: no standards.
+    ex(&mut a, "file.new", json!({}));
+    assert!(ex(&mut a, "org.standards", json!({}))["org"].is_null());
+}

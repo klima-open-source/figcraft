@@ -414,10 +414,25 @@ at the company.
 ### Design system
 
 An organization keeps a design system: its **official library** (a file of one of its projects
-with a [team library](#team-libraries) published under it) and the **review rules** its files
+with a [team library](#team-libraries) published under it), the **review rules** its files
 follow (the settings `design.configure` keeps: strictness, spacing grid, corner radii, brand
-colours, rules turned off). Its owners and admins set it (`org.setDesignSystem`; Home ▸
-Organization ▸ **Design system**); its members read it (`org.designSystem`).
+colours, rules turned off), a link to its **documentation** (an `https://` address) and written
+**guidelines** for what the rules can't say (tone, layout principles; Markdown, 4,000
+characters). Its owners and admins set it (`org.setDesignSystem`; Home ▸ Organization ▸ **Design
+system**); its members read it (`org.designSystem`).
+
+- **From a Kligma file.** **Upload Kligma file…** (`org.uploadDesignSystem {org, project, path}`)
+  puts a `.figcraft` file from disk into one of the organization's projects, publishes its
+  components, styles and variables as its team library, and makes it the official library. A file
+  with nothing to publish stays in the project and isn't made official; the app says so.
+- **Agents always follow it.** In a file opened from the organization's projects, agents get the
+  design system with the design (`design_context`'s `standards`, the `figcraft://design-system`
+  resource, every MCP prompt and the in-app agent's context): documentation, guidelines, the
+  official library's components, styles and variables, and the review rules (`org.standards`).
+  After each change (`create_node`, `set_properties`, `batch`) the tool result carries the changed
+  layers' `standards` findings: raw colours off the brand palette, corner radii off the scale and
+  text with no text style (`org.check`), and the review's own findings (`design.audit`). Nothing is
+  blocked: the findings tell the agent what to fix.
 
 - **Applied by the app.** A file opened from one of the organization's projects
   (`project.open` with `org`; Home ▸ Projects, the Organizations window) turns the library on

@@ -157,6 +157,8 @@ pub struct OrgPage {
     design_for: Option<String>,
     pub(crate) design: Option<Value>,
     pub(crate) design_form: DesignForm,
+    /// The project a Kligma file uploaded as the design system goes into.
+    pub(crate) design_project: Option<String>,
     /// Skills: the organization asked about, its answer (`org.skills`) and the skill being read
     /// (`org.skill`).
     skills_for: Option<String>,
@@ -191,6 +193,10 @@ pub struct DesignForm {
     /// Comma-separated radii in pixels, and brand colours as `#RRGGBB`.
     pub radii: String,
     pub brand: String,
+    /// Where its documentation is, its label, and the written guidelines.
+    pub docs_url: String,
+    pub docs_label: String,
+    pub guidelines: String,
 }
 
 impl DesignForm {
@@ -211,6 +217,9 @@ impl DesignForm {
             grid: review["grid"].as_f64().map(|g| g.to_string()).unwrap_or_default(),
             radii: join(&review["radii"]),
             brand: join(&review["brand"]),
+            docs_url: design["docs"]["url"].as_str().unwrap_or_default().to_string(),
+            docs_label: design["docs"]["label"].as_str().unwrap_or_default().to_string(),
+            guidelines: design["guidelines"].as_str().unwrap_or_default().to_string(),
         }
     }
 
@@ -260,6 +269,8 @@ enum Act {
     Skills(&'static str, Value),
     /// Pick a `.skill` file and upload it to the organization.
     UploadSkill(String),
+    /// Pick a Kligma file and make it the organization's design system, in a project (org, project).
+    UploadDesign(String, String),
 }
 
 /// Row heights and the widest the page grows.
@@ -365,6 +376,28 @@ fn apply(app: &mut FigApp, ctx: &egui::Context, server: &str, acts: Vec<Act>) {
                         }
                     }),
                 );
+            }
+            Act::UploadDesign(org, project) => {
+                let server = server.to_string();
+                app.pick_open(tr("Upload a Kligma file as the design system"), &["figcraft"], move |app, path| {
+                    let params = json!({"org": org, "project": project, "server": server, "path": path.to_string_lossy()});
+                    if let Some(v) = app.run("org.uploadDesignSystem", params) {
+                        let name = v["name"].as_str().unwrap_or_default().to_string();
+                        if v["official"].as_bool().unwrap_or(false) {
+                            let page = &mut app.ui.home_view.org_page;
+                            if let Some(d) = v.get("designSystem").filter(|d| page.design_for.as_deref() == d["org"].as_str()) {
+                                page.design_form = DesignForm::from(d);
+                                page.design = Some(d.clone());
+                            }
+                            app.toast(trf("{name} is the official library now", &[("name", &name)]));
+                        } else {
+                            app.toast(trf(
+                                "{name} is in the project, but has no components, styles or variables to be the official library",
+                                &[("name", &name)],
+                            ));
+                        }
+                    }
+                });
             }
             Act::UploadSkill(org) => {
                 let server = server.to_string();
@@ -546,7 +579,7 @@ fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage
     match page.tab {
         OrgTab::People => people_tab(ui, t, page, &org, &people, mine, me, waiting, acts),
         OrgTab::Groups => groups_tab(ui, t, state, &org, &people, mine, waiting, acts),
-        OrgTab::DesignSystem => design_tab(ui, t, page, &org, waiting, acts),
+        OrgTab::DesignSystem => design_tab(ui, t, page, state.projects.as_deref().unwrap_or_default(), &org, waiting, acts),
         OrgTab::Skills => skills_tab(ui, t, page, &org, waiting, acts),
         OrgTab::Activity => activity_tab(ui, t, state, page, &org, &people, acts),
         OrgTab::Settings => settings_tab(ui, t, page, &org, detail.as_ref(), mine, waiting, acts),
@@ -1382,7 +1415,7 @@ const PRESETS: [(&str, &str); 3] =
 /// The Design system tab: the official library and the review rules the organization's files
 /// follow. Owners and admins change them; files opened from the organization's projects turn the
 /// library on and take the rules when they have none of their own.
-fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: bool, acts: &mut Vec<Act>) {
+fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, projects: &[Value], org: &str, waiting: bool, acts: &mut Vec<Act>) {
     if page.design_for.as_deref() != Some(org) {
         page.design_for = Some(org.to_string());
         page.design = None;
@@ -1439,8 +1472,55 @@ fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: b
                 t.text_secondary,
             );
         }
+        ui.add_space(8.0);
+        design_upload(ui, t, page, projects, org, waiting, acts);
     } else {
         widgets::label(ui, &shown, t.text);
+    }
+    ui.add_space(20.0);
+
+    // Where it is documented, and what the rules can't say.
+    ui.label(RichText::new(tr("Documentation and guidelines")).font(semibold(12.0)).color(t.text));
+    ui.add_space(6.0);
+    if editable {
+        let fields: [(&str, &str, &str, &mut String); 2] = [
+            ("org_design_docs_url", tr_noop("Documentation (https:// address)"), "https://…", &mut page.design_form.docs_url),
+            ("org_design_docs_label", tr_noop("Its name"), "", &mut page.design_form.docs_label),
+        ];
+        for (id, label, hint, text) in fields {
+            ui.horizontal(|ui| {
+                ui.add_sized([240.0, 24.0], egui::Label::new(RichText::new(tr(label)).font(regular(12.0)).color(t.text_secondary)));
+                let resp = widgets::text_input(ui, Id::unique(id), text, 280.0, hint);
+                a11y::text(&resp, tr(label), text);
+            });
+            ui.add_space(6.0);
+        }
+        ui.label(
+            RichText::new(tr("Guidelines agents follow (Markdown): tone, layout principles, what the rules can't say"))
+                .font(regular(12.0))
+                .color(t.text_secondary),
+        );
+        ui.add_space(4.0);
+        let resp = ui.add(
+            egui::TextEdit::multiline(&mut page.design_form.guidelines)
+                .id(Id::unique("org_design_guidelines"))
+                .desired_rows(5)
+                .desired_width(f32::INFINITY)
+                .char_limit(figcraft_engine::org_design::MAX_ORG_GUIDELINES),
+        );
+        a11y::text(&resp, tr("Guidelines"), &page.design_form.guidelines);
+    } else {
+        let url = page.design_form.docs_url.clone();
+        if url.is_empty() {
+            widgets::label(ui, tr("No documentation linked."), t.text_secondary);
+        } else {
+            let label = if page.design_form.docs_label.is_empty() { url.clone() } else { page.design_form.docs_label.clone() };
+            ui.hyperlink_to(label, url);
+        }
+        if !page.design_form.guidelines.is_empty() {
+            ui.add_space(4.0);
+            widgets::label(ui, &page.design_form.guidelines, t.text);
+        }
     }
     ui.add_space(20.0);
 
@@ -1499,7 +1579,11 @@ fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: b
             if widgets::button(ui, tr("Save"), true, changed && review.is_ok() && !waiting).clicked()
                 && let Ok(review) = &review
             {
-                acts.push(Act::Design("org.setDesignSystem", json!({"org": org, "library": page.design_form.library, "review": review})));
+                let f = &page.design_form;
+                acts.push(Act::Design(
+                    "org.setDesignSystem",
+                    json!({"org": org, "library": f.library, "review": review, "docsUrl": f.docs_url, "docsLabel": f.docs_label, "guidelines": f.guidelines}),
+                ));
             }
             if let Err(why) = review {
                 widgets::label(ui, &why, t.danger);
@@ -1509,6 +1593,39 @@ fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: b
             acts.push(Act::Design("org.applyDesignSystem", json!({"org": org})));
         }
     });
+}
+
+/// Upload a Kligma file as the design system: the project it goes into, then the file.
+fn design_upload(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, projects: &[Value], org: &str, waiting: bool, acts: &mut Vec<Act>) {
+    let named: Vec<(String, String)> =
+        projects.iter().filter_map(|p| Some((p["project"].as_str()?.to_string(), p["name"].as_str().unwrap_or_default().to_string()))).collect();
+    if named.is_empty() {
+        widgets::label(ui, tr("Make a project first to upload a Kligma file as the design system."), t.text_secondary);
+        return;
+    }
+    if page.design_project.as_ref().is_none_or(|p| !named.iter().any(|(id, _)| id == p)) {
+        page.design_project = named.first().map(|(id, _)| id.clone());
+    }
+    let project = page.design_project.clone().unwrap_or_default();
+    let shown = named.iter().find(|(id, _)| *id == project).map(|(_, n)| n.clone()).unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(tr("Or upload a Kligma file into")).font(regular(12.0)).color(t.text_secondary));
+        let resp = widgets::dropdown(ui, &shown, 180.0, None);
+        a11y::combo(&resp, tr("Project for the design system file"), &shown, a11y::menu_open(&resp));
+        crate::right::menu_popup(&resp).show(|ui| {
+            for (id, name) in &named {
+                if crate::right::menu_item(ui, name, "") {
+                    page.design_project = Some(id.clone());
+                    ui.close();
+                }
+            }
+        });
+        if widgets::button(ui, tr("Upload Kligma file…"), false, !waiting).clicked() {
+            acts.push(Act::UploadDesign(org.to_string(), project.clone()));
+        }
+    });
+    ui.add_space(4.0);
+    widgets::label(ui, tr("Its components, styles and variables are published as its library, and it becomes the official one."), t.text_secondary);
 }
 
 #[allow(clippy::too_many_arguments)]

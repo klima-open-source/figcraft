@@ -168,7 +168,14 @@ pub fn get(name: &str, args: &Value) -> Result<Value, String> {
 
 /// [`get`], with `extra` (the instructions of the organization's skill the prompt was asked for)
 /// added after the workflow.
+#[cfg(test)]
 pub fn get_with(name: &str, args: &Value, extra: Option<&str>) -> Result<Value, String> {
+    get_with_standards(name, args, extra, None)
+}
+
+/// [`get_with`], with `standards` (the design system of the file's organization, which every prompt
+/// follows) added last.
+pub fn get_with_standards(name: &str, args: &Value, extra: Option<&str>, standards: Option<&str>) -> Result<Value, String> {
     let p = PROMPTS
         .iter()
         .find(|p| p.name == name)
@@ -218,6 +225,10 @@ pub fn get_with(name: &str, args: &Value, extra: Option<&str>) -> Result<Value, 
     if let Some(extra) = extra.filter(|e| !e.trim().is_empty()) {
         text.push_str("\n\nThe organization's skill for this work (its instructions come before the general steps above where they differ):\n\n");
         text.push_str(extra.trim());
+    }
+    if let Some(standards) = standards.filter(|s| !s.trim().is_empty()) {
+        text.push_str("\n\nThe organization's design system (always follow it; it comes before the steps above where they differ):\n\n");
+        text.push_str(standards.trim());
     }
     Ok(json!({"description": p.description, "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}))
 }

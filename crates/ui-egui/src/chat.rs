@@ -3398,10 +3398,19 @@ pub(crate) fn design_system(app: &mut FigApp) -> Option<String> {
         }
         Err(_) => Vec::new(),
     };
-    if styles.is_none() && variables.is_none() && components.is_empty() {
+    // A file of an organization: its design system, always (the server's answer is kept a minute).
+    let standards =
+        app.session.execute("org.standards", &json!({})).ok().map(|v| figcraft_engine::org_design::standards_text(&v)).filter(|t| !t.is_empty());
+    if styles.is_none() && variables.is_none() && components.is_empty() && standards.is_none() {
         return None;
     }
-    let mut text = String::from(
+    let mut text = String::new();
+    if let Some(st) = &standards {
+        text.push('[');
+        text.push_str(&figcraft_agent::neutral::clip(st, 16_000));
+        text.push_str("]\n");
+    }
+    text.push_str(
         "[The file's design system. Build with it: colours as {$var: name} or fillStyle/strokeStyle, text with textStyle, \
 shadows with effectStyle, existing components with instance.create. Add a raw value only when nothing fits, and say so.]",
     );

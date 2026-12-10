@@ -30,6 +30,7 @@ impl Session {
             message: None,
             org_design_pending: Vec::new(),
             doc_orgs: std::collections::HashMap::new(),
+            org_designs: std::collections::HashMap::new(),
             libraries: library::Cache::default(),
             plugins: plugins::Runtime::default(),
             live: live::Lives::default(),

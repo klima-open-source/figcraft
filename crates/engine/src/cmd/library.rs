@@ -388,6 +388,22 @@ fn published_json(sel: &Selection, lib: &PublishedLibrary) -> Value {
     })
 }
 
+/// Publish every asset `doc` can offer as the library kept on the server under the share link
+/// `link` (an edit link): what was published, or `None` when `doc` has no components, styles or
+/// variables to offer.
+pub(crate) fn publish_doc_to_server(s: &mut Session, cmd: &str, doc: &Document, link: &str) -> Result<Option<Value>> {
+    let (sel, description) = publish_args(cmd, doc, &json!({}), None)?;
+    if sel.components.is_empty() && sel.styles.is_empty() && sel.collections.is_empty() {
+        return Ok(None);
+    }
+    let seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+    let lib = publish(doc, None, &sel, description, seed)?;
+    match s.library_exchange(link, LibraryReq::Publish { archive: archive(&lib)? })? {
+        (LibraryReply::Published { .. }, _) => Ok(Some(published_json(&sel, &lib))),
+        (other, _) => Err(unexpected(&other)),
+    }
+}
+
 fn publish_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.doc()?;
     let prev = doc.published.clone();
