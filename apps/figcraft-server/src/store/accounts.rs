@@ -9,6 +9,7 @@ use figcraft_collab_net::hub::{Handled, OpenFile};
 use super::{IpAddr, Store, now};
 use crate::abuse::Action;
 use crate::accounts::Verifier;
+use crate::mail::Notice;
 
 /// What an account connection is told on a server without accounts.
 pub const NO_ACCOUNTS: &str = "this server doesn't take accounts (its operator can turn them on with accounts_issuer)";
@@ -17,6 +18,34 @@ impl Store {
     /// Check sign-ins with `verifier`: the server takes accounts from now on.
     pub fn set_accounts(&mut self, verifier: Verifier) {
         self.accounts = Some(verifier);
+    }
+
+    /// Mail people invited to an organization or shared a file with, through `mailer`.
+    pub fn set_mailer(&mut self, mailer: crate::mail::Mailer) {
+        self.mailer = Some(mailer);
+    }
+
+    /// The mail `req` would send if it succeeds, and to whom: an invitation, or a file shared with
+    /// someone it wasn't shared with (a changed access mails nobody), never to `me`.
+    fn mail_for(&self, me: &Account, req: &Admin) -> Option<(String, Notice)> {
+        self.mailer.as_ref()?;
+        let (email, notice) = match req {
+            Admin::Invite { org, email, role } => {
+                let o = self.orgs.iter().find(|o| &o.id == org)?;
+                (email, Notice::Invite { org: o.name.clone(), role: *role })
+            }
+            Admin::ShareWith { file, email, access: Some(access) } => {
+                let meta = &self.files.get(file)?.meta;
+                let to = email.trim().to_lowercase();
+                if meta.people.iter().any(|g| g.group.is_none() && g.email == to) {
+                    return None;
+                }
+                (email, Notice::Share { file: meta.name.clone(), access: *access })
+            }
+            _ => return None,
+        };
+        let to = email.trim().to_lowercase();
+        (to != me.email.to_lowercase()).then_some((to, notice))
     }
 
     /// An account connection with `token` (empty: it only asks where people sign in).
@@ -56,7 +85,16 @@ impl Store {
     pub(super) fn as_account(&mut self, ip: IpAddr, me: &Account, req: Admin, open: &dyn Fn(&str) -> Option<OpenFile>) -> Handled {
         // What it changes, worked out before (a file moved out still counts where it was).
         let what = self.before_change(&req);
+        let mail = self.mail_for(me, &req);
         let handled = self.as_account_inner(ip, me, req, open);
+        if let Some((to, notice)) = mail
+            && !matches!(handled.reply, AdminReply::Failed { .. })
+        {
+            let now = self.clock();
+            if let Some(m) = self.mailer.as_mut() {
+                m.notify(me, &to, &notice, now);
+            }
+        }
         if let Some(mut w) = what
             && !matches!(handled.reply, AdminReply::Failed { .. })
         {

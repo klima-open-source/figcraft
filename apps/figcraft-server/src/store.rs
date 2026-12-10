@@ -431,6 +431,8 @@ pub struct Store {
     free: Option<(Instant, Option<u64>)>,
     /// Checks sign-ins, when the server takes accounts.
     accounts: Option<crate::accounts::Verifier>,
+    /// Mails people invited or shared a file with, when the operator gave a mail server.
+    mailer: Option<crate::mail::Mailer>,
     /// The organizations (`orgs.json`).
     orgs: Vec<orgs::Org>,
     _lock: File,
@@ -568,6 +570,7 @@ impl Store {
             cut_short: Vec::new(),
             free: None,
             accounts: None,
+            mailer: None,
             orgs: Vec::new(),
             _lock: lock,
         };

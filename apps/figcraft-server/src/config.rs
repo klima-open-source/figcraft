@@ -93,6 +93,34 @@ pub struct Config {
     pub accounts_resource: String,
     /// A scope the tokens must carry (empty: any token for the resource).
     pub accounts_scope: String,
+    /// Mails to people invited to an organization or shared a file with: the SMTP server
+    /// (`smtps://smtp.example.com:465`, or `smtp://smtp.example.com:587?tls=required`). Empty (the
+    /// default): no mails.
+    pub mail_smtp: String,
+    /// The SMTP server's user and password (the password best from `FIGCRAFT_SERVER_MAIL_PASSWORD`).
+    pub mail_user: String,
+    pub mail_password: Secret,
+    /// The sender: `Kligma <kligma@example.com>`.
+    pub mail_from: String,
+    /// Where people get the app, at the end of every mail (empty: not said).
+    pub mail_app_url: String,
+    /// The mails' wording, when not the English default ([`crate::mail::INVITE_SUBJECT`] …); `\n`
+    /// starts a new line.
+    pub mail_invite_subject: String,
+    pub mail_invite_body: String,
+    pub mail_share_subject: String,
+    pub mail_share_body: String,
+}
+
+/// A setting that is never shown (`{:?}` prints it hidden).
+#[derive(Clone, Default, PartialEq, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() { "\"\"" } else { "\"(hidden)\"" })
+    }
 }
 
 impl Default for Config {
@@ -130,6 +158,15 @@ impl Default for Config {
             accounts_issuer: String::new(),
             accounts_resource: String::new(),
             accounts_scope: String::new(),
+            mail_smtp: String::new(),
+            mail_user: String::new(),
+            mail_password: Secret::default(),
+            mail_from: String::new(),
+            mail_app_url: String::new(),
+            mail_invite_subject: String::new(),
+            mail_invite_body: String::new(),
+            mail_share_subject: String::new(),
+            mail_share_body: String::new(),
         }
     }
 }
@@ -188,6 +225,15 @@ impl Config {
             accounts_issuer,
             accounts_resource,
             accounts_scope,
+            mail_smtp,
+            mail_user,
+            mail_password,
+            mail_from,
+            mail_app_url,
+            mail_invite_subject,
+            mail_invite_body,
+            mail_share_subject,
+            mail_share_body,
         );
         Ok(())
     }
@@ -232,6 +278,9 @@ impl Config {
                 self.people(),
                 self.people()
             ));
+        }
+        if !self.mail_smtp.trim().is_empty() && self.accounts_issuer.trim().is_empty() {
+            out.push("mail_smtp is set without accounts (accounts_issuer): only people signed in invite or share, so no mails are sent".into());
         }
         if !self.open_publish {
             return out;
@@ -304,6 +353,41 @@ impl Config {
         Ok(Some(crate::accounts::AccountsConfig { issuer: issuer.to_string(), resource: resource.to_string(), scope: scope.to_string() }))
     }
 
+    /// The mails' settings, when the server sends mails.
+    pub fn mail(&self) -> Result<Option<crate::mail::MailConfig>, String> {
+        use crate::mail;
+        let smtp = self.mail_smtp.trim();
+        if smtp.is_empty() {
+            return Ok(None);
+        }
+        mail::check_smtp(smtp)?;
+        mail::check_from(&self.mail_from)?;
+        if self.mail_user.trim().is_empty() != self.mail_password.0.is_empty() {
+            return Err("`mail_user` and `mail_password` go together: set both, or neither".into());
+        }
+        let app = self.mail_app_url.trim();
+        if !(app.is_empty() || app.starts_with("https://") || app.starts_with("http://")) || app.len() > 500 || app.contains(char::is_whitespace) {
+            return Err("`mail_app_url` must be a web address (https://…)".into());
+        }
+        // `\n` in a setting (an environment variable is one line) is a new line.
+        let text = |set: &str, default: &str| if set.trim().is_empty() { default.to_string() } else { set.replace("\\n", "\n") };
+        let words = [&self.mail_invite_subject, &self.mail_invite_body, &self.mail_share_subject, &self.mail_share_body];
+        if words.iter().any(|w| w.len() > 4000) {
+            return Err("the `mail_*` wordings are at most 4000 characters each".into());
+        }
+        Ok(Some(mail::MailConfig {
+            smtp: smtp.to_string(),
+            user: self.mail_user.trim().to_string(),
+            password: self.mail_password.0.clone(),
+            from: self.mail_from.trim().to_string(),
+            app_url: app.to_string(),
+            invite_subject: text(&self.mail_invite_subject, mail::INVITE_SUBJECT),
+            invite_body: text(&self.mail_invite_body, mail::INVITE_BODY),
+            share_subject: text(&self.mail_share_subject, mail::SHARE_SUBJECT),
+            share_body: text(&self.mail_share_body, mail::SHARE_BODY),
+        }))
+    }
+
     /// The trusted proxy's address or range of addresses, when set.
     pub fn proxy(&self) -> Result<Option<ProxyRange>, String> {
         let Some(p) = self.trusted_proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) else { return Ok(None) };
@@ -323,6 +407,7 @@ impl Config {
             return Err("`team_publish` needs `team_files = \"edit\"` and a server that isn't open to the public (`open_publish`)".into());
         }
         self.accounts()?;
+        self.mail()?;
         if !self.idle_days.is_finite() || !(0.0..=3650.0).contains(&self.idle_days) {
             return Err("`idle_days` must be from 0 to 3650".into());
         }
@@ -493,6 +578,13 @@ macro_rules! env_value {
             }
         }
     )+};
+}
+
+impl EnvValue for Secret {
+    fn set(&mut self, text: &str) -> Result<(), &'static str> {
+        self.0 = text.to_string();
+        Ok(())
+    }
 }
 
 env_value!(

@@ -15,6 +15,7 @@ pub mod codes;
 pub mod config;
 pub mod directory;
 pub mod disk;
+pub mod mail;
 pub mod store;
 
 use std::net::{SocketAddr, TcpListener};
@@ -66,10 +67,21 @@ pub fn start(cfg: &Config) -> Result<Running, String> {
 /// [`start`], checking sign-ins with `accounts` (its keys fetched from the provider, or given).
 pub fn start_with(cfg: &Config, accounts: Option<accounts::Verifier>) -> Result<Running, String> {
     cfg.check()?;
+    let mailer = cfg.mail()?.map(mail::Mailer::start).transpose()?;
+    start_with_mail(cfg, accounts, mailer)
+}
+
+/// [`start_with`], sending mails with `mailer` (`None`: none).
+pub fn start_with_mail(cfg: &Config, accounts: Option<accounts::Verifier>, mailer: Option<mail::Mailer>) -> Result<Running, String> {
+    cfg.check()?;
     let mut store = Store::open(&cfg.data, cfg.store())?;
     if let Some(v) = accounts {
         log::info!("accounts: people sign in with {} (tokens for {})", v.config().issuer, v.config().resource);
         store.set_accounts(v);
+    }
+    if let Some(m) = mailer {
+        log::info!("mail: invitations and shares are mailed through {}", cfg.mail_smtp.trim());
+        store.set_mailer(m);
     }
     for p in store.problems() {
         log::warn!("{p}");
@@ -131,6 +143,8 @@ mod library_modes_tests;
 mod library_notice_tests;
 #[cfg(test)]
 mod library_tests;
+#[cfg(test)]
+mod mail_tests;
 #[cfg(test)]
 mod orgs_tests;
 #[cfg(test)]

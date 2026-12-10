@@ -365,6 +365,30 @@ at the company.
   refuses the account connection (the app says it doesn't take accounts), and an older app never
   opens one. No data migration; without the two settings nothing changes.
 
+### Invitation mails
+
+With `mail_smtp` and `mail_from` set, the server mails people when they are invited to an
+organization or a file is shared with them (by email address, not through a group or a changed
+access). The mail says who did it, names the organization or the file, and asks them to sign in
+with that address: it carries no link or token, so forwarding it lets no one in.
+
+```toml
+mail_smtp = "smtps://smtp.example.com:465"   # or "smtp://smtp.example.com:587?tls=required"
+mail_user = "kligma@example.com"             # the password: FIGCRAFT_SERVER_MAIL_PASSWORD
+mail_from = "Kligma <kligma@example.com>"
+mail_app_url = "https://example.com/kligma"  # optional: where to get the app
+```
+
+- **Never in the way.** Mails are queued and sent on a thread of their own (30 seconds at most
+  each); the invitation or the share stands whatever becomes of its mail. A queue of 256 that is
+  full, or an account that queued 30 mails in the last hour, drops the mail.
+- **The wording** is English unless `mail_invite_subject`, `mail_invite_body`,
+  `mail_share_subject` and `mail_share_body` say otherwise (placeholders in the
+  [configuration](#configuration) table). Names are put on one line; the subject never breaks.
+- **Logs:** `event=mail_sent to_domain=…`, `event=mail_failed to_domain=… reason=…`,
+  `event=mail_dropped account=… reason=too_many|queue_full`. Addresses aren't logged, only their
+  domain.
+
 ## Joining
 
 A [join code](#sharing-with-a-join-code) is the short way in. Share links look like the desktop
@@ -552,6 +576,11 @@ are errors):
 | `team_files` | (none) | The [team list](#the-team-list): everyone who reaches the server sees the files shared from it now and opens them with this access, `edit`, `comment` or `view` |
 | `team_publish` | false | Everyone who reaches the server publishes without the key, straight to the team list, and those files never expire ([a workspace for the team](#a-workspace-for-the-team)); needs `team_files = "edit"`, refused with `open_publish` |
 | `web_url` | (none) | Where your browser build is served (`https://figcraft.example.com/app/`): the team list's browser links point there |
+| `mail_smtp` | (none) | The SMTP server [invitation mails](#invitation-mails) go through: `smtps://host:465`, or `smtp://host:587?tls=required` (plain `smtp://` only to this machine) |
+| `mail_user`, `mail_password` | (none) | Its user and password, together (the password best as `FIGCRAFT_SERVER_MAIL_PASSWORD`; it is never logged or printed) |
+| `mail_from` | (none) | The sender, `Kligma <kligma@example.com>`; needed with `mail_smtp` |
+| `mail_app_url` | (none) | Where people get the app (`https://…`), at the end of every mail |
+| `mail_invite_subject`, `mail_invite_body`, `mail_share_subject`, `mail_share_body` | English | The mails' wording, with `{by}`, `{by_email}`, `{email}`, `{org}`, `{role}`, `{file}`, `{access}` and `{app}` in braces; `\n` starts a new line |
 
 Each key can also come from the environment, as `FIGCRAFT_SERVER_` and the key in capitals
 (`public_url` is `FIGCRAFT_SERVER_PUBLIC_URL`, `max_file_mb` is `FIGCRAFT_SERVER_MAX_FILE_MB`):

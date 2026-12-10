@@ -36,6 +36,7 @@ toml = "1"
 env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
 # Stopping gracefully on SIGTERM/SIGINT/SIGHUP (systemd, Docker, Ctrl+C) and Ctrl+C/close on Windows.
 ctrlc = { version = "3", features = ["termination"] }
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "builder", "rustls", "ring", "webpki-roots"] }
 
 # Free space on the data directory's disk (statvfs, without unsafe code of our own).
 [target.'cfg(unix)'.dependencies]
