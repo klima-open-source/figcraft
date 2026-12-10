@@ -289,6 +289,13 @@ accounts_provision_roles = "kligma"                  # the roles a new account g
 accounts_workspace_domains = "unergy.io"             # these sign in with the identity provider
 ```
 
+- **Password only.** `accounts_password_base` alone, without `accounts_issuer`, is a whole accounts
+  setup: everyone signs in with an email address (or user name) and a password, in the app and in
+  the [admin dashboard](#admin-dashboard), and nothing has to change at the sign-in service (no
+  `OAUTH_RESOURCES` or `OAUTH_REDIRECT_HOSTS` entries). With an identity provider set too,
+  `accounts_sign_in = "password"` keeps it out of the app's **Sign in** window (its tokens are still
+  taken); `"both"` offers both, as an unset setting does when the provider is set.
+
 - **In the app.** **Sign in** asks the server how it signs people in (`account.methods`). With a
   password service, a window offers both: continuing in the browser with the identity provider, or
   an email address and a password, sent to the sign-in service's `POST /auth/login/`, **never to
@@ -520,11 +527,17 @@ admin_listen = "127.0.0.1:8090"                    # the proxy sends /admin/ her
 admin_url = "https://kligma.example.com/admin/"
 ```
 
-- **Sign-in.** The dashboard signs people in with the server's identity provider (`accounts_issuer`),
-  as a public client with PKCE that registers itself once (dynamic client registration) and keeps
-  its client id in `dashboard-client.json` in the data directory. The provider must accept
-  `<admin_url>callback` as a redirect: with the bundled `authentication-system` provider, add the
-  dashboard's host to `OAUTH_REDIRECT_HOSTS`. Someone signed in who isn't in `superadmins` is told
+- **Sign-in.** With `accounts_password_base`, the dashboard signs people in on its own form: email
+  address (or user name) and password, sent with the form to the dashboard, which asks the sign-in
+  service for a token (`POST /auth/login/`) and keeps neither the password nor the refresh token.
+  The form carries a one-use token (also in a cookie) and must come from the dashboard's own site;
+  a wrong address or password gets one plain message, and after 5 failures in 15 minutes from one
+  address, or for one account, the form waits (the service isn't asked meanwhile). Without a
+  password service it signs people in with the identity provider (`accounts_issuer`) instead, as a
+  public client with PKCE that registers itself once (dynamic client registration) and keeps its
+  client id in `dashboard-client.json` in the data directory; the provider must then accept
+  `<admin_url>callback` as a redirect (with the bundled `authentication-system` provider, add the
+  dashboard's host to `OAUTH_REDIRECT_HOSTS`). Someone signed in who isn't in `superadmins` is told
   the dashboard isn't for them.
 - **What it shows.** Its text is Spanish (it is for Unergy's administrators).
   - **Resumen** (`/admin/`): the server in numbers (organizations, people who signed in and those
@@ -765,6 +778,7 @@ are errors):
 | `mail_app_url` | (none) | Where people get the app (`https://…`), at the end of every mail |
 | `mail_invite_subject`, `mail_invite_body`, `mail_share_subject`, `mail_share_body` | English | The mails' wording, with `{by}`, `{by_email}`, `{email}`, `{org}`, `{role}`, `{file}`, `{access}`, `{app}`, `{password_note}` and `{password_link}` in braces; `\n` starts a new line |
 | `accounts_password_base` | (none) | The sign-in service people also [sign in at with an email address and a password](#password-sign-in-and-external-accounts) (`https://auth.example.com`; `http://` only on this machine) |
+| `accounts_sign_in` | (unset) | What the app's **Sign in** offers: `password` (only an email address and a password at `accounts_password_base`) or `both` (the identity provider too); unset: `both` when `accounts_issuer` is set, else `password` |
 | `accounts_provision_key` | (none) | The API key the sign-in service gave this server, to make accounts for people invited from outside (best as `FIGCRAFT_SERVER_ACCOUNTS_PROVISION_KEY`; never logged or printed); needs `accounts_password_base` |
 | `accounts_provision_roles` | `kligma` | The roles (comma-separated) a new account gets at the sign-in service |
 | `accounts_workspace_domains` | `unergy.io` | Domains (comma-separated) whose people sign in with the identity provider: never given an account at the sign-in service, and their mails have no `{password_note}` |

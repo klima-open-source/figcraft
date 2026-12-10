@@ -265,3 +265,147 @@ fn an_outsiders_invitation_says_where_to_choose_a_password() {
     let inside = notice.mail(&cfg, &by, "bob@unergy.io");
     assert!(!inside.body.contains(&cfg.password_link), "{}", inside.body);
 }
+
+/// A dashboard for `server` that signs people in with a password at `base`.
+fn password_dashboard(server: &crate::Running, base: &str, dir: &TempDir) -> crate::dashboard::Dashboard {
+    let hub = figcraft_collab_net::Endpoint { host: server.addr().to_string(), path: "/".into(), secure: false, cert: None };
+    crate::dashboard::Dashboard::new(crate::dashboard::Settings {
+        url: "http://127.0.0.1/admin/".into(),
+        issuer: String::new(),
+        resource: String::new(),
+        password: Some(base.to_string()),
+        hub,
+        limits: figcraft_collab_net::NetLimits::default(),
+        data: dir.path().to_path_buf(),
+    })
+}
+
+/// A fresh sign-in form: its one-use token.
+fn form_token(dash: &crate::dashboard::Dashboard) -> String {
+    use crate::dashboard::{LOGIN_COOKIE, Request};
+    let page = dash.handle(&Request { method: "GET".into(), path: "/admin/".into(), ..Request::default() });
+    let at = page.body.find("name=csrf value=\"").expect("a form") + "name=csrf value=\"".len();
+    let nonce = page.body[at..].split('"').next().unwrap().to_string();
+    let cookie = format!("{LOGIN_COOKIE}={nonce};");
+    assert!(page.headers.iter().any(|(k, v)| k == "Set-Cookie" && v.starts_with(&cookie)), "the form's token in a cookie too");
+    nonce
+}
+
+fn login_request(nonce: &str, login: &str, password: &str, client: [u8; 4]) -> crate::dashboard::Request {
+    crate::dashboard::Request {
+        method: "POST".into(),
+        path: "/admin/login".into(),
+        cookies: vec![(crate::dashboard::LOGIN_COOKIE.to_string(), nonce.to_string())],
+        form: vec![("csrf".into(), nonce.into()), ("login".into(), login.into()), ("password".into(), password.into())],
+        client: Some(std::net::IpAddr::from(client)),
+        ..crate::dashboard::Request::default()
+    }
+}
+
+/// Fill in a fresh sign-in form with `login` and `password` from `client`: the answer.
+fn sign_in_form(dash: &crate::dashboard::Dashboard, login: &str, password: &str, client: [u8; 4]) -> crate::dashboard::Response {
+    let nonce = form_token(dash);
+    dash.handle(&login_request(&nonce, login, password, client))
+}
+
+/// The session the answer set, if any.
+fn session_cookie(res: &crate::dashboard::Response) -> Option<String> {
+    let prefix = format!("{}=", crate::dashboard::COOKIE);
+    res.headers
+        .iter()
+        .filter(|(k, _)| k == "Set-Cookie")
+        .find_map(|(_, v)| v.strip_prefix(&prefix).map(|v| v.split(';').next().unwrap_or_default().to_string()))
+        .filter(|v| !v.is_empty())
+}
+
+fn logins(auth: &Mutex<Auth>) -> usize {
+    auth.lock().unwrap().seen.iter().filter(|s| s.path == "/auth/login/").count()
+}
+
+#[test]
+fn the_dashboard_signs_administrators_in_with_a_password_and_holds_back_guessing() {
+    use crate::dashboard::{COOKIE, MAX_FAILURES, Request};
+    let (base, auth) = service();
+    let dir = TempDir::new("password-dashboard");
+    let mut cfg = config(dir.path());
+    cfg.accounts_password_base = base.clone();
+    cfg.superadmins = "ada@ext.test".into();
+    cfg.check().expect("a sign-in service alone is a whole accounts setup");
+    let server = crate::start_full(&cfg, None, None, None).unwrap();
+    let dash = password_dashboard(&server, &base, &dir);
+
+    // Signed out: the form, with no identity provider to go to.
+    let page = dash.handle(&Request { method: "GET".into(), path: "/admin/login".into(), ..Request::default() });
+    assert_eq!(page.status, 200, "the form, not a redirect to a provider");
+    assert!(page.body.contains("type=password") && page.body.contains("autocomplete=current-password"), "{}", page.body);
+    assert!(page.body.contains(&format!("{base}/accounts/password/reset/")), "where to choose a password");
+    let callback = dash.handle(&Request { method: "GET".into(), path: "/admin/callback".into(), ..Request::default() });
+    assert_ne!(callback.status, 303, "no provider's way back");
+
+    // A wrong password: one plain message, no session, and the password nowhere in the page.
+    let wrong = sign_in_form(&dash, "ada@ext.test", "n0pe-guess", [10, 0, 0, 1]);
+    assert_eq!(wrong.status, 401);
+    assert!(wrong.body.contains("Correo o contraseña incorrectos") && !wrong.body.contains("n0pe-guess"));
+    assert!(session_cookie(&wrong).is_none());
+
+    // A form is good once.
+    let nonce = form_token(&dash);
+    dash.handle(&login_request(&nonce, "ada@ext.test", "x", [10, 0, 0, 4]));
+    assert_eq!(dash.handle(&login_request(&nonce, "ada@ext.test", "x", [10, 0, 0, 4])).status, 403, "a used form is refused");
+
+    // Guessing at someone's password from one address stops that account and that address, before
+    // the service is asked again.
+    for _ in 0..MAX_FAILURES {
+        assert_eq!(sign_in_form(&dash, "eve@ext.test", "guess", [10, 0, 0, 9]).status, 401);
+    }
+    let asked = logins(&auth);
+    assert_eq!(sign_in_form(&dash, "eve@ext.test", "guess", [10, 0, 0, 7]).status, 429, "that account waits");
+    assert_eq!(sign_in_form(&dash, "ada@ext.test", "s3cret", [10, 0, 0, 9]).status, 429, "that address waits");
+    assert_eq!(logins(&auth), asked, "held back without asking the service");
+
+    // The right password from elsewhere: a session, and the whole server.
+    let ok = sign_in_form(&dash, "Ada@Ext.test", "s3cret", [10, 0, 0, 2]);
+    assert_eq!(ok.status, 303);
+    let sid = session_cookie(&ok).expect("a session");
+    let overview =
+        dash.handle(&Request { method: "GET".into(), path: "/admin/".into(), cookies: vec![(COOKIE.to_string(), sid)], ..Request::default() });
+    assert!(overview.body.contains("Resumen") && overview.body.contains("ada@ext.test"), "{}", overview.body);
+
+    // Someone the server doesn't count among its administrators isn't let in.
+    let dir2 = TempDir::new("password-dashboard-other");
+    let mut other = config(dir2.path());
+    other.accounts_password_base = base.clone();
+    other.superadmins = "root@ext.test".into();
+    let server2 = crate::start_full(&other, None, None, None).unwrap();
+    let refused = sign_in_form(&password_dashboard(&server2, &base, &dir2), "ada@ext.test", "s3cret", [10, 0, 0, 3]);
+    assert_eq!(refused.status, 403);
+    assert!(session_cookie(&refused).is_none());
+}
+
+#[test]
+fn a_provider_can_stay_out_of_the_apps_sign_in() {
+    let dir = TempDir::new("password-sign-in-mode");
+    let both = crate::config::Config {
+        accounts_issuer: "https://auth.example.test".into(),
+        accounts_resource: "https://kligma.example.test/".into(),
+        accounts_password_base: "https://auth.example.test".into(),
+        ..config(dir.path())
+    };
+    assert_eq!(both.provider_sign_in().unwrap(), None, "unset: as the server checks tokens");
+    let only = crate::config::Config { accounts_sign_in: "password".into(), ..both.clone() };
+    assert_eq!(only.provider_sign_in().unwrap(), Some(false));
+    let none = crate::config::Config { accounts_sign_in: "both".into(), accounts_issuer: String::new(), accounts_resource: String::new(), ..both };
+    assert!(none.check().is_err(), "both, without a provider");
+
+    // `password` with a provider: the app isn't told about the provider (its tokens still work).
+    let mut cfg = config(dir.path());
+    cfg.accounts_password_base = "http://127.0.0.1:9".into();
+    cfg.accounts_sign_in = "password".into();
+    let server = crate::start_with(&cfg, Some(crate::accounts_tests::verifier())).unwrap();
+    match crate::accounts_tests::open_account(server.addr(), "").1 {
+        figcraft_collab::message::ServerMsg::Accounts(a) => assert!(a.issuer.is_empty(), "{a:?}"),
+        figcraft_collab::message::ServerMsg::AccountsWithPassword(a) => assert!(a.issuer.is_empty() && !a.password.is_empty(), "{a:?}"),
+        other => panic!("answered {other:?}"),
+    }
+}
+

@@ -37,6 +37,14 @@ impl std::fmt::Debug for SignInUi {
 }
 
 /// Sign in to `server`: ask it how, then open the window (or the browser, when that's its only way).
+impl SignInUi {
+    /// The window for `server` once it answered how it signs people in (tests: no server to ask).
+    #[cfg(test)]
+    pub(crate) fn answered(server: &str, methods: Value) -> SignInUi {
+        SignInUi { server: server.to_string(), methods: Some(methods), ..Default::default() }
+    }
+}
+
 pub(crate) fn open(app: &mut FigApp, ctx: &Context, server: &str) {
     app.ui.sign_in = Some(SignInUi { server: server.to_string(), ..Default::default() });
     app.run_background(ctx, METHODS, json!({"server": server}), Box::new(asked));

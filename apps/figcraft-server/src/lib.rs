@@ -96,13 +96,19 @@ pub fn start_full(
 ) -> Result<Running, String> {
     cfg.check()?;
     let mut store = Store::open(&cfg.data, cfg.store())?;
+    let checks_provider = accounts.is_some();
     if let Some(v) = accounts {
         log::info!("accounts: people sign in with {} (tokens for {})", v.config().issuer, v.config().resource);
         store.set_accounts(v);
     }
     if let Some(p) = cfg.password()? {
-        log::info!("accounts: people also sign in with an email address and a password at {}", p.base);
+        log::info!("accounts: people sign in with an email address and a password at {}", p.base);
         store.set_password(password::PasswordVerifier::new(p));
+    }
+    let provider = cfg.provider_sign_in()?.unwrap_or(checks_provider);
+    store.set_provider_sign_in(provider);
+    if !provider && checks_provider {
+        log::info!("accounts: the app is told to sign in only with an email address and a password (accounts_sign_in)");
     }
     if let Some(p) = provisioner {
         log::info!("accounts: people invited from outside {} get an account at {}", p.config().workspace_domains.join(", "), p.config().base);
@@ -135,8 +141,9 @@ pub fn start_full(
     if addr.ip().is_loopback() && cfg.public_url.is_none() {
         log::info!("only this machine can connect: listen on 0.0.0.0:{} (or behind a reverse proxy) to share", addr.port());
     }
-    let dashboard = match (cfg.dashboard()?, cfg.accounts()?) {
-        (Some((listen, url)), Some(accounts)) => {
+    let dashboard = match cfg.dashboard()? {
+        Some((listen, url)) => {
+            let accounts = cfg.accounts()?;
             // The dashboard asks the hub as the person signed in, over this machine.
             let hub = match addr.ip() {
                 std::net::IpAddr::V4(ip) if ip.is_unspecified() => SocketAddr::from(([127, 0, 0, 1], addr.port())),
@@ -145,8 +152,9 @@ pub fn start_full(
             };
             let settings = dashboard::Settings {
                 url: url.clone(),
-                issuer: accounts.issuer,
-                resource: accounts.resource,
+                issuer: accounts.as_ref().map(|a| a.issuer.clone()).unwrap_or_default(),
+                resource: accounts.map(|a| a.resource).unwrap_or_default(),
+                password: cfg.password()?.map(|p| p.base),
                 hub: figcraft_collab_net::Endpoint { host: hub.to_string(), path: "/".into(), secure: false, cert: None },
                 limits: cfg.net(),
                 data: cfg.data.clone(),
@@ -156,7 +164,7 @@ pub fn start_full(
             log::info!("admin dashboard: listening on {at} for {url}");
             Some(at)
         }
-        _ => None,
+        None => None,
     };
     Ok(Running { hosting, dashboard })
 }

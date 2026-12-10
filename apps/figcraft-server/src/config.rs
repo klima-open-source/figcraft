@@ -97,6 +97,10 @@ pub struct Config {
     /// (`https://auth.example.com`; it serves `POST /auth/login/` and `GET /auth/user/`). The app
     /// signs in there, and the server asks it who a token is. Empty (the default): none.
     pub accounts_password_base: String,
+    /// How the app is told to sign people in: `password` (only with an email address and a
+    /// password at `accounts_password_base`) or `both` (the identity provider too). Empty (the
+    /// default): `both` when `accounts_issuer` is set, else `password`.
+    pub accounts_sign_in: String,
     /// The API key the sign-in service gave this server for making accounts (best from
     /// `FIGCRAFT_SERVER_ACCOUNTS_PROVISION_KEY`): people invited by an address the service doesn't
     /// know get an account there, to choose a password for. Empty (the default): none are made.
@@ -182,6 +186,7 @@ impl Default for Config {
             accounts_resource: String::new(),
             accounts_scope: String::new(),
             accounts_password_base: String::new(),
+            accounts_sign_in: String::new(),
             accounts_provision_key: Secret::default(),
             accounts_provision_roles: "kligma".into(),
             accounts_workspace_domains: "unergy.io".into(),
@@ -256,6 +261,7 @@ impl Config {
             accounts_resource,
             accounts_scope,
             accounts_password_base,
+            accounts_sign_in,
             accounts_provision_key,
             accounts_provision_roles,
             accounts_workspace_domains,
@@ -421,6 +427,22 @@ impl Config {
         Ok(Some(crate::password::PasswordConfig { base, same_ids }))
     }
 
+    /// Whether the app is told to sign in with the identity provider, as `accounts_sign_in` says:
+    /// `Some(false)` for `password` (only an email address and a password), `Some(true)` for
+    /// `both`, `None` when it isn't set (the provider whenever the server checks its tokens).
+    pub fn provider_sign_in(&self) -> Result<Option<bool>, String> {
+        let provider = self.accounts()?.is_some();
+        let password = self.password_base()?.is_some();
+        match self.accounts_sign_in.trim().to_ascii_lowercase().as_str() {
+            "" => Ok(None),
+            "both" if provider => Ok(Some(true)),
+            "both" => Err("`accounts_sign_in = \"both\"` needs `accounts_issuer` and `accounts_resource`".into()),
+            "password" if password => Ok(Some(false)),
+            "password" => Err("`accounts_sign_in = \"password\"` needs `accounts_password_base`".into()),
+            _ => Err("`accounts_sign_in` is `password` or `both`".into()),
+        }
+    }
+
     /// Comma-separated words, trimmed, without empty ones.
     fn list(s: &str) -> Vec<String> {
         s.split(',').map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect()
@@ -514,8 +536,11 @@ impl Config {
             return Ok(None);
         }
         let addr: SocketAddr = listen.parse().map_err(|_| "`admin_listen` must be an address with a port, like 127.0.0.1:8090".to_string())?;
-        if self.accounts()?.is_none() {
-            return Err("the admin dashboard (`admin_listen`) signs people in: set `accounts_issuer` and `accounts_resource`".into());
+        if self.accounts()?.is_none() && self.password_base()?.is_none() {
+            return Err(
+                "the admin dashboard (`admin_listen`) signs people in: set `accounts_password_base` (or `accounts_issuer` and `accounts_resource`)"
+                    .into(),
+            );
         }
         if admins.is_empty() {
             return Err("the admin dashboard (`admin_listen`) is for the server's administrators: set `superadmins`".into());
@@ -552,6 +577,7 @@ impl Config {
         }
         self.accounts()?;
         self.password()?;
+        self.provider_sign_in()?;
         self.provision()?;
         self.mail()?;
         self.dashboard()?;
