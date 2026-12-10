@@ -135,7 +135,7 @@ fn a_jam_stamp_is_stuck_to_the_object_under_it() {
     assert_eq!(heart.children.len(), Stamp::Heart.mark().len(), "FigCraft's mark");
     assert!(matches!(named(&doc, "Thumbs up").board, Some(BoardItem::Stamp { stamp: Stamp::ThumbsUp, on: None, .. })), "on nothing");
     assert!(named(&doc, "Party").board.is_none());
-    assert!(warnings.iter().any(|w| w.contains("stamps FigCraft has no stamp for")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("stamps Kligma has no stamp for")), "{warnings:?}");
 }
 
 /// A table is a native table: rows of cells keeping their text, colour and the grid's sizes, a
