@@ -45,10 +45,12 @@ Replace `figcraft.svg` (and `figcraft-small.svg`), then run `cargo xtask icon`. 
 
 ## Nightly icons
 
-The Nightly build ships the same chameleon on a deeper field (`#019668`), so the two icons are
-told apart at 16 px without a badge, crescent or letter. Nothing is upscaled: `figcraft-1024.png`
-is the only input, each frame is an area average of it, and only the field's contribution to each
-pixel moves (ink, paper, shading and alpha are untouched).
+The Nightly build ships the Kligma logo on a night sky (`kligma-nightly.svg`): a deep violet
+gradient (`#2E1D66` to `#110A2B`), light letters, `MA` in `#A78BFA`, the star in pale gold with a
+soft glow, and a few small stars in the corners. The tile's colour alone tells it from the light
+and dark icons at 16 px, without a badge or letter. `cargo xtask icon` renders it on the macOS
+grid as `kligma-nightly-1024.png`, and `python3 packaging/nightly-icons.py` packs every frame
+from that render (area averages, nothing upscaled), with no image tools.
 
 - `figcraft-nightly.png`: the 512 px frame the Linux packages use.
 - `figcraft-nightly-<size>.png` (16–1024): the frames; `packaging/macos/nightly.sh` copies the

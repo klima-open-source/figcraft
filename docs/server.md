@@ -310,6 +310,10 @@ comment, view or nothing. The organization's owners and admins always edit; gues
 - A file you published signed in goes into a project of an organization you are a member of
   (`project.moveFile`, or **Organizations… ▸ Add one of your files**); the organization's admins
   move any file in or out too.
+- Members make a file directly in a project (`project.newFile`, **New file** in the project's
+  folder): an empty file published as their account, moved into the project and opened live.
+  The app keeps an offline copy of each project file it has open; see
+  [online-first.md](online-first.md).
 - Members open a project's file (`project.open`, **Open**) with a **project link** the server makes
   for the access their role gives (`Project (edit)`, `Project (view)` … in `figcraft-server links
   list`; its token kept readable in `links.json` so it can be handed out, like a team link). When the

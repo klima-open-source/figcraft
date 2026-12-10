@@ -180,6 +180,8 @@ mod library_tests;
 #[cfg(test)]
 mod mail_tests;
 #[cfg(test)]
+mod online_first_tests;
+#[cfg(test)]
 mod org_design_tests;
 #[cfg(test)]
 mod orgs_tests;

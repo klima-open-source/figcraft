@@ -151,6 +151,8 @@ pub struct OrgPage {
     /// A folder's files are on their way (one request at a time: a second would replace it).
     loading: bool,
     previews_org: String,
+    /// The name typed for a new file in the open folder.
+    pub new_file: String,
     /// Design system: the organization asked about, its answer (`org.designSystem`) and the form.
     design_for: Option<String>,
     pub(crate) design: Option<Value>,
@@ -1128,15 +1130,26 @@ fn folder_view(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, p: &Value
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !crate::a11y::field_focused(ui.ctx()) {
         page.folder = None;
     }
+    ui.add_space(12.0);
+    // A new file, made on the server in this project and opened live (online first).
+    if mine != Role::Guest {
+        ui.horizontal(|ui| {
+            let resp = widgets::text_input(ui, Id::unique("org_new_file_home"), &mut page.new_file, 240.0, tr("New file name"));
+            a11y::text(&resp, tr("New file name"), &page.new_file);
+            let make = widgets::button(ui, tr("New file"), true, !waiting).clicked()
+                || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !waiting);
+            if make {
+                let name = page.new_file.trim().to_string();
+                acts.push(Act::Project("project.newFile", json!({"org": org, "project": id, "name": name})));
+                page.new_file.clear();
+            }
+        });
+    }
     ui.add_space(16.0);
     let files = page.previews.get(&id).cloned().unwrap_or_default();
     if files.is_empty() {
         let n = p["files"].as_u64().unwrap_or_default();
-        let say = if n > 0 {
-            tr("Asking the server…")
-        } else {
-            tr("This project has no files yet. Publish a file signed in and add it to the project from Organizations…")
-        };
+        let say = if n > 0 { tr("Asking the server…") } else { tr("This project has no files yet. Make one with New file.") };
         widgets::label(ui, say, t.text_secondary);
         return;
     }

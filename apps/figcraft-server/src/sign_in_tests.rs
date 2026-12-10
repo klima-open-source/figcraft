@@ -21,7 +21,7 @@ use crate::test_util::{TempDir, config, live, pump, quick};
 
 /// What the provider remembers.
 #[derive(Default)]
-struct Idp {
+pub(crate) struct Idp {
     challenge: String,
     /// The refresh token it takes now (each use rotates it).
     refresh: String,
@@ -30,7 +30,7 @@ struct Idp {
 }
 
 /// Start a provider on a free loopback port: its issuer URL and its memory.
-fn provider() -> (String, Arc<Mutex<Idp>>) {
+pub(crate) fn provider() -> (String, Arc<Mutex<Idp>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let issuer = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let state = Arc::new(Mutex::new(Idp::default()));
@@ -105,7 +105,7 @@ fn serve(mut sock: TcpStream, issuer: &str, st: &Mutex<Idp>) {
 }
 
 /// A browser where the person signs in at once: it goes back to the app with the provider's code.
-fn browser(st: Arc<Mutex<Idp>>) -> figcraft_collab_net::oauth::Browser {
+pub(crate) fn browser(st: Arc<Mutex<Idp>>) -> figcraft_collab_net::oauth::Browser {
     Arc::new(move |url: &str| {
         let query = url.split_once('?').unwrap().1.to_string();
         let get = |k: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(a, _)| *a == k).map(|(_, v)| http::decode(v)).unwrap();
@@ -121,7 +121,7 @@ fn browser(st: Arc<Mutex<Idp>>) -> figcraft_collab_net::oauth::Browser {
     })
 }
 
-fn ex(s: &mut Session, cmd: &str, p: Value) -> Value {
+pub(crate) fn ex(s: &mut Session, cmd: &str, p: Value) -> Value {
     s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"))
 }
 
