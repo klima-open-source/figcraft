@@ -93,6 +93,19 @@ pub struct Config {
     pub accounts_resource: String,
     /// A scope the tokens must carry (empty: any token for the resource).
     pub accounts_scope: String,
+    /// Sign-ins with an email address and a password as well: the sign-in service's address
+    /// (`https://auth.example.com`; it serves `POST /auth/login/` and `GET /auth/user/`). The app
+    /// signs in there, and the server asks it who a token is. Empty (the default): none.
+    pub accounts_password_base: String,
+    /// The API key the sign-in service gave this server for making accounts (best from
+    /// `FIGCRAFT_SERVER_ACCOUNTS_PROVISION_KEY`): people invited by an address the service doesn't
+    /// know get an account there, to choose a password for. Empty (the default): none are made.
+    pub accounts_provision_key: Secret,
+    /// The roles (comma-separated) a new account gets at the sign-in service.
+    pub accounts_provision_roles: String,
+    /// Domains (comma-separated) whose people sign in with the identity provider: never given an
+    /// account at the sign-in service.
+    pub accounts_workspace_domains: String,
     /// Mails to people invited to an organization or shared a file with: the SMTP server
     /// (`smtps://smtp.example.com:465`, or `smtp://smtp.example.com:587?tls=required`). Empty (the
     /// default): no mails.
@@ -168,6 +181,10 @@ impl Default for Config {
             accounts_issuer: String::new(),
             accounts_resource: String::new(),
             accounts_scope: String::new(),
+            accounts_password_base: String::new(),
+            accounts_provision_key: Secret::default(),
+            accounts_provision_roles: "kligma".into(),
+            accounts_workspace_domains: "unergy.io".into(),
             mail_smtp: String::new(),
             mail_user: String::new(),
             mail_password: Secret::default(),
@@ -238,6 +255,10 @@ impl Config {
             accounts_issuer,
             accounts_resource,
             accounts_scope,
+            accounts_password_base,
+            accounts_provision_key,
+            accounts_provision_roles,
+            accounts_workspace_domains,
             mail_smtp,
             mail_user,
             mail_password,
@@ -295,8 +316,16 @@ impl Config {
                 self.people()
             ));
         }
-        if !self.mail_smtp.trim().is_empty() && self.accounts_issuer.trim().is_empty() {
-            out.push("mail_smtp is set without accounts (accounts_issuer): only people signed in invite or share, so no mails are sent".into());
+        if !self.mail_smtp.trim().is_empty() && self.accounts_issuer.trim().is_empty() && self.accounts_password_base.trim().is_empty() {
+            out.push(
+                "mail_smtp is set without accounts (accounts_issuer or accounts_password_base): only people signed in invite or share, so no mails are sent"
+                    .into(),
+            );
+        }
+        if !self.accounts_provision_key.0.is_empty() && self.mail_smtp.trim().is_empty() {
+            out.push(
+                "accounts_provision_key is set without mail_smtp: people get an account but no mail saying where to choose their password".into(),
+            );
         }
         if !self.open_publish {
             return out;
@@ -369,6 +398,65 @@ impl Config {
         Ok(Some(crate::accounts::AccountsConfig { issuer: issuer.to_string(), resource: resource.to_string(), scope: scope.to_string() }))
     }
 
+    /// The sign-in service for password sign-ins, when set: its address without a trailing slash.
+    fn password_base(&self) -> Result<Option<String>, String> {
+        let base = self.accounts_password_base.trim().trim_end_matches('/');
+        if base.is_empty() {
+            return Ok(None);
+        }
+        let url = figcraft_collab_net::http::Url::parse(base).map_err(|e| format!("`accounts_password_base`: {e}"))?;
+        let local = matches!(url.host.as_str(), "localhost" | "127.0.0.1" | "[::1]" | "::1");
+        if !(base.starts_with("https://") || (base.starts_with("http://") && local)) || base.contains(['?', '#']) || base.len() > 500 {
+            return Err("`accounts_password_base` must be the sign-in service's https:// address without a query (http:// only on this machine), like https://auth.example.com".into());
+        }
+        Ok(Some(base.to_string()))
+    }
+
+    /// The password sign-ins' settings, when the server takes them.
+    pub fn password(&self) -> Result<Option<crate::password::PasswordConfig>, String> {
+        let Some(base) = self.password_base()? else { return Ok(None) };
+        // The same service as the identity provider names the same people by the same ids.
+        let origin = |u: &str| figcraft_collab_net::http::Url::parse(u).ok().map(|u| u.origin());
+        let same_ids = self.accounts()?.is_some_and(|a| origin(&a.issuer).is_some() && origin(&a.issuer) == origin(&base));
+        Ok(Some(crate::password::PasswordConfig { base, same_ids }))
+    }
+
+    /// Comma-separated words, trimmed, without empty ones.
+    fn list(s: &str) -> Vec<String> {
+        s.split(',').map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect()
+    }
+
+    /// The settings for making accounts at the sign-in service, when the server makes them.
+    pub fn provision(&self) -> Result<Option<crate::provision::ProvisionConfig>, String> {
+        let key = self.accounts_provision_key.0.trim();
+        let roles = Self::list(&self.accounts_provision_roles);
+        let domains: Vec<String> =
+            Self::list(&self.accounts_workspace_domains).into_iter().map(|d| d.trim_start_matches('@').to_ascii_lowercase()).collect();
+        let word = |w: &str| w.len() <= 150 && !w.contains(|c: char| c.is_whitespace() || c.is_control());
+        if roles.len() > 16 || !roles.iter().all(|r| word(r)) {
+            return Err("`accounts_provision_roles` is at most 16 role names, comma-separated, without spaces".into());
+        }
+        if domains.len() > 32 || !domains.iter().all(|d| word(d) && d.contains('.') && !d.contains('@')) {
+            return Err("`accounts_workspace_domains` is at most 32 domains, comma-separated, like unergy.io".into());
+        }
+        if key.is_empty() {
+            return Ok(None);
+        }
+        if key.len() > 512 || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err("`accounts_provision_key` is one word of at most 512 characters".into());
+        }
+        let Some(base) = self.password_base()? else {
+            return Err("`accounts_provision_key` makes accounts at the sign-in service: set `accounts_password_base`".into());
+        };
+        Ok(Some(crate::provision::ProvisionConfig {
+            base,
+            key: key.to_string(),
+            roles,
+            workspace_domains: domains,
+            retry_after: std::time::Duration::from_secs(5),
+        }))
+    }
+
     /// The mails' settings, when the server sends mails.
     pub fn mail(&self) -> Result<Option<crate::mail::MailConfig>, String> {
         use crate::mail;
@@ -401,6 +489,8 @@ impl Config {
             invite_body: text(&self.mail_invite_body, mail::INVITE_BODY),
             share_subject: text(&self.mail_share_subject, mail::SHARE_SUBJECT),
             share_body: text(&self.mail_share_body, mail::SHARE_BODY),
+            password_link: self.provision()?.map(|p| format!("{}/accounts/password/reset/", p.base)).unwrap_or_default(),
+            workspace_domains: self.provision()?.map(|p| p.workspace_domains).unwrap_or_default(),
         }))
     }
 
@@ -461,6 +551,8 @@ impl Config {
             return Err("`team_publish` needs `team_files = \"edit\"` and a server that isn't open to the public (`open_publish`)".into());
         }
         self.accounts()?;
+        self.password()?;
+        self.provision()?;
         self.mail()?;
         self.dashboard()?;
         if !self.idle_days.is_finite() || !(0.0..=3650.0).contains(&self.idle_days) {

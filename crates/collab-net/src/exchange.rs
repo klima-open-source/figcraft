@@ -374,6 +374,7 @@ pub(crate) fn background(job: u64, req: NetRequest) -> Option<Next> {
         | NetRequest::Account { .. }
         | NetRequest::SignIn { .. }
         | NetRequest::Refresh { .. }
-        | NetRequest::Revoke { .. } => return None,
+        | NetRequest::Revoke { .. }
+        | NetRequest::PasswordToken { .. } => return None,
     })
 }

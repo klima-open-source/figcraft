@@ -394,6 +394,28 @@ pub enum NetRequest {
     Refresh { issuer: String, resource: String, client_id: String, refresh: String },
     /// Tell the provider refresh token `refresh` is no longer used (signing out).
     Revoke { issuer: String, client_id: String, refresh: String },
+    /// Sign in with an email address and a password at the sign-in service `service` (a server's
+    /// [`Accounts::password`]), or renew such a sign-in ([`PasswordGrant`]). The password goes to
+    /// that service only.
+    PasswordToken { service: String, grant: PasswordGrant },
+}
+
+/// What a [`NetRequest::PasswordToken`] asks for. `Debug` leaves the password and the token out.
+#[derive(Clone, PartialEq, Eq)]
+pub enum PasswordGrant {
+    /// Sign in as `login` (an email address or a user name) with `password`.
+    SignIn { login: String, password: String },
+    /// A new access token from refresh token `refresh`.
+    Refresh { refresh: String },
+}
+
+impl std::fmt::Debug for PasswordGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PasswordGrant::SignIn { login, .. } => f.debug_struct("SignIn").field("login", login).finish_non_exhaustive(),
+            PasswordGrant::Refresh { .. } => f.debug_struct("Refresh").finish_non_exhaustive(),
+        }
+    }
 }
 
 /// What signing in or refreshing gives: the client id the app is registered with at the provider,
@@ -423,7 +445,11 @@ impl NetRequest {
             NetRequest::Hosting { .. } | NetRequest::Share { .. } => NO_HOSTING,
             NetRequest::Web { .. } => NO_WEB,
             NetRequest::Http { .. } => NO_HTTP,
-            NetRequest::Account { .. } | NetRequest::SignIn { .. } | NetRequest::Refresh { .. } | NetRequest::Revoke { .. } => NO_ACCOUNTS,
+            NetRequest::Account { .. }
+            | NetRequest::SignIn { .. }
+            | NetRequest::Refresh { .. }
+            | NetRequest::Revoke { .. }
+            | NetRequest::PasswordToken { .. } => NO_ACCOUNTS,
         }
     }
 
@@ -438,7 +464,7 @@ impl NetRequest {
             NetRequest::Web { .. } => |why| NetReply::Web(Err(why)),
             NetRequest::Http { .. } => |why| NetReply::Http(Err(why)),
             NetRequest::Account { .. } => |why| NetReply::Account(Err(why)),
-            NetRequest::SignIn { .. } | NetRequest::Refresh { .. } => |why| NetReply::Tokens(Err(why)),
+            NetRequest::SignIn { .. } | NetRequest::Refresh { .. } | NetRequest::PasswordToken { .. } => |why| NetReply::Tokens(Err(why)),
             NetRequest::Revoke { .. } => |why| NetReply::Revoked(Err(why)),
         }
     }
@@ -466,6 +492,9 @@ impl NetRequest {
             (NetRequest::SignIn { issuer: a, resource: r, .. }, NetRequest::SignIn { issuer: b, resource: s, .. })
             | (NetRequest::Refresh { issuer: a, resource: r, .. }, NetRequest::Refresh { issuer: b, resource: s, .. }) => a == b && r == s,
             (NetRequest::Revoke { issuer: a, .. }, NetRequest::Revoke { issuer: b, .. }) => a == b,
+            (NetRequest::PasswordToken { service: a, grant: x }, NetRequest::PasswordToken { service: b, grant: y }) => {
+                a == b && discriminant(x) == discriminant(y)
+            }
             _ => false,
         }
     }
@@ -686,6 +715,10 @@ pub trait LiveLink: Send {
     fn revoke(&mut self, _issuer: &str, _client_id: &str, _refresh: &str) -> std::result::Result<(), String> {
         Err(NO_ACCOUNTS.into())
     }
+    /// See [`NetRequest::PasswordToken`]; waits for the sign-in service.
+    fn password_token(&mut self, _service: &str, _grant: PasswordGrant) -> std::result::Result<Tokens, String> {
+        Err(NO_ACCOUNTS.into())
+    }
     /// See [`NetRequest::Share`]; waits for the server. Errors never echo the key or the token.
     fn share(&mut self, _server: &str, _file: &str, _owner: &str, _revoke: &[String], _create: bool) -> std::result::Result<Option<Shared>, String> {
         Err(NO_HOSTING.into())
@@ -709,6 +742,7 @@ pub trait LiveLink: Send {
             NetRequest::SignIn { issuer, resource, client_id } => NetReply::Tokens(self.sign_in(&issuer, &resource, &client_id)),
             NetRequest::Refresh { issuer, resource, client_id, refresh } => NetReply::Tokens(self.refresh(&issuer, &resource, &client_id, &refresh)),
             NetRequest::Revoke { issuer, client_id, refresh } => NetReply::Revoked(self.revoke(&issuer, &client_id, &refresh)),
+            NetRequest::PasswordToken { service, grant } => NetReply::Tokens(self.password_token(&service, grant)),
         }
     }
     /// Send `req` on a thread of its own and return at once: the answer arrives as [`Event::Net`]

@@ -86,10 +86,15 @@ pub const NO_PLUGIN_TEAM_LIBRARIES: &str = "this server's plugin directory can't
 /// apps that say this open one; the word lets a later server tell them apart.
 pub const ACCOUNTS: &str = "accounts";
 
+/// The word a client puts in its account connection's [`OpenAccount::client_version`] when it reads
+/// [`ServerMsg::AccountsWithPassword`]: a server that signs people in with an email address and a
+/// password as well says so only to clients that say this (older ones read [`ServerMsg::Accounts`]).
+pub const PASSWORD_SIGN_IN: &str = "password-sign-in";
+
 /// The `client_version` this build announces: its version, then what it reads beyond the protocol.
 pub fn client_version() -> String {
     format!(
-        "{} {SIGNALS} {HOSTING} {COMMENTS} {PACKED} {DESIGN_REVIEW} {BRANCHES} {DELTA_SNAPSHOT} {LIBRARY_NOTICES} {BRANCH_VERSIONS} {PLUGIN_HOSTS} {PLUGIN_TEAM_LIBRARIES} {ACCOUNTS}",
+        "{} {SIGNALS} {HOSTING} {COMMENTS} {PACKED} {DESIGN_REVIEW} {BRANCHES} {DELTA_SNAPSHOT} {LIBRARY_NOTICES} {BRANCH_VERSIONS} {PLUGIN_HOSTS} {PLUGIN_TEAM_LIBRARIES} {ACCOUNTS} {PASSWORD_SIGN_IN}",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -97,6 +102,11 @@ pub fn client_version() -> String {
 /// Whether `client_version` announces `word`.
 fn announces(client_version: &str, word: &str) -> bool {
     client_version.split_whitespace().any(|w| w == word)
+}
+
+/// An [`OpenAccount::client_version`] that announces [`PASSWORD_SIGN_IN`].
+pub fn reads_password_sign_in(client_version: &str) -> bool {
+    announces(client_version, PASSWORD_SIGN_IN)
 }
 
 /// A [`Hello::client_version`] that announces [`SIGNALS`].
@@ -1019,6 +1029,32 @@ pub struct Accounts {
     pub resource: String,
     /// Who this connection is, when it was opened with a valid token.
     pub me: Option<Account>,
+    /// Where people sign in with an email address and a password as well (the sign-in service's
+    /// address, `https://auth.example.com`; empty: they don't). Not part of this message on the
+    /// wire: a server sends it in [`PasswordAccounts`] to clients that read it.
+    #[serde(skip)]
+    pub password: String,
+}
+
+/// [`Accounts`] with where people sign in with a password ([`ServerMsg::AccountsWithPassword`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordAccounts {
+    pub issuer: String,
+    pub resource: String,
+    pub me: Option<Account>,
+    pub password: String,
+}
+
+impl From<Accounts> for PasswordAccounts {
+    fn from(a: Accounts) -> Self {
+        PasswordAccounts { issuer: a.issuer, resource: a.resource, me: a.me, password: a.password }
+    }
+}
+
+impl From<PasswordAccounts> for Accounts {
+    fn from(a: PasswordAccounts) -> Self {
+        Accounts { issuer: a.issuer, resource: a.resource, me: a.me, password: a.password }
+    }
 }
 
 /// Asks a server which file a join code opens (the first message on a connection, instead of
@@ -1856,6 +1892,9 @@ pub enum ServerMsg {
     /// The answer to [`ClientMsg::OpenAccount`]: the server's identity provider and who the
     /// connection is.
     Accounts(Box<Accounts>),
+    /// [`ServerMsg::Accounts`] with where people sign in with a password, sent instead of it to
+    /// clients announcing [`PASSWORD_SIGN_IN`] when the server takes such sign-ins.
+    AccountsWithPassword(Box<PasswordAccounts>),
 }
 
 /// (days since 1970-01-01, seconds-of-day, nanos) → (proleptic Gregorian year, the same wall-clock

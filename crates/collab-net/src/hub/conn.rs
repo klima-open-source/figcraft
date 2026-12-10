@@ -92,6 +92,9 @@ pub(super) struct Shared {
     pub(super) readers: Readers,
     /// The TLS every connection must speak (an app hosting on the network), if any.
     pub(super) tls: Option<Arc<rustls::ServerConfig>>,
+    /// Run with an account connection's token before the hub takes it in
+    /// ([`super::backend::Backend::account_precheck`]).
+    pub(super) precheck: Option<super::backend::AccountPrecheck>,
 }
 
 pub(super) fn accept(listener: &TcpListener, hub: &Sender<HubIn>, stop: &AtomicBool, open: &Arc<AtomicUsize>, limits: NetLimits, shared: Shared) {
@@ -342,6 +345,13 @@ fn serve(mut stream: TcpStream, conn: u64, hub: &Sender<HubIn>, limits: NetLimit
                 if reserved || !shared.in_flight.take(bytes, limits.max_in_flight) {
                     end(Some(BUSY));
                 } else {
+                    // A sign-in checked with another service is checked here, on this connection's
+                    // thread, so the hub doesn't wait for that service.
+                    if let (ClientMsg::OpenAccount(o), Some(check)) = (&first, &shared.precheck)
+                        && !o.token.trim().is_empty()
+                    {
+                        check(&o.token);
+                    }
                     let (admitted, verdict) = sync_channel(1);
                     let opened =
                         sock.try_clone().is_ok_and(|s| hub.send(HubIn::Open { conn, ip, first, out: out.clone(), sock: s, bytes, admitted }).is_ok());

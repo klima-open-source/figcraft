@@ -145,15 +145,7 @@ pub(crate) fn block(app: &mut FigApp, ui: &mut Ui, t: &Tokens, r: Rect) {
         icons::paint(ui.painter(), Rect::from_min_size(pos2(x0, button.center().y - 8.0), vec2(16.0, 16.0)), Icon::People, t.accent_on);
         ui.painter().galley(pos2(x0 + 22.0, button.center().y - galley.size().y / 2.0), galley, t.accent_on);
         if resp.clicked() {
-            app.run_background(
-                &ctx,
-                SIGN_IN,
-                json!({"server": server}),
-                Box::new(|app, _, v| {
-                    let who = v["account"]["email"].as_str().unwrap_or_default().to_string();
-                    app.toast(trf("Signed in as {who}", &[("who", &who)]));
-                }),
-            );
+            crate::dialogs::sign_in::open(app, &ctx, &server);
         }
         return;
     };

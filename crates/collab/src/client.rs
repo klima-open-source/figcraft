@@ -498,7 +498,7 @@ impl Client {
                 self.rejoin(seq, catch_up, &processed, peers, recompute)
             }
             ServerMsg::Refused { reason } => Err(Error::Protocol(reason)),
-            ServerMsg::Admin(_) | ServerMsg::Library(_) | ServerMsg::Plugins(_) | ServerMsg::Accounts(_) => {
+            ServerMsg::Admin(_) | ServerMsg::Library(_) | ServerMsg::Plugins(_) | ServerMsg::Accounts(_) | ServerMsg::AccountsWithPassword(_) => {
                 Err(Error::Protocol("an answer meant for a managing, account, library or plugin directory connection".into()))
             }
         }

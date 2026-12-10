@@ -52,7 +52,7 @@ mod hosting;
 mod limits;
 mod queue;
 
-pub use backend::{Backend, Closing, Handled, OpenFile};
+pub use backend::{AccountPrecheck, Backend, Closing, Handled, OpenFile};
 pub use conn::{SIGNAL_BURST, SIGNAL_RATE};
 use conn::{encode, reason, refuse, refused};
 pub use hosting::Hosting;
@@ -634,7 +634,13 @@ impl<B: Backend> Hub<B> {
         };
         let comments = message::reads_comments(&o.client_version);
         let me = info.me.clone();
-        self.take_in(conn, c, Kind::Account { me, comments }, &ServerMsg::Accounts(Box::new(info)));
+        // Where people sign in with a password goes only to clients that read it.
+        let msg = if !info.password.is_empty() && message::reads_password_sign_in(&o.client_version) {
+            ServerMsg::AccountsWithPassword(Box::new(info.into()))
+        } else {
+            ServerMsg::Accounts(Box::new(info))
+        };
+        self.take_in(conn, c, Kind::Account { me, comments }, &msg);
     }
 
     /// A join code: the file it opens and the token to join it with, then the connection closes

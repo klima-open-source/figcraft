@@ -276,6 +276,48 @@ accounts_scope = "kligma"                          # optional: a scope the token
   `OAUTH_RESOURCES=…,https://kligma.example.com/=kligma`.
 - **Logs.** `event=signed_in ip=… account=<sub>` and `event=published … by=account account=<sub>`.
 
+### Password sign-in and external accounts
+
+People outside the identity provider's workspace (it may take only a company's own accounts) sign
+in with an **email address and a password** at a sign-in service the operator names, and the server
+can make their accounts there when they are invited. Built for Unergy's `authentication-system`
+(Django, dj-rest-auth): no change to it beyond an API key that may create users.
+
+```toml
+accounts_password_base = "https://auth.example.com"  # serves /auth/login/ and /auth/user/
+accounts_provision_key = "…"                         # best as FIGCRAFT_SERVER_ACCOUNTS_PROVISION_KEY
+accounts_provision_roles = "kligma"                  # the roles a new account gets
+accounts_workspace_domains = "unergy.io"             # these sign in with the identity provider
+```
+
+- **In the app.** **Sign in** asks the server how it signs people in (`account.methods`). With a
+  password service, a window offers both: continuing in the browser with the identity provider, or
+  an email address and a password, sent to the sign-in service's `POST /auth/login/`, **never to
+  this server**. "First time? Choose your password" opens the service's own page
+  (`{base}/accounts/password/reset/`). Scripts use `account.signInPassword {email, password}`; the
+  password is in no result or log. The refresh token renews the sign-in (`/auth/token/refresh/`);
+  signing out forgets it on the computer (the service can't be told; it expires by itself).
+- **What the server checks.** It can't check the service's tokens itself (they are signed with the
+  service's own secret), so it asks the service who a token is (`GET /auth/user/`), on the
+  connection's own thread before the hub sees it, and keeps the answer five minutes (a refused token
+  one minute), by a hash of the token, at most 4,096 of them. A token signed with the identity
+  provider's keys (RS256) is still checked with them. When the service is the identity provider too
+  (the same host as `accounts_issuer`), an account is the same either way (its id is the service's
+  user id, the provider's `sub`); otherwise password accounts are `auth:<id>`.
+- **Accounts for invited outsiders.** With `accounts_provision_key`, inviting someone to an
+  organization (or making them its owner) by an address nobody signed in with, outside
+  `accounts_workspace_domains`, asks the service's users API with that key: `GET
+  /permissions/users/exists/?query=<email>`, then, when unknown, `POST /permissions/users/` with the
+  address as user name, `roles`, no owner permissions and `send_email: false`. **No password is set
+  or mailed**: the invitation mail's `{password_note}` tells them to choose theirs on the service's
+  page, then sign in with it. It runs on a thread of its own (30 per inviting account an hour, 256
+  waiting at most), tries a network error or a 5xx answer again (three times), and never again
+  after a refusal. Logs: `event=account_provisioned|account_exists|account_provision_failed
+  to_domain=…` (the domain only, never the address or the key).
+- **At the service.** Create a service user that may create users, an API key for it allowed on
+  `/permissions/users/` (Unergy's auth needs its users API to accept `X-API-Key`), and the
+  `accounts_provision_roles` groups.
+
 ### Organizations
 
 People signed in make **organizations** and invite others by email address, each with a role:
@@ -628,7 +670,11 @@ are errors):
 | `mail_user`, `mail_password` | (none) | Its user and password, together (the password best as `FIGCRAFT_SERVER_MAIL_PASSWORD`; it is never logged or printed) |
 | `mail_from` | (none) | The sender, `Kligma <kligma@example.com>`; needed with `mail_smtp` |
 | `mail_app_url` | (none) | Where people get the app (`https://…`), at the end of every mail |
-| `mail_invite_subject`, `mail_invite_body`, `mail_share_subject`, `mail_share_body` | English | The mails' wording, with `{by}`, `{by_email}`, `{email}`, `{org}`, `{role}`, `{file}`, `{access}` and `{app}` in braces; `\n` starts a new line |
+| `mail_invite_subject`, `mail_invite_body`, `mail_share_subject`, `mail_share_body` | English | The mails' wording, with `{by}`, `{by_email}`, `{email}`, `{org}`, `{role}`, `{file}`, `{access}`, `{app}`, `{password_note}` and `{password_link}` in braces; `\n` starts a new line |
+| `accounts_password_base` | (none) | The sign-in service people also [sign in at with an email address and a password](#password-sign-in-and-external-accounts) (`https://auth.example.com`; `http://` only on this machine) |
+| `accounts_provision_key` | (none) | The API key the sign-in service gave this server, to make accounts for people invited from outside (best as `FIGCRAFT_SERVER_ACCOUNTS_PROVISION_KEY`; never logged or printed); needs `accounts_password_base` |
+| `accounts_provision_roles` | `kligma` | The roles (comma-separated) a new account gets at the sign-in service |
+| `accounts_workspace_domains` | `unergy.io` | Domains (comma-separated) whose people sign in with the identity provider: never given an account at the sign-in service, and their mails have no `{password_note}` |
 | `superadmins` | (none) | The server's administrators, comma-separated email addresses: they make organizations and choose their owners in the [admin dashboard](#admin-dashboard), and nobody else makes one |
 | `admin_listen` | (none) | Where the admin dashboard listens (`127.0.0.1:8090`, behind the reverse proxy); needs accounts and `superadmins` |
 | `admin_url` | (none) | The dashboard's public address (`https://kligma.example.com/admin/`); the provider sends people back to `<admin_url>callback` |

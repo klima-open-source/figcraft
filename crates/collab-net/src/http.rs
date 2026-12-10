@@ -96,21 +96,35 @@ fn error_detail(body: &[u8]) -> String {
 
 /// `GET url`.
 pub fn get(url: &str) -> Result<Response, String> {
-    request("GET", url, None)
+    request("GET", url, &[], None)
+}
+
+/// `method url` with extra request headers (an `Authorization`, an API key) and an optional JSON
+/// body. A header name or value with a line break or a control character is refused, so nothing
+/// can be smuggled into the request.
+pub fn send(method: &str, url: &str, headers: &[(&str, &str)], json: Option<&serde_json::Value>) -> Result<Response, String> {
+    if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+        return Err(format!("an HTTP method this client doesn't send ({method})"));
+    }
+    let bad = |s: &str| s.chars().any(char::is_control);
+    if headers.iter().any(|(k, v)| k.is_empty() || bad(k) || bad(v) || k.contains(':')) {
+        return Err("a request header with a line break or a control character".into());
+    }
+    request(method, url, headers, json.map(|j| ("application/json", j.to_string().into_bytes())))
 }
 
 /// `POST url` with a form (`application/x-www-form-urlencoded`).
 pub fn post_form(url: &str, form: &[(&str, &str)]) -> Result<Response, String> {
     let body = form.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&");
-    request("POST", url, Some(("application/x-www-form-urlencoded", body.into_bytes())))
+    request("POST", url, &[], Some(("application/x-www-form-urlencoded", body.into_bytes())))
 }
 
 /// `POST url` with a JSON body.
 pub fn post_json(url: &str, body: &serde_json::Value) -> Result<Response, String> {
-    request("POST", url, Some(("application/json", body.to_string().into_bytes())))
+    request("POST", url, &[], Some(("application/json", body.to_string().into_bytes())))
 }
 
-fn request(method: &str, url: &str, body: Option<(&str, Vec<u8>)>) -> Result<Response, String> {
+fn request(method: &str, url: &str, headers: &[(&str, &str)], body: Option<(&str, Vec<u8>)>) -> Result<Response, String> {
     let u = Url::parse(url)?;
     let target = format!("{}:{}", u.host, u.port);
     let addr =
@@ -124,6 +138,9 @@ fn request(method: &str, url: &str, body: Option<(&str, Vec<u8>)>) -> Result<Res
         u.path,
         env!("CARGO_PKG_VERSION")
     );
+    for (k, v) in headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
     let payload = match body {
         Some((kind, bytes)) => {
             head.push_str(&format!("Content-Type: {kind}\r\nContent-Length: {}\r\n", bytes.len()));

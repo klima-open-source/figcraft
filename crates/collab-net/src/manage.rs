@@ -98,6 +98,7 @@ pub fn account(
     send(&mut ws, &ClientMsg::OpenAccount(open))?;
     let info = reply(&mut ws, limits, |m| match m {
         ServerMsg::Accounts(a) => Some(*a),
+        ServerMsg::AccountsWithPassword(a) => Some(Accounts::from(*a)),
         _ => None,
     })
     .map_err(|e| {

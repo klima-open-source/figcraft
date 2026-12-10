@@ -45,6 +45,8 @@ fn mail_config() -> MailConfig {
         invite_body: crate::mail::INVITE_BODY.into(),
         share_subject: crate::mail::SHARE_SUBJECT.into(),
         share_body: crate::mail::SHARE_BODY.into(),
+        password_link: String::new(),
+        workspace_domains: Vec::new(),
     }
 }
 

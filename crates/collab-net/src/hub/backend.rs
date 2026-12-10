@@ -39,6 +39,9 @@ pub struct OpenFile {
     pub seq: u64,
 }
 
+/// What [`Backend::account_precheck`] runs with an account connection's token.
+pub type AccountPrecheck = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Where a hub's files come from and what it keeps of them (see the module docs). The hub calls it
 /// from its own thread only.
 pub trait Backend: Send + 'static {
@@ -139,6 +142,13 @@ pub trait Backend: Send + 'static {
     /// connection is refused (the server takes no accounts, the token isn't valid).
     fn open_account(&mut self, _ip: IpAddr, _token: &str) -> Result<message::Accounts, String> {
         Err("this server doesn't take accounts".into())
+    }
+
+    /// Work to do with an account connection's token before the hub looks at it, on that
+    /// connection's own thread (it may wait on the network: checking a sign-in with another
+    /// service), so the hub never waits for it. `None`: nothing to do.
+    fn account_precheck(&self) -> Option<AccountPrecheck> {
+        None
     }
 
     /// A request on an account connection from `ip`, signed in as `me`.
