@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cmd::CommandSpec;
-use crate::live::{NetReply, NetRequest, Tokens};
+use crate::live::{NetReply, NetRequest, PasswordGrant, Tokens};
 use crate::params::string;
 use crate::{EngineError, Result, Session, bad, spec};
 
@@ -49,7 +49,13 @@ pub struct SignedIn {
     pub name: String,
     /// When you signed in (seconds since 1970).
     pub since: u64,
+    /// How you signed in: empty with the identity provider (`issuer`), [`PASSWORD`] with an email
+    /// address and a password at the sign-in service `issuer` then names.
+    pub how: String,
 }
+
+/// [`SignedIn::how`] for a sign-in with an email address and a password.
+pub const PASSWORD: &str = "password";
 
 impl std::fmt::Debug for SignedIn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -59,7 +65,8 @@ impl std::fmt::Debug for SignedIn {
 
 impl SignedIn {
     fn json(&self) -> Value {
-        json!({"server": self.server, "issuer": self.issuer, "id": self.id, "email": self.email, "name": self.name, "since": self.since})
+        let how = if self.how == PASSWORD { PASSWORD } else { "provider" };
+        json!({"server": self.server, "issuer": self.issuer, "id": self.id, "email": self.email, "name": self.name, "since": self.since, "how": how})
     }
 }
 
@@ -125,11 +132,15 @@ impl Session {
             self.forget_sign_in(server);
             return Err(bad(cmd, "your sign-in has expired: sign in again (account.signIn)"));
         }
-        let req = NetRequest::Refresh {
-            issuer: record.issuer.clone(),
-            resource: record.resource.clone(),
-            client_id: record.client_id.clone(),
-            refresh: record.refresh.clone(),
+        let req = if record.how == PASSWORD {
+            NetRequest::PasswordToken { service: record.issuer.clone(), grant: PasswordGrant::Refresh { refresh: record.refresh.clone() } }
+        } else {
+            NetRequest::Refresh {
+                issuer: record.issuer.clone(),
+                resource: record.resource.clone(),
+                client_id: record.client_id.clone(),
+                refresh: record.refresh.clone(),
+            }
         };
         let tokens = match self.net(req)?.0 {
             NetReply::Tokens(Ok(t)) => t,
@@ -174,6 +185,9 @@ fn sign_in(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "account.signIn";
     let server = server_param(CMD, s, p)?;
     let (info, _) = ask(s, &server, "", None)?;
+    if info.issuer.is_empty() {
+        return Err(bad(CMD, format!("{server} signs people in with an email address and a password: use account.signInPassword")));
+    }
     // One registration per provider serves every server that uses it.
     let client_id = s.prefs.accounts.iter().find(|a| a.issuer == info.issuer).map(|a| a.client_id.clone()).unwrap_or_default();
     let tokens = match s.net(NetRequest::SignIn { issuer: info.issuer.clone(), resource: info.resource.clone(), client_id })?.0 {
@@ -192,6 +206,66 @@ fn sign_in(s: &mut Session, p: &Value) -> Result<Value> {
         email: me.email,
         name: me.name,
         since: now(),
+        how: String::new(),
+    };
+    let out = json!({"signedIn": true, "account": record.json()});
+    s.keep_sign_in(record);
+    s.renewed(&server, &tokens);
+    Ok(out)
+}
+
+/// The ways `server` signs people in (asks it).
+fn methods(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "account.methods";
+    let server = server_param(CMD, s, p)?;
+    let (info, _) = ask(s, &server, "", None)?;
+    let choose = (!info.password.is_empty()).then(|| choose_password_page(&info.password));
+    Ok(json!({
+        "server": server,
+        "provider": !info.issuer.is_empty(),
+        "issuer": info.issuer,
+        "password": !info.password.is_empty(),
+        "passwordService": info.password,
+        "choosePassword": choose,
+    }))
+}
+
+/// Where someone chooses (or resets) their password at sign-in service `service`.
+pub fn choose_password_page(service: &str) -> String {
+    format!("{}/accounts/password/reset/", service.trim().trim_end_matches('/'))
+}
+
+fn sign_in_password(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "account.signInPassword";
+    let server = server_param(CMD, s, p)?;
+    let login = string(p, "email").or_else(|| string(p, "login")).map(|l| l.trim().to_string()).unwrap_or_default();
+    let password = p.get("password").and_then(Value::as_str).unwrap_or_default().to_string();
+    if login.is_empty() || password.is_empty() {
+        return Err(bad(CMD, "give `email` (or your user name) and `password`"));
+    }
+    let (info, _) = ask(s, &server, "", None)?;
+    if info.password.is_empty() {
+        return Err(bad(CMD, format!("{server} doesn't sign people in with an email address and a password: use account.signIn")));
+    }
+    let service = info.password.clone();
+    let req = NetRequest::PasswordToken { service: service.clone(), grant: PasswordGrant::SignIn { login, password } };
+    let tokens = match s.net(req)?.0 {
+        NetReply::Tokens(r) => r.map_err(|why| bad(CMD, why))?,
+        _ => return Err(EngineError::Other("the sign-in service gave no answer".into())),
+    };
+    let (checked, _) = ask(s, &server, &tokens.access, None)?;
+    let me = checked.me.ok_or_else(|| EngineError::Other(format!("{server} didn't take the sign-in")))?;
+    let record = SignedIn {
+        server: server.clone(),
+        issuer: service,
+        resource: String::new(),
+        client_id: String::new(),
+        refresh: tokens.refresh.clone(),
+        id: me.id,
+        email: me.email,
+        name: me.name,
+        since: now(),
+        how: PASSWORD.into(),
     };
     let out = json!({"signedIn": true, "account": record.json()});
     s.keep_sign_in(record);
@@ -213,6 +287,9 @@ fn sign_out(s: &mut Session, p: &Value) -> Result<Value> {
     // Best effort: the provider forgets the refresh token; unreachable, it expires by itself.
     let revoked = if record.refresh.is_empty() {
         true
+    } else if record.how == PASSWORD {
+        // The sign-in service has no way to forget a refresh token: it expires by itself.
+        false
     } else {
         let req = NetRequest::Revoke { issuer: record.issuer.clone(), client_id: record.client_id.clone(), refresh: record.refresh.clone() };
         match s.net(req) {
@@ -281,6 +358,20 @@ pub fn specs() -> Vec<CommandSpec> {
             "{server? (`wss://host/`; default: the server in Preferences)} → {signedIn: true, account: {server, issuer, id, email, name, since}}: asks the server where people sign in, opens that provider's page in the browser and waits for you to finish there (up to 5 minutes). Files you publish to the server while signed in are yours there (`account.files`)",
             false,
             sign_in
+        ),
+        spec!(
+            "account.methods",
+            "Ways to sign in",
+            "{server? (default: the server in Preferences)} → {server, provider (signs in with its identity provider: account.signIn), issuer, password (signs in with an email address and a password: account.signInPassword), passwordService (where), choosePassword (the page where someone chooses or resets their password, or null)}: asks the server",
+            false,
+            methods
+        ),
+        spec!(
+            "account.signInPassword",
+            "Sign in with email and password",
+            "{server? (default: the server in Preferences), email (or your user name), password} → {signedIn: true, account: {server, issuer, id, email, name, since, how}}: signs in at the sign-in service the server names (the password goes there only, never to the server, and is in no result or log). The first time, choose your password on the page `account.methods` gives as choosePassword",
+            false,
+            sign_in_password
         ),
         spec!(
             "account.status",

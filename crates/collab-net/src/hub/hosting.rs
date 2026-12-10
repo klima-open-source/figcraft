@@ -59,6 +59,7 @@ impl Hosting {
     ) -> io::Result<Hosting> {
         let addr = listener.local_addr()?;
         listener.set_nonblocking(true)?;
+        let precheck = backend.account_precheck();
         let in_flight = InFlight(Arc::default());
         let mut hub = Hub {
             backend,
@@ -87,6 +88,7 @@ impl Hosting {
             reading: Arc::default(),
             readers: Readers::default(),
             tls,
+            precheck,
         };
         let shared_tls = shared.tls.is_some();
         let queued = shared.queued.clone();

@@ -25,6 +25,50 @@ impl Store {
         self.mailer = Some(mailer);
     }
 
+    /// Take sign-ins with an email address and a password too, checked with `verifier`.
+    pub fn set_password(&mut self, verifier: crate::password::PasswordVerifier) {
+        self.password = Some(verifier);
+    }
+
+    /// Make accounts at the sign-in service for people invited from outside, with `provisioner`.
+    pub fn set_provisioner(&mut self, provisioner: crate::provision::Provisioner) {
+        self.provisioner = Some(provisioner);
+    }
+
+    /// What to run with an account connection's token before the hub looks at it: ask the sign-in
+    /// service who a password sign-in is (see [`crate::password`]).
+    pub(super) fn password_precheck(&self) -> Option<figcraft_collab_net::hub::AccountPrecheck> {
+        let p = self.password.clone()?;
+        let provider = self.accounts.is_some();
+        Some(std::sync::Arc::new(move |token: &str| {
+            if !(provider && crate::password::is_provider_token(token)) {
+                p.warm(token);
+            }
+        }))
+    }
+
+    /// The address `req` would invite if it succeeds, when it should get an account at the
+    /// sign-in service: not tied to an account here yet (nobody signed in with it), not `me`.
+    fn provision_for(&self, me: &Account, req: &Admin) -> Option<String> {
+        self.provisioner.as_ref()?;
+        let email = match req {
+            Admin::Invite { email, .. } | Admin::SetOrgOwner { email, .. } => email,
+            Admin::CreateOrgFor { owner, .. } => owner,
+            _ => return None,
+        };
+        let to = email.trim().to_lowercase();
+        let known = self.orgs.iter().flat_map(|o| &o.members).any(|m| m.email == to && !m.id.is_empty());
+        (to != me.email.to_lowercase() && !known).then_some(to)
+    }
+
+    /// Queue `email` for an account at the sign-in service, asked by `me`.
+    fn provision(&mut self, me: &Account, email: Option<String>) {
+        let now = self.clock();
+        if let (Some(p), Some(email)) = (self.provisioner.as_mut(), email) {
+            p.request(me, &email, now);
+        }
+    }
+
     /// The mail `req` would send if it succeeds, and to whom: an invitation, or a file shared with
     /// someone it wasn't shared with (a changed access mails nobody), never to `me`.
     fn mail_for(&self, me: &Account, req: &Admin) -> Option<(String, Notice)> {
@@ -60,17 +104,31 @@ impl Store {
 
     /// An account connection with `token` (empty: it only asks where people sign in).
     pub(super) fn open_account(&mut self, ip: IpAddr, token: &str) -> Result<Accounts, String> {
-        let v = self.accounts.as_ref().ok_or(NO_ACCOUNTS)?;
-        let (issuer, resource) = (v.config().issuer.clone(), v.config().resource.clone());
-        if token.trim().is_empty() {
-            return Ok(Accounts { issuer, resource, me: None });
+        if self.accounts.is_none() && self.password.is_none() {
+            return Err(NO_ACCOUNTS.into());
         }
-        // A wrong token costs the address as a refused admin request does.
-        let me = v.verify(token, now()).inspect_err(|_| {
-            self.abuse.allow(ip, Action::Admin, self.clock());
+        let (issuer, resource) = self.accounts.as_ref().map(|v| (v.config().issuer.clone(), v.config().resource.clone())).unwrap_or_default();
+        let password = self.password.as_ref().map(|p| p.config().base.clone()).unwrap_or_default();
+        if token.trim().is_empty() {
+            return Ok(Accounts { issuer, resource, me: None, password });
+        }
+        // A provider's token is checked with its keys; any other with the sign-in service (what it
+        // answered, asked before the hub took the connection: `password_precheck`).
+        let checked = match (&self.accounts, &self.password) {
+            (Some(v), None) => v.verify(token, now()),
+            (Some(v), Some(_)) if crate::password::is_provider_token(token) => v.verify(token, now()),
+            (_, Some(p)) => p.verify(token),
+            (None, None) => Err(NO_ACCOUNTS.into()),
+        };
+        // A wrong token costs the address as a refused admin request does (not a service that
+        // couldn't be reached).
+        let me = checked.inspect_err(|e| {
+            if e != crate::password::UNREACHABLE {
+                self.abuse.allow(ip, Action::Admin, self.clock());
+            }
         })?;
         log::info!("event=signed_in ip={ip} account={}", me.id);
-        Ok(Accounts { issuer, resource, me: Some(me) })
+        Ok(Accounts { issuer, resource, me: Some(me), password })
     }
 
     /// Whether `me` published `file`.
@@ -96,6 +154,7 @@ impl Store {
         // What it changes, worked out before (a file moved out still counts where it was).
         let what = self.before_change(&req);
         let mail = self.mail_for(me, &req);
+        let account = self.provision_for(me, &req);
         // A new organization made for someone: its id is known only once it is made.
         if let Admin::CreateOrgFor { name, owner } = &req {
             if !self.abuse.allow(ip, Action::Admin, self.clock()) {
@@ -103,6 +162,7 @@ impl Store {
             }
             return match self.create_org_for(me, name, owner) {
                 Ok(id) => {
+                    self.provision(me, account);
                     self.send(me, mail);
                     if let Some(w) = what {
                         self.record(me, (w.0, id, w.2, w.3));
@@ -114,6 +174,8 @@ impl Store {
         }
         let handled = self.as_account_inner(ip, me, req, open);
         if !matches!(handled.reply, AdminReply::Failed { .. }) {
+            // The account first: the mail says where to choose its password.
+            self.provision(me, account);
             self.send(me, mail);
         }
         if let Some(mut w) = what

@@ -808,6 +808,8 @@ pub struct UiState {
     pub color_profile: Option<figcraft_color::ColorProfile>,
     /// The Organizations window, while it is open.
     pub orgs: Option<dialogs::OrgsUi>,
+    /// The Sign in window, while it is open.
+    pub sign_in: Option<dialogs::sign_in::SignInUi>,
     /// The open style picker.
     pub style_picker: Option<style_picker::Picker>,
     /// The style picker's popover while it is open (its place survives a drag).
@@ -1022,6 +1024,7 @@ impl Default for UiState {
             pdf_print: figcraft_doc::PrintSettings::default(),
             color_profile: None,
             orgs: None,
+            sign_in: None,
             style_picker: None,
             style_picker_popover: None,
             prop_edit: None,

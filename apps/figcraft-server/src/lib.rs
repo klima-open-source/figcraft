@@ -17,6 +17,8 @@ pub mod dashboard;
 pub mod directory;
 pub mod disk;
 pub mod mail;
+pub mod password;
+pub mod provision;
 pub mod store;
 
 use std::net::{SocketAddr, TcpListener};
@@ -81,10 +83,30 @@ pub fn start_with(cfg: &Config, accounts: Option<accounts::Verifier>) -> Result<
 /// [`start_with`], sending mails with `mailer` (`None`: none).
 pub fn start_with_mail(cfg: &Config, accounts: Option<accounts::Verifier>, mailer: Option<mail::Mailer>) -> Result<Running, String> {
     cfg.check()?;
+    let provisioner = cfg.provision()?.map(|p| provision::Provisioner::start(p, None));
+    start_full(cfg, accounts, mailer, provisioner)
+}
+
+/// [`start_with_mail`], making accounts for people invited from outside with `provisioner`.
+pub fn start_full(
+    cfg: &Config,
+    accounts: Option<accounts::Verifier>,
+    mailer: Option<mail::Mailer>,
+    provisioner: Option<provision::Provisioner>,
+) -> Result<Running, String> {
+    cfg.check()?;
     let mut store = Store::open(&cfg.data, cfg.store())?;
     if let Some(v) = accounts {
         log::info!("accounts: people sign in with {} (tokens for {})", v.config().issuer, v.config().resource);
         store.set_accounts(v);
+    }
+    if let Some(p) = cfg.password()? {
+        log::info!("accounts: people also sign in with an email address and a password at {}", p.base);
+        store.set_password(password::PasswordVerifier::new(p));
+    }
+    if let Some(p) = provisioner {
+        log::info!("accounts: people invited from outside {} get an account at {}", p.config().workspace_domains.join(", "), p.config().base);
+        store.set_provisioner(p);
     }
     if let Some(m) = mailer {
         log::info!("mail: invitations and shares are mailed through {}", cfg.mail_smtp.trim());
@@ -187,6 +209,8 @@ mod org_design_tests;
 mod orgs_tests;
 #[cfg(test)]
 mod owned_tests;
+#[cfg(test)]
+mod password_tests;
 #[cfg(test)]
 mod plugin_team_library_tests;
 #[cfg(test)]

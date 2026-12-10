@@ -19,6 +19,7 @@ mod color_profile;
 mod export;
 mod menu_input;
 pub(crate) mod orgs_ui;
+pub(crate) mod sign_in;
 
 pub use batch_rename::BatchRenameUi;
 use batch_rename::batch_rename_dialog;
@@ -487,6 +488,7 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
     }
     color_profile_dialog(app, ctx);
     orgs_dialog(app, ctx);
+    sign_in::dialog(app, ctx);
     crate::plugins_ui::show(app, ctx);
     crate::live::join_dialog(app, ctx);
     crate::live::publish_dialog(app, ctx);
@@ -681,15 +683,7 @@ fn account_row(app: &mut FigApp, ui: &mut egui::Ui, server: &str) {
                 let hint = tr("Files you publish while signed in are yours on the server, on any computer you sign in on.");
                 if crate::widgets::button(ui, tr("Sign in…"), false, true).on_hover_text(hint).clicked() {
                     let ctx = ui.ctx().clone();
-                    app.run_background(
-                        &ctx,
-                        SIGN_IN,
-                        json!({"server": server}),
-                        Box::new(|app, _, v| {
-                            let who = v["account"]["email"].as_str().unwrap_or_default().to_string();
-                            app.toast(trf("Signed in as {who}", &[("who", &who)]));
-                        }),
-                    );
+                    sign_in::open(app, &ctx, server);
                 }
             }
         }

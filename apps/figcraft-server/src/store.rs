@@ -435,6 +435,10 @@ pub struct Store {
     free: Option<(Instant, Option<u64>)>,
     /// Checks sign-ins, when the server takes accounts.
     accounts: Option<crate::accounts::Verifier>,
+    /// Checks password sign-ins with the sign-in service, when the server takes them.
+    password: Option<crate::password::PasswordVerifier>,
+    /// Makes accounts at the sign-in service for people invited from outside, when set up.
+    provisioner: Option<crate::provision::Provisioner>,
     /// Mails people invited or shared a file with, when the operator gave a mail server.
     mailer: Option<crate::mail::Mailer>,
     /// The organizations (`orgs.json`).
@@ -574,6 +578,8 @@ impl Store {
             cut_short: Vec::new(),
             free: None,
             accounts: None,
+            password: None,
+            provisioner: None,
             mailer: None,
             orgs: Vec::new(),
             _lock: lock,

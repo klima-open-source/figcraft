@@ -8,8 +8,8 @@ use std::time::Duration;
 use figcraft_collab::code;
 use figcraft_collab::message::{Access, Accounts, Admin, AdminReply, ClientMsg, LibraryReply, LibraryReq, PluginReply, PluginReq};
 use figcraft_engine::live::{
-    Bind, Event, HostInfo, HostOptions, HttpResponse, LiveLink, NO_SESSION, NetReply, NetRequest, PageInfo, Presence, PublishOptions, Published,
-    Resume, Role, SessionId, SessionInfo, Shared, Tokens, WayIn, WebPage,
+    Bind, Event, HostInfo, HostOptions, HttpResponse, LiveLink, NO_SESSION, NetReply, NetRequest, PageInfo, PasswordGrant, Presence, PublishOptions,
+    Published, Resume, Role, SessionId, SessionInfo, Shared, Tokens, WayIn, WebPage,
 };
 
 use crate::guest::{Guest, GuestConfig, Publish, upload_file};
@@ -323,6 +323,10 @@ impl LiveLink for NetLink {
         crate::oauth::revoke(issuer, client_id, refresh)
     }
 
+    fn password_token(&mut self, service: &str, grant: PasswordGrant) -> Result<Tokens, String> {
+        password_token(service, grant)
+    }
+
     fn web(&mut self, url: &str) -> Result<WebPage, String> {
         crate::fetch::web(url)
     }
@@ -351,6 +355,7 @@ impl LiveLink for NetLink {
                     NetReply::Tokens(crate::oauth::refresh(&issuer, &resource, &client_id, &refresh))
                 }
                 NetRequest::Revoke { issuer, client_id, refresh } => NetReply::Revoked(crate::oauth::revoke(&issuer, &client_id, &refresh)),
+                NetRequest::PasswordToken { service, grant } => NetReply::Tokens(password_token(&service, grant)),
                 NetRequest::Web { url } => NetReply::Web(crate::fetch::web(&url)),
                 NetRequest::Http { url, method } => NetReply::Http(crate::fetch::http(&url, &method)),
             };
@@ -471,6 +476,14 @@ fn account(server: &str, token: &str, req: Option<Admin>, limits: &NetLimits) ->
     let (endpoint, _) = Endpoint::parse(server)?;
     let (info, replies) = manage::account(&endpoint, token, req.into_iter().collect(), limits, CONNECT)?;
     Ok((info, replies.into_iter().next()))
+}
+
+/// See [`LiveLink::password_token`].
+fn password_token(service: &str, grant: PasswordGrant) -> Result<Tokens, String> {
+    match grant {
+        PasswordGrant::SignIn { login, password } => crate::password::sign_in(service, &login, &password),
+        PasswordGrant::Refresh { refresh } => crate::password::refresh(service, &refresh),
+    }
 }
 
 /// See [`LiveLink::share`]: as the server's operator when the address carries its key, else as

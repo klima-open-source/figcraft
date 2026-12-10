@@ -156,7 +156,7 @@ fn tokens_for_another_server_expired_or_forged_are_refused() {
             ServerMsg::Accounts(a) => a,
             other => panic!("answered {other:?}"),
         },
-        Accounts { issuer: ISSUER.into(), resource: RESOURCE.into(), me: None }
+        Accounts { issuer: ISSUER.into(), resource: RESOURCE.into(), me: None, password: String::new() }
     );
     assert!(matches!(ask(&mut anon, Admin::Publish { name: "x".into(), snapshot: snapshot("x") }), AdminReply::Failed { .. }));
 }

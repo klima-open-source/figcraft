@@ -346,7 +346,8 @@ pub(crate) fn take(mut m: ServerMsg, cfg: &GuestConfig, inbox: &Inbox, seen: &mu
         | ServerMsg::Library(_)
         | ServerMsg::Plugins(_)
         | ServerMsg::Resolved { .. }
-        | ServerMsg::Accounts(_) => {}
+        | ServerMsg::Accounts(_)
+        | ServerMsg::AccountsWithPassword(_) => {}
     }
     Taken::Continue
 }

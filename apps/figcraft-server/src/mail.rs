@@ -22,9 +22,12 @@ const HOUR: Duration = Duration::from_secs(3600);
 /// settings (placeholders in braces: [`Notice::fill`]).
 pub const INVITE_SUBJECT: &str = "{by} invited you to {org} on Kligma";
 pub const INVITE_BODY: &str =
-    "{by} ({by_email}) invited you to the organization {org} on Kligma.\n\nTo join it, open Kligma and sign in with {email}.{app}";
+    "{by} ({by_email}) invited you to the organization {org} on Kligma.\n\nTo join it, open Kligma and sign in with {email}.{password_note}{app}";
 pub const SHARE_SUBJECT: &str = "{by} shared \"{file}\" with you";
-pub const SHARE_BODY: &str = "{by} ({by_email}) shared the file \"{file}\" with you on Kligma.\n\nTo open it, open Kligma, sign in with {email} and look under Shared with you.{app}";
+pub const SHARE_BODY: &str = "{by} ({by_email}) shared the file \"{file}\" with you on Kligma.\n\nTo open it, open Kligma, sign in with {email} and look under Shared with you.{password_note}{app}";
+/// What `{password_note}` says to someone outside the workspace domains when the server makes
+/// accounts (`{password_link}` is where they choose their password).
+pub const PASSWORD_NOTE: &str = "\n\nFirst time? Choose your password at {password_link} (enter {email} there and follow the link it mails you), then sign in to Kligma with your email address and that password.";
 
 /// What the operator set (checked by [`crate::config::Config::mail`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +44,11 @@ pub struct MailConfig {
     pub invite_body: String,
     pub share_subject: String,
     pub share_body: String,
+    /// Where people outside the workspace domains choose their password, when the server makes
+    /// them accounts (`{password_link}`); empty: it doesn't, and `{password_note}` is empty.
+    pub password_link: String,
+    /// Domains whose people sign in another way: their mails have no `{password_note}`.
+    pub workspace_domains: Vec<String>,
 }
 
 /// What a mail tells someone.
@@ -126,17 +134,23 @@ impl Notice {
             Notice::Invite { .. } => (&cfg.invite_subject, &cfg.invite_body),
             Notice::Share { .. } => (&cfg.share_subject, &cfg.share_body),
         };
-        let subject = self.fill(subject, by, to, "");
+        let subject = self.fill(subject, by, to, "", "");
         let app = if cfg.app_url.is_empty() { String::new() } else { format!("\n\n{}", cfg.app_url) };
         // A subject is one line whatever the names in it hold.
         let subject: String = subject.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        Mail { to: to.to_string(), subject, body: self.fill(body, by, to, &app) }
+        let domain = to.rsplit_once('@').map_or("", |(_, d)| d).to_ascii_lowercase();
+        let outside = !cfg.password_link.is_empty() && !cfg.workspace_domains.contains(&domain);
+        let note = if outside { PASSWORD_NOTE } else { "" };
+        let body = self.fill(&body.replace("{password_note}", note), by, to, &app, &cfg.password_link);
+        Mail { to: to.to_string(), subject, body }
     }
 
     /// `text` with its placeholders filled: `{by}` and `{by_email}` (who did it), `{email}` (the
     /// address the mail goes to), `{org}` and `{role}` (an invitation), `{file}` and `{access}` (a
-    /// share: `edit`, `comment` or `view`), `{app}` (a blank line and `mail_app_url`, or nothing).
-    fn fill(&self, text: &str, by: &Account, to: &str, app: &str) -> String {
+    /// share: `edit`, `comment` or `view`), `{app}` (a blank line and `mail_app_url`, or nothing),
+    /// `{password_link}` (where people choose their password, when the server makes accounts).
+    /// `{password_note}` is said before ([`PASSWORD_NOTE`] to people outside the workspace domains).
+    fn fill(&self, text: &str, by: &Account, to: &str, app: &str, password_link: &str) -> String {
         let (org, role, file, access) = match self {
             Notice::Invite { org, role } => (plain(org), role.id(), String::new(), ""),
             Notice::Share { file, access } => (String::new(), "", plain(file), access.id()),
@@ -149,6 +163,8 @@ impl Notice {
             .replace("{role}", role)
             .replace("{file}", &file)
             .replace("{access}", access)
+            .replace("{password_link}", password_link)
+            .replace("{password_note}", "")
             .replace("{app}", app)
     }
 }

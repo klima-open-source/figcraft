@@ -237,6 +237,10 @@ impl Backend for Store {
         Store::open_account(self, ip, token)
     }
 
+    fn account_precheck(&self) -> Option<figcraft_collab_net::hub::AccountPrecheck> {
+        self.password_precheck()
+    }
+
     fn account(&mut self, ip: IpAddr, me: &figcraft_collab::message::Account, req: Admin, open: &dyn Fn(&str) -> Option<OpenFile>) -> Handled {
         self.as_account(ip, me, req, open)
     }
