@@ -9,8 +9,12 @@
 //! - **Member** and **Guest**: see the organization and who is in it; leave it.
 //!
 //! Projects and files in an organization build on this later.
+//!
+//! The server's administrators (its `superadmins` setting, by email address) see every
+//! organization, make one for an owner, give one another owner and delete any. Once there are
+//! administrators, nobody else makes an organization.
 
-use figcraft_collab::message::{Account, AdminReply, MAX_ORG_MEMBERS, MAX_ORGS, OrgDetail, OrgInfo, OrgMember, Role};
+use figcraft_collab::message::{Account, AdminReply, MAX_ORG_MEMBERS, MAX_ORGS, OrgDetail, OrgInfo, OrgMember, OrgSummary, Role};
 use serde::{Deserialize, Serialize};
 
 use super::{ORGS, Store, now, token, write_json};
@@ -149,6 +153,9 @@ impl Store {
     }
 
     pub(super) fn create_org(&mut self, me: &Account, name: &str) -> AdminReply {
+        if !self.cfg.superadmins.is_empty() && !self.is_superadmin(me) {
+            return failed(NOT_SUPERADMIN_CREATE);
+        }
         let name = match clean(name) {
             Ok(n) => n,
             Err(e) => return failed(e),
@@ -317,6 +324,7 @@ impl Store {
     pub(super) fn delete_org(&mut self, me: &Account, org: &str) -> AdminReply {
         match self.role_in(me, org) {
             Ok(Role::Owner) => {}
+            _ if self.is_superadmin(me) && self.orgs.iter().any(|o| o.id == org) => {}
             Ok(_) => return failed("only an owner deletes an organization"),
             Err(e) => return failed(e),
         }
@@ -331,4 +339,99 @@ impl Store {
             Err(e) => failed(e),
         }
     }
+
+    /// Whether `me` is one of the server's administrators (`superadmins`).
+    pub(super) fn is_superadmin(&self, me: &Account) -> bool {
+        let email = me.email.trim().to_lowercase();
+        !email.is_empty() && self.cfg.superadmins.contains(&email)
+    }
+
+    /// Every organization, by name (the server's administrators).
+    pub(super) fn all_orgs(&self, me: &Account) -> AdminReply {
+        if !self.is_superadmin(me) {
+            return failed(NOT_SUPERADMIN);
+        }
+        let mut list: Vec<OrgSummary> = self
+            .orgs
+            .iter()
+            .map(|o| {
+                let owners = o.members.iter().filter(|m| m.role == Role::Owner);
+                OrgSummary {
+                    id: o.id.clone(),
+                    name: o.name.clone(),
+                    owners: owners.clone().map(|m| m.email.clone()).collect(),
+                    pending_owners: owners.filter(|m| m.id.is_empty()).map(|m| m.email.clone()).collect(),
+                    members: u32::try_from(o.members.len()).unwrap_or(u32::MAX),
+                    created: o.created,
+                }
+            })
+            .collect();
+        list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+        AdminReply::AllOrgs(list)
+    }
+
+    /// Make an organization named `name` whose owner is `owner` (an email address, an invitation
+    /// until they sign in): its id (the server's administrators).
+    pub(super) fn create_org_for(&mut self, me: &Account, name: &str, owner: &str) -> Result<String, String> {
+        if !self.is_superadmin(me) {
+            return Err(NOT_SUPERADMIN.into());
+        }
+        let name = clean(name)?;
+        let owner = clean_email(owner)?;
+        if self.orgs.len() >= MAX_SERVER_ORGS {
+            return Err("this server keeps no more organizations".into());
+        }
+        let id = token::file_id()?;
+        let t = now();
+        let member = Member { id: String::new(), email: owner, name: String::new(), role: Role::Owner, added: t, by: me.id.clone() };
+        let org = Org { id: id.clone(), name, created: t, members: vec![member], projects: Vec::new(), groups: Vec::new() };
+        self.change_orgs(|orgs| {
+            orgs.push(org);
+            Ok(())
+        })?;
+        log::info!("event=org_created org={id} account={} for_owner=1", me.id);
+        Ok(id)
+    }
+
+    /// Make `email` an owner of `org`: a member's role changes, someone new is invited as owner
+    /// (the server's administrators).
+    pub(super) fn set_org_owner(&mut self, me: &Account, org: &str, email: &str) -> AdminReply {
+        if !self.is_superadmin(me) {
+            return failed(NOT_SUPERADMIN);
+        }
+        let email = match clean_email(email) {
+            Ok(e) => e,
+            Err(e) => return failed(e),
+        };
+        let by = me.id.clone();
+        let done = self.change_orgs(|orgs| {
+            let o = orgs.iter_mut().find(|o| o.id == org).ok_or("there's no such organization here")?;
+            if let Some(m) = o.members.iter_mut().find(|m| m.email == email) {
+                m.role = Role::Owner;
+                return Ok(());
+            }
+            if o.members.len() >= MAX_ORG_MEMBERS {
+                return Err(format!("an organization has at most {MAX_ORG_MEMBERS} members"));
+            }
+            o.members.push(Member { id: String::new(), email: email.clone(), name: String::new(), role: Role::Owner, added: now(), by });
+            Ok(())
+        });
+        match done {
+            Ok(()) => {
+                log::info!("event=org_owner_set org={org} account={}", me.id);
+                self.all_orgs(me)
+            }
+            Err(e) => failed(e),
+        }
+    }
+
+    /// Whether `email` is in organization `org` already.
+    pub(super) fn in_org(&self, org: &str, email: &str) -> bool {
+        let email = email.trim().to_lowercase();
+        self.orgs.iter().find(|o| o.id == org).is_some_and(|o| o.members.iter().any(|m| m.email == email))
+    }
 }
+
+/// What someone who isn't one of the server's administrators is told.
+const NOT_SUPERADMIN: &str = "only this server's administrators do that";
+const NOT_SUPERADMIN_CREATE: &str = "organizations are created by this server's administrators";

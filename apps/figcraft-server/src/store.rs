@@ -141,6 +141,8 @@ pub struct StoreConfig {
     /// Below this much free space on the data directory's disk, changes and new files are
     /// refused (with the reason) rather than half written.
     pub min_free_bytes: u64,
+    /// The server's administrators' email addresses, in lower case (`superadmins`).
+    pub superadmins: Vec<String>,
 }
 
 /// Hosting for the public (see the server's settings).

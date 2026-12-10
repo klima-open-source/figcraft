@@ -34,6 +34,16 @@ impl Store {
                 let o = self.orgs.iter().find(|o| &o.id == org)?;
                 (email, Notice::Invite { org: o.name.clone(), role: *role })
             }
+            Admin::CreateOrgFor { name, owner } => {
+                (owner, Notice::Invite { org: name.trim().to_string(), role: figcraft_collab::message::Role::Owner })
+            }
+            Admin::SetOrgOwner { org, email } => {
+                let o = self.orgs.iter().find(|o| &o.id == org)?;
+                if self.in_org(org, email) {
+                    return None;
+                }
+                (email, Notice::Invite { org: o.name.clone(), role: figcraft_collab::message::Role::Owner })
+            }
             Admin::ShareWith { file, email, access: Some(access) } => {
                 let meta = &self.files.get(file)?.meta;
                 let to = email.trim().to_lowercase();
@@ -86,14 +96,25 @@ impl Store {
         // What it changes, worked out before (a file moved out still counts where it was).
         let what = self.before_change(&req);
         let mail = self.mail_for(me, &req);
-        let handled = self.as_account_inner(ip, me, req, open);
-        if let Some((to, notice)) = mail
-            && !matches!(handled.reply, AdminReply::Failed { .. })
-        {
-            let now = self.clock();
-            if let Some(m) = self.mailer.as_mut() {
-                m.notify(me, &to, &notice, now);
+        // A new organization made for someone: its id is known only once it is made.
+        if let Admin::CreateOrgFor { name, owner } = &req {
+            if !self.abuse.allow(ip, Action::Admin, self.clock()) {
+                return AdminReply::Failed { reason: super::BUSY_ADMIN.into() }.into();
             }
+            return match self.create_org_for(me, name, owner) {
+                Ok(id) => {
+                    self.send(me, mail);
+                    if let Some(w) = what {
+                        self.record(me, (w.0, id, w.2, w.3));
+                    }
+                    self.all_orgs(me).into()
+                }
+                Err(reason) => AdminReply::Failed { reason }.into(),
+            };
+        }
+        let handled = self.as_account_inner(ip, me, req, open);
+        if !matches!(handled.reply, AdminReply::Failed { .. }) {
+            self.send(me, mail);
         }
         if let Some(mut w) = what
             && !matches!(handled.reply, AdminReply::Failed { .. })
@@ -107,6 +128,15 @@ impl Store {
             self.record(me, w);
         }
         handled
+    }
+
+    /// Send `mail` (worked out by [`Self::mail_for`]) from `me`.
+    fn send(&mut self, me: &Account, mail: Option<(String, Notice)>) {
+        let Some((to, notice)) = mail else { return };
+        let now = self.clock();
+        if let Some(m) = self.mailer.as_mut() {
+            m.notify(me, &to, &notice, now);
+        }
     }
 
     fn as_account_inner(&mut self, ip: IpAddr, me: &Account, req: Admin, open: &dyn Fn(&str) -> Option<OpenFile>) -> Handled {
@@ -131,6 +161,12 @@ impl Store {
                     return failed(super::BUSY_ADMIN.into());
                 }
                 return self.create_org(me, name).into();
+            }
+            Admin::AllOrgs => return self.all_orgs(me).into(),
+            Admin::SetOrgOwner { org, email } => {
+                let reply = self.set_org_owner(me, org, email);
+                let revoked = self.recheck_org(org);
+                return Handled { reply, revoked, removed: None, blocked: None };
             }
             Admin::OrgDetail { org } => return self.org_detail(me, org).into(),
             Admin::RenameOrg { org, name } => return self.rename_org(me, org, name).into(),

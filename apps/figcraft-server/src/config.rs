@@ -110,6 +110,16 @@ pub struct Config {
     pub mail_invite_body: String,
     pub mail_share_subject: String,
     pub mail_share_body: String,
+    /// The server's administrators: the email addresses (comma-separated) of the accounts that make
+    /// organizations and give them their owners, in the admin dashboard. When set, nobody else
+    /// makes an organization. Empty (the default): anyone signed in makes their own.
+    pub superadmins: String,
+    /// Where the admin dashboard listens (`127.0.0.1:8090`, behind the reverse proxy that serves
+    /// `admin_url`). Empty (the default): no dashboard.
+    pub admin_listen: String,
+    /// The dashboard's public address (`https://kligma.example.com/admin/`): the identity provider
+    /// sends people back to `<admin_url>callback`.
+    pub admin_url: String,
 }
 
 /// A setting that is never shown (`{:?}` prints it hidden).
@@ -167,6 +177,9 @@ impl Default for Config {
             mail_invite_body: String::new(),
             mail_share_subject: String::new(),
             mail_share_body: String::new(),
+            superadmins: String::new(),
+            admin_listen: String::new(),
+            admin_url: String::new(),
         }
     }
 }
@@ -234,6 +247,9 @@ impl Config {
             mail_invite_body,
             mail_share_subject,
             mail_share_body,
+            superadmins,
+            admin_listen,
+            admin_url,
         );
         Ok(())
     }
@@ -388,6 +404,44 @@ impl Config {
         }))
     }
 
+    /// The server's administrators' email addresses, in lower case.
+    pub fn superadmin_emails(&self) -> Vec<String> {
+        self.superadmins.split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect()
+    }
+
+    /// The admin dashboard's settings, when it is on: where it listens and its public address
+    /// (ending in `/`).
+    pub fn dashboard(&self) -> Result<Option<(SocketAddr, String)>, String> {
+        let listen = self.admin_listen.trim();
+        let admins = self.superadmin_emails();
+        if admins
+            .iter()
+            .any(|e| e.len() > 254 || e.split('@').count() != 2 || e.starts_with('@') || e.ends_with('@') || e.contains(char::is_whitespace))
+        {
+            return Err("`superadmins` is a comma-separated list of email addresses".into());
+        }
+        if listen.is_empty() {
+            return Ok(None);
+        }
+        let addr: SocketAddr = listen.parse().map_err(|_| "`admin_listen` must be an address with a port, like 127.0.0.1:8090".to_string())?;
+        if self.accounts()?.is_none() {
+            return Err("the admin dashboard (`admin_listen`) signs people in: set `accounts_issuer` and `accounts_resource`".into());
+        }
+        if admins.is_empty() {
+            return Err("the admin dashboard (`admin_listen`) is for the server's administrators: set `superadmins`".into());
+        }
+        let mut url = self.admin_url.trim().to_string();
+        if !url.ends_with('/') {
+            url.push('/');
+        }
+        let parsed = figcraft_collab_net::http::Url::parse(&url).map_err(|e| format!("`admin_url`: {e}"))?;
+        let local = matches!(parsed.host.as_str(), "localhost" | "127.0.0.1" | "[::1]" | "::1");
+        if !(url.starts_with("https://") || (url.starts_with("http://") && local)) || url.contains(['?', '#']) || url.len() > 500 {
+            return Err("`admin_url` must be the dashboard's https:// address without a query (http:// only on this machine), like https://kligma.example.com/admin/".into());
+        }
+        Ok(Some((addr, url)))
+    }
+
     /// The trusted proxy's address or range of addresses, when set.
     pub fn proxy(&self) -> Result<Option<ProxyRange>, String> {
         let Some(p) = self.trusted_proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) else { return Ok(None) };
@@ -408,6 +462,7 @@ impl Config {
         }
         self.accounts()?;
         self.mail()?;
+        self.dashboard()?;
         if !self.idle_days.is_finite() || !(0.0..=3650.0).contains(&self.idle_days) {
             return Err("`idle_days` must be from 0 to 3650".into());
         }
@@ -487,6 +542,7 @@ impl Config {
             },
             max_files: self.max_files,
             max_file_bytes: mib(self.file_mb()),
+            superadmins: self.superadmin_emails(),
             max_links: self.max_links,
             compact_after: self.compact_after,
             compact_bytes: mib(self.compact_mb),

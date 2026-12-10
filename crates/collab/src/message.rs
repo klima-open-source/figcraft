@@ -610,6 +610,15 @@ pub enum Admin {
     DeleteGroup { org: String, group: String },
     /// Share a file with a group of an organization (`access` `None`: stop): [`AdminReply::Sharing`].
     ShareWithGroup { file: String, org: String, group: String, access: Option<Access> },
+    /// The server's administrators (its `superadmins` setting) only, from here on. Every
+    /// organization on the server ([`AdminReply::AllOrgs`]). Servers older than this request can't
+    /// read it, nor the ones after it.
+    AllOrgs,
+    /// Make an organization for `owner` (an email address): they are its owner from the first time
+    /// they sign in with that address ([`AdminReply::AllOrgs`]).
+    CreateOrgFor { name: String, owner: String },
+    /// Make `email` an owner of `org`, invited if they aren't in it ([`AdminReply::AllOrgs`]).
+    SetOrgOwner { org: String, email: String },
 }
 
 /// Something done in an organization ([`Admin::Audit`]).
@@ -743,6 +752,19 @@ pub struct OrgInfo {
     pub name: String,
     /// The asker's role in it.
     pub role: Role,
+    pub members: u32,
+    /// Seconds since 1970.
+    pub created: u64,
+}
+
+/// An organization as the server's administrators see it ([`Admin::AllOrgs`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgSummary {
+    pub id: String,
+    pub name: String,
+    /// Its owners' email addresses, and which of them haven't signed in since they were made one.
+    pub owners: Vec<String>,
+    pub pending_owners: Vec<String>,
     pub members: u32,
     /// Seconds since 1970.
     pub created: u64,
@@ -914,6 +936,8 @@ pub enum AdminReply {
     Audit(Vec<AuditEntry>),
     /// An organization's groups, by name.
     Groups(Vec<GroupInfo>),
+    /// Every organization on the server, by name (the answer to the administrators' requests).
+    AllOrgs(Vec<OrgSummary>),
 }
 
 /// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).

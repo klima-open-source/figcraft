@@ -389,6 +389,54 @@ mail_app_url = "https://example.com/kligma"  # optional: where to get the app
   `event=mail_dropped account=… reason=too_many|queue_full`. Addresses aren't logged, only their
   domain.
 
+### Admin dashboard
+
+With `superadmins` set, organizations are made by the server's administrators, not by whoever signs
+in: the app's **New organization** is refused for everyone else, with the reason. The
+administrators make them in the admin dashboard, a web page the server serves on `admin_listen`
+behind your reverse proxy, at `admin_url`:
+
+```toml
+superadmins = "ana@example.com, luis@example.com"   # who may enter, by the address they sign in with
+admin_listen = "127.0.0.1:8090"                    # the proxy sends /admin/ here
+admin_url = "https://kligma.example.com/admin/"
+```
+
+- **Sign-in.** The dashboard signs people in with the server's identity provider (`accounts_issuer`),
+  as a public client with PKCE that registers itself once (dynamic client registration) and keeps
+  its client id in `dashboard-client.json` in the data directory. The provider must accept
+  `<admin_url>callback` as a redirect: with the bundled `authentication-system` provider, add the
+  dashboard's host to `OAUTH_REDIRECT_HOSTS`. Someone signed in who isn't in `superadmins` is told
+  the dashboard isn't for them.
+- **What it does.** It lists every organization with its owners (an owner who hasn't signed in since
+  shows as *invited*) and how many people are in it; makes an organization for an owner's email
+  address (they are its owner from the first time they sign in with it, and get an invitation mail
+  when [invitation mails](#invitation-mails) are on); adds an owner to one; and deletes one. The
+  owner then manages its people, groups and projects in the app, as before.
+- **How it is safe.** The page has no script. Every change is asked of the server's own hub on an
+  account connection with the person's access token, so the server checks the token, refuses
+  whoever isn't an administrator, and records the change in `audit.jsonl` (`createOrgFor`,
+  `setOrgOwner`, `deleteOrg`), as it does for the app. Sessions are kept in memory, end with the
+  token (at most 8 hours) and on a restart; the cookie is `Secure`, `HttpOnly` and
+  `SameSite=Strict`; every form carries a token of its session, and a form posted from another site
+  is refused.
+- **Through the proxy.** Send `/admin/*` to `admin_listen` and everything else to the server, for
+  example with Caddy:
+
+  ```
+  kligma.example.com {
+  	handle /admin/* {
+  		reverse_proxy 127.0.0.1:8090
+  	}
+  	handle {
+  		reverse_proxy 127.0.0.1:47900
+  	}
+  }
+  ```
+
+The same requests (`allOrgs`, `createOrgFor`, `setOrgOwner`) are on account connections for any
+other tool an administrator signs in with.
+
 ## Joining
 
 A [join code](#sharing-with-a-join-code) is the short way in. Share links look like the desktop
@@ -581,6 +629,9 @@ are errors):
 | `mail_from` | (none) | The sender, `Kligma <kligma@example.com>`; needed with `mail_smtp` |
 | `mail_app_url` | (none) | Where people get the app (`https://…`), at the end of every mail |
 | `mail_invite_subject`, `mail_invite_body`, `mail_share_subject`, `mail_share_body` | English | The mails' wording, with `{by}`, `{by_email}`, `{email}`, `{org}`, `{role}`, `{file}`, `{access}` and `{app}` in braces; `\n` starts a new line |
+| `superadmins` | (none) | The server's administrators, comma-separated email addresses: they make organizations and choose their owners in the [admin dashboard](#admin-dashboard), and nobody else makes one |
+| `admin_listen` | (none) | Where the admin dashboard listens (`127.0.0.1:8090`, behind the reverse proxy); needs accounts and `superadmins` |
+| `admin_url` | (none) | The dashboard's public address (`https://kligma.example.com/admin/`); the provider sends people back to `<admin_url>callback` |
 
 Each key can also come from the environment, as `FIGCRAFT_SERVER_` and the key in capitals
 (`public_url` is `FIGCRAFT_SERVER_PUBLIC_URL`, `max_file_mb` is `FIGCRAFT_SERVER_MAX_FILE_MB`):
