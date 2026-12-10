@@ -102,6 +102,12 @@ impl Request {
     fn cookie(&self, name: &str) -> Option<&str> {
         self.cookies.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
     }
+
+    /// Every value sent for cookie `name`: a browser can hold two of one name (one set over
+    /// https with `__Host-`, one over plain http without it) and send both.
+    fn cookies_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.cookies.iter().filter(move |(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
 }
 
 /// An answer.
@@ -230,7 +236,11 @@ impl Dashboard {
             return Response::redirect(&base);
         }
         let Some(route) = req.path.strip_prefix(&base) else { return Response::page(404, self.message("No encontrado", "Aquí no hay nada.")) };
-        let sid = req.cookie(COOKIE).map(str::to_string);
+        // The session of the first sid this dashboard knows, of those the browser sent.
+        let sid = {
+            let st = self.lock();
+            req.cookies_named(COOKIE).find(|s| st.sessions.contains_key(*s)).or_else(|| req.cookie(COOKIE)).map(str::to_string)
+        };
         let parts: Vec<&str> = route.split('/').collect();
         match (req.method.as_str(), parts.as_slice()) {
             ("GET", ["login"]) if self.settings.password.is_some() => self.sign_in(200, None),
@@ -416,7 +426,13 @@ impl Dashboard {
         let Some(service) = self.settings.password.clone() else { return Response::page(404, self.message("No encontrado", "Aquí no hay nada.")) };
         let sent = req.field("csrf");
         let one_use = self.lock().pending.remove(sent).filter(|(_, at)| at.elapsed() < PENDING_WAIT).is_some();
-        if !self.same_origin(req) || !one_use || !req.cookie(LOGIN_COOKIE).is_some_and(|c| same(c.as_bytes(), sent.as_bytes())) {
+        let (origin_ok, cookie_ok) = (self.same_origin(req), req.cookies_named(LOGIN_COOKIE).any(|c| same(c.as_bytes(), sent.as_bytes())));
+        if !origin_ok || !one_use || !cookie_ok {
+            log::info!(
+                "event=dashboard_form_refused origin_ok={origin_ok} one_use={one_use} cookie_ok={cookie_ok} cookie_sent={} origin={:?}",
+                req.cookie(LOGIN_COOKIE).is_some(),
+                req.origin.as_deref().unwrap_or("-")
+            );
             return self.sign_in(403, Some("Este formulario venció. Inténtalo de nuevo."));
         }
         let login = req.field("login").trim().to_lowercase();
