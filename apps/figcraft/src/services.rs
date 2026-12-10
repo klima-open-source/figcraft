@@ -112,6 +112,7 @@ impl Desktop {
                 p.recent_files = old.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
             }
             p.recent_files.truncate(figcraft_engine::cmd::file::MAX_RECENT);
+            p.upgrade_server();
             p
         });
         let reduce_motion = Arc::new(AtomicBool::new(false));

@@ -10,7 +10,7 @@
 use figcraft_collab::message::{Access, Admin, AdminReply, MAX_TEAM};
 use serde_json::{Value, json};
 
-use crate::live::{DEFAULT_SERVER, NetReply, NetRequest};
+use crate::live::{NetReply, NetRequest};
 use crate::online::{plain_server, same_server, server_host};
 use crate::{Result, Session};
 
@@ -95,10 +95,10 @@ fn listed(web: String, files: Vec<figcraft_collab::message::TeamFile>) -> TeamLi
 
 impl Session {
     /// Ask the server in Preferences for its team list (none asked when online sharing is off,
-    /// without the network, or of the public server FigCraft ships with: it keeps none).
+    /// without the network, or of FigCraft's public server: it keeps none).
     pub(crate) fn team_refresh(&mut self) -> Result<()> {
         let server = plain_server(&self.prefs.publish_server);
-        let public = option_env!("FIGCRAFT_DEFAULT_SERVER").is_none() && same_server(&server, DEFAULT_SERVER);
+        let public = same_server(&server, crate::live::UPSTREAM_SERVER);
         if server.is_empty() || public || self.live.link().is_none() || crate::file_access::network_refused().is_some() {
             self.live.team = None;
             return Ok(());

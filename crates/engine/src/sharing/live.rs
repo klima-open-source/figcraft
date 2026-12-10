@@ -75,7 +75,8 @@ pub use join::{can_remove_people, specs};
 pub use types::{
     Bind, DEFAULT_SERVER, Event, HostOptions, HttpResponse, LiveLink, MAX_NAME, MAX_PEERS, MAX_SELECTION, MAX_WEB_BYTES, NO_ACCOUNTS, NO_HOSTING,
     NO_HTTP, NO_SESSION, NO_WEB, NetReply, NetRequest, ONLINE_OFF, PEOPLE, PageInfo, PasswordGrant, PublishOptions, Published, Role, SessionId,
-    SessionInfo, Share, Shared, SharedLink, Status, TOO_LARGE_TO_JOIN, Tokens, Upload, Via, WayIn, WebPage, join_target, parse_color,
+    SessionInfo, Share, Shared, SharedLink, Status, TOO_LARGE_TO_JOIN, Tokens, UPSTREAM_SERVER, Upload, Via, WayIn, WebPage, join_target,
+    parse_color,
 };
 
 /// The view a follow last applied, and the canvas size it was fitted to: any other view means the
