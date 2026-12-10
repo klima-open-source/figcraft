@@ -170,6 +170,9 @@ pub struct Live {
     publish_failed: bool,
     /// The layer the join link named (`&node=`): the file opens on it when it first arrives.
     open_on: Option<NodeId>,
+    /// The organization file this session is (`project.open`, `project.newFile`): a copy of it is
+    /// kept on this computer for working offline ([`crate::offline`]).
+    pub org_file: Option<crate::offline::OrgFile>,
 }
 
 /// What's kept of a session you joined once it can't go on by itself. The tab stays yours to work
@@ -240,6 +243,7 @@ impl Live {
             share: self.share.take(),
             stranded: Some(held),
             confirmed_at: self.confirmed_at,
+            org_file: self.org_file.take(),
             ..Live::default()
         };
     }
@@ -253,6 +257,16 @@ impl Live {
     /// The session can be joined again in its tab (`collab.reconnect`).
     pub fn rejoinable(&self) -> bool {
         self.stranded.is_some() && !self.status.active()
+    }
+
+    /// What an offline copy of this session's file keeps ([`crate::offline`]): the server's state
+    /// as last confirmed and who you were in the file, while it syncs or since it stopped.
+    pub(crate) fn offline_state(&self) -> Option<(&figcraft_collab::Replica, Resume)> {
+        match (&self.client, &self.stranded) {
+            (Some(c), _) => Some((c.confirmed(), c.resume())),
+            (None, Some(h)) => Some((&h.confirmed, h.resume)),
+            _ => None,
+        }
     }
 
     /// The document sync client (once the welcome arrived): peers, pending batches, the user's
@@ -358,6 +372,11 @@ pub struct Lives {
     /// Team library fetches a server's notice asked for that waited for an earlier check to finish
     /// (sent from [`Session::live_poll`]).
     pub(crate) library_notices: Vec<(String, LibraryReq)>,
+    /// Where offline copies of organization files are kept (the app sets it; `None`: none are
+    /// kept, as in the CLI and tests that don't ask for them). See [`crate::offline`].
+    pub offline_dir: Option<std::path::PathBuf>,
+    /// The revisions each session's offline copy was last written at.
+    pub(crate) offline_written: BTreeMap<SessionId, Vec<u64>>,
 }
 
 impl Lives {
@@ -462,6 +481,42 @@ impl Lives {
             self.end(id);
         }
         self.sessions.insert(live.id, live);
+    }
+
+    /// A session for the offline copy of an organization file opened in tab `tab` while its server
+    /// can't be reached ([`crate::offline`]): it is one you were in that stopped, so joining it again
+    /// (`collab.reconnect`) puts what you do in the copy on top of the server's file, as after any
+    /// lost connection. `confirmed` is the server's state the copy was last in step with.
+    pub(crate) fn open_offline(
+        &mut self,
+        tab: u64,
+        info: SessionInfo,
+        confirmed: figcraft_collab::Replica,
+        resume: Resume,
+        org_file: crate::offline::OrgFile,
+        reason: String,
+    ) -> SessionId {
+        let id = self.last.saturating_add(1);
+        self.last = id;
+        let link = info.link.clone();
+        self.open(Live {
+            id,
+            status: Status::Failed { reason },
+            tab: Some(tab),
+            doc_uid: Some(tab),
+            info: Some(info),
+            stranded: Some(Stranded { link, confirmed: Box::new(confirmed), resume }),
+            org_file: Some(org_file),
+            ..Live::default()
+        });
+        id
+    }
+
+    /// Mark session `id` as organization file `file` (its offline copy is kept from now on).
+    pub(crate) fn mark_org_file(&mut self, id: SessionId, file: crate::offline::OrgFile) {
+        if let Some(l) = self.sessions.get_mut(&id) {
+            l.org_file = Some(file);
+        }
     }
 
     /// End session `id` (stop hosting or leave) and forget it.
