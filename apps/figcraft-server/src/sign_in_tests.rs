@@ -217,9 +217,10 @@ fn organizations_projects_and_sharing(a: &mut Session, url: &str, file: &str) {
 }
 
 /// An organization's design system, end to end: its owner makes a file's team library the
-/// official one and sets review rules; a new file follows it when asked, and a file opened from
-/// the organization's project follows it as it arrives. The document keeps the library's link
-/// without a token: whoever opens it reaches the library with their own account.
+/// official one; a new file follows it when asked (its library on, its own design review left as
+/// it is even when the organization keeps review rules), and a file opened from the organization's
+/// project follows it as it arrives. The document keeps the library's link without a token:
+/// whoever opens it reaches the library with their own account.
 #[test]
 fn files_of_an_organization_follow_its_design_system() {
     let (issuer, idp) = provider();
@@ -248,18 +249,19 @@ fn files_of_an_organization_follow_its_design_system() {
         (Some("Kit"), Some("strict"), Some(true))
     );
 
-    // A new file follows it when asked: the library on, the rules applied; asking again changes nothing.
+    // A new file follows it when asked: the library on, the file's own review untouched; asking
+    // again changes nothing.
     ex(&mut a, "file.new", json!({}));
     let applied = ex(&mut a, "org.applyDesignSystem", json!({"server": url, "org": org}));
-    assert_eq!((applied["library"]["added"].as_bool(), applied["review"].as_bool()), (Some(true), Some(true)), "{applied}");
+    assert_eq!(applied["library"]["added"].as_bool(), Some(true), "{applied}");
     let doc = a.doc().unwrap();
-    assert_eq!(doc.design_review.preset, figcraft_doc::DesignPreset::Strict);
+    assert!(doc.design_review.is_default(), "the organization's review rules aren't applied to files");
     let path = doc.libraries.enabled[0].path.clone();
     assert!(path.contains("org=") && !path.contains("token="), "the document keeps no token: {path}");
     let lib = doc.libraries.enabled[0].id.clone();
     assert!(ex(&mut a, "library.place", json!({"library": lib, "component": "Button", "x": 0, "y": 0}))["id"].is_u64());
     let again = ex(&mut a, "org.applyDesignSystem", json!({"server": url, "org": org}));
-    assert_eq!((again["library"]["added"].as_bool(), again["review"].as_bool()), (Some(false), Some(false)), "{again}");
+    assert_eq!(again["library"]["added"].as_bool(), Some(false), "{again}");
 
     // A file of the project opened from there follows it as it arrives.
     ex(&mut a, "file.new", json!({}));
@@ -271,7 +273,7 @@ fn files_of_an_organization_follow_its_design_system() {
     ex(&mut a, "file.close", json!({"force": true}));
     ex(&mut a, "project.open", json!({"server": url, "file": screen, "org": org}));
     pump(&mut [&mut a], "the screen opened from the project", |s| s[0].doc().is_ok_and(|d| d.name == "Pantalla" && !d.libraries.enabled.is_empty()));
-    assert_eq!(a.doc().unwrap().design_review.preset, figcraft_doc::DesignPreset::Strict);
+    assert!(a.doc().unwrap().design_review.is_default(), "the file keeps its own design review");
 }
 
 /// An organization's skills, end to end: its owner uploads a `.skill` package with a reference
@@ -334,8 +336,9 @@ fn a_file_of_an_organization_offers_its_skills() {
 
 /// An organization's design system from a Kligma file, end to end: its owner uploads the file
 /// into a project (its components published as its library, and it the official one), links the
-/// documentation and writes the guidelines; a new file of the project follows it, agents read all
-/// of it (`org.standards`), and a raw colour off the brand palette is a finding.
+/// documentation and writes the guidelines; a new file of the project follows it, and agents read
+/// all of it (`org.standards`) but not the organization's review rules, which aren't theirs to
+/// follow (nor a finding) any more.
 #[test]
 fn a_kligma_file_becomes_the_organizations_standards() {
     let (issuer, idp) = provider();
@@ -383,15 +386,13 @@ fn a_kligma_file_becomes_the_organizations_standards() {
     assert_eq!(st["library"]["enabled"], true, "{st}");
     assert!(st["library"]["components"].as_array().is_some_and(|c| c.iter().any(|x| x["name"] == "Button")), "{st}");
     let text = st["text"].as_str().unwrap();
-    assert!(text.contains("Buttons say what they do.") && text.contains("#8B5CF6"), "{text}");
+    assert!(text.contains("Buttons say what they do.") && !text.contains("#8B5CF6"), "{text}");
+    assert!(st.get("review").is_none(), "{st}");
 
-    // A raw red is off the palette; the brand colour isn't.
+    // A raw red isn't an organization finding: the brand colours are no rule of its any more.
     let red = ex(&mut a, "node.create", json!({"type": "rectangle", "x": 0, "y": 0, "width": 40, "height": 40, "props": {"fill": "#FF0000"}}));
-    let violet = ex(&mut a, "node.create", json!({"type": "rectangle", "x": 60, "y": 0, "width": 40, "height": 40, "props": {"fill": "#8B5CF6"}}));
-    let palette = |s: &mut Session, id: &Value| {
-        ex(s, "org.check", json!({"ids": [id]}))["findings"].as_array().is_some_and(|f| f.iter().any(|x| x["rule"] == "org.palette"))
-    };
-    assert!(palette(&mut a, &red["id"]) && !palette(&mut a, &violet["id"]));
+    let found = ex(&mut a, "org.check", json!({"ids": [red["id"]]}));
+    assert!(found["findings"].as_array().is_some_and(Vec::is_empty), "{found}");
 
     // A file of no organization: no standards.
     ex(&mut a, "file.new", json!({}));

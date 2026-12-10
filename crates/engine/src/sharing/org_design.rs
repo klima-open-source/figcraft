@@ -1,18 +1,19 @@
 //! An organization's design system: its official library (a file of one of its projects with a
-//! team library under it), the review rules its files follow (`design.configure`), where it is
-//! documented and the guidelines the rules can't say. Its owners and admins set it
-//! (`org.setDesignSystem`, or `org.uploadDesignSystem` with a Kligma file from disk, which becomes
-//! a file of one of its projects with its library published); every member's app applies it to the files they
-//! open from the organization's projects (`project.open` with `org`) or when asked
-//! (`org.applyDesignSystem`): the library is turned on through `library.add` and the rules through
-//! `design.configure`, each its own undo step, and only rules a file has none of its own.
+//! team library under it), where it is documented and the guidelines agents follow. Its owners
+//! and admins set it (`org.setDesignSystem`, or `org.uploadDesignSystem` with a Kligma file from
+//! disk, which becomes a file of one of its projects with its library published); every member's
+//! app applies it to the files they open from the organization's projects (`project.open` with
+//! `org`) or when asked (`org.applyDesignSystem`): the library is turned on through `library.add`,
+//! its own undo step. The server still keeps review rules for an organization (an older app may
+//! have set them), but the app neither applies them to files nor hands them to agents: each file
+//! keeps its own design review (`design.configure`).
 //!
 //! The library is kept in the document as `figcraft://join?server=…&file=…&org=…`, a link with
 //! no token: whoever opens the file reaches it with their own account, which the server gives a
 //! personal link to (as it does for a project's files). The personal link is kept in memory only.
 //!
 //! Agents always work to it in an organization's files: `org.standards` gathers the documentation,
-//! guidelines, the official library's components, styles and variables and the review rules, which
+//! guidelines and the official library's components, styles and variables, which
 //! the MCP server and the in-app agent hand them with the design and after each change
 //! ([`standards_text`]).
 
@@ -252,7 +253,6 @@ fn standards(s: &mut Session, p: &Value) -> Result<Value> {
         "docs": if d.docs.url.is_empty() { Value::Null } else { json!({"url": d.docs.url, "label": d.docs.label}) },
         "guidelines": d.docs.guidelines,
         "library": library,
-        "review": crate::design::settings_json(&d.review),
     });
     out["text"] = json!(standards_text(&out));
     Ok(out)
@@ -262,8 +262,8 @@ fn standards(s: &mut Session, p: &Value) -> Result<Value> {
 const MAX_CHECKED: usize = 500;
 
 /// `org.check`: where the changed layers `ids` (and what they hold) leave the organization's design
-/// system: raw colours off its brand palette, corner radii off its scale, text with no text style.
-/// What its review rules (`design.audit`) don't say about a single layer.
+/// system: text with no text style while it has an official library. The file's own design review
+/// (`design.audit`) says the rest.
 fn check(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "org.check";
     let Some((server, org)) = org_and_server(s, p) else { return Ok(json!({"org": null, "findings": []})) };
@@ -271,8 +271,6 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let ids: Vec<figcraft_doc::NodeId> =
         get(p, "ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(figcraft_doc::NodeId).collect()).unwrap_or_default();
     let doc = s.doc()?;
-    let brand: Vec<String> = d.review.brand.iter().map(|c| c.to_hex()).collect();
-    let radii = &d.review.radii;
     let mut todo = ids;
     let mut seen = std::collections::HashSet::new();
     let mut findings = Vec::new();
@@ -282,49 +280,9 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
         }
         let Some(n) = doc.node(id) else { continue };
         todo.extend(n.children.iter().copied());
-        let bound = |prefix: &str| n.bound.keys().any(|k| k.starts_with(prefix));
-        let mut finding = |rule: &str, message: String| {
-            findings.push(json!({"rule": rule, "severity": "medium", "node": id.0, "name": n.name, "message": message}));
-        };
-        if !brand.is_empty() {
-            for (paints, styled, key, what) in
-                [(&n.fills, n.styles.fill.is_some(), "fill", "fill"), (&n.strokes, n.styles.stroke.is_some(), "stroke", "stroke")]
-            {
-                if styled || bound(key) {
-                    continue;
-                }
-                for c in paints.iter().filter_map(|p| p.solid_color()) {
-                    let hex = c.to_hex();
-                    // Greys (black and white too) aren't accents.
-                    let grey = hex.get(0..2) == hex.get(2..4) && hex.get(2..4) == hex.get(4..6);
-                    if !grey && !brand.contains(&hex) {
-                        finding(
-                            "org.palette",
-                            format!(
-                                "its {what} #{hex} is a raw colour off the organization's brand palette ({}): use one of its library's colour styles or variables",
-                                brand.iter().map(|b| format!("#{b}")).collect::<Vec<_>>().join(", ")
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-        if !radii.is_empty() && !bound("corner") && !bound("radius") && !bound("topLeft") {
-            for r in n.corners.radii.iter().copied().filter(|r| *r > 0.0) {
-                if !radii.iter().any(|x| (x - r).abs() < 0.01) {
-                    finding(
-                        "org.radius",
-                        format!(
-                            "its corner radius {r} px is off the organization's scale ({} px)",
-                            radii.iter().map(f64::to_string).collect::<Vec<_>>().join(", ")
-                        ),
-                    );
-                    break;
-                }
-            }
-        }
         if d.library.is_some() && n.kind.text().is_some() && n.styles.text.is_none() {
-            finding("org.textStyle", "its text uses no text style: use one of the organization's library text styles".to_string());
+            findings.push(json!({"rule": "org.textStyle", "severity": "medium", "node": id.0, "name": n.name,
+                "message": "its text uses no text style: use one of the organization's library text styles"}));
         }
     }
     findings.truncate(100);
@@ -338,7 +296,7 @@ pub fn standards_text(v: &Value) -> String {
         return String::new();
     }
     let mut out = String::from(
-        "This file belongs to an organization: always follow its design system. Build with its official library's components (library.import, then instance.create; or library.place), its styles (library.applyStyle) and variables (library.importVariable, library.bindVariable) instead of raw values, keep to its review rules, and fix what the `standards` findings after a change report.",
+        "This file belongs to an organization: always follow its design system. Build with its official library's components (library.import, then instance.create; or library.place), its styles (library.applyStyle) and variables (library.importVariable, library.bindVariable) instead of raw values, and fix what the `standards` findings after a change report.",
     );
     if let Some(url) = v["docs"]["url"].as_str() {
         let label = v["docs"]["label"].as_str().filter(|l| !l.is_empty()).unwrap_or("its documentation");
@@ -365,22 +323,10 @@ pub fn standards_text(v: &Value) -> String {
             }
         }
     }
-    let r = &v["review"];
-    out.push_str(&format!("\nReview rules: preset {}", r["preset"].as_str().unwrap_or("recommended")));
-    if let Some(g) = r["grid"].as_f64().filter(|g| *g > 0.0) {
-        out.push_str(&format!(", spacing grid {g} px"));
-    }
-    for (key, label) in [("radii", "corner radii"), ("brand", "brand colours")] {
-        let items: Vec<String> = r[key].as_array().into_iter().flatten().map(|x| x.as_str().map_or_else(|| x.to_string(), str::to_string)).collect();
-        if !items.is_empty() {
-            out.push_str(&format!(", {label} {}", items.join(", ")));
-        }
-    }
     out
 }
 
-/// Apply `d` (on `server`) to the active document: its library turned on, its rules when the
-/// file has none of its own. What was done.
+/// Apply `d` (on `server`) to the active document: its library turned on. What was done.
 fn apply(s: &mut Session, server: &str, d: &OrgDesign) -> Result<Value> {
     let mut library = Value::Null;
     if let Some(lib) = &d.library {
@@ -398,14 +344,7 @@ fn apply(s: &mut Session, server: &str, d: &OrgDesign) -> Result<Value> {
         };
         library = json!({"file": lib.file, "name": lib.name, "added": added});
     }
-    let own = !s.doc()?.design_review.is_default();
-    let review = if own || d.review.is_default() {
-        false
-    } else {
-        s.execute("design.configure", &crate::design::settings_json(&d.review))?;
-        true
-    };
-    Ok(json!({"server": server, "org": d.org, "library": library, "review": review, "ownReview": own}))
+    Ok(json!({"server": server, "org": d.org, "library": library}))
 }
 
 fn apply_design_system(s: &mut Session, p: &Value) -> Result<Value> {
@@ -430,17 +369,9 @@ pub(crate) fn joined(s: &mut Session, id: crate::live::SessionId, uid: u64) {
     let done = fetch(s, "org.applyDesignSystem", &p).and_then(|(server, d)| apply(s, &server, &d));
     match done {
         Ok(v) => {
-            let added = v["library"]["added"].as_bool().unwrap_or(false);
-            let name = v["library"]["name"].as_str().unwrap_or_default().to_string();
-            let review = v["review"].as_bool().unwrap_or(false);
-            let note = match (added, review) {
-                (true, true) => Some(format!("Turned on the organization's library {name} and its review rules")),
-                (true, false) => Some(format!("Turned on the organization's library {name}")),
-                (false, true) => Some("Applied the organization's review rules".to_string()),
-                (false, false) => None,
-            };
-            if let Some(n) = note {
-                s.message = Some(n);
+            if v["library"]["added"].as_bool().unwrap_or(false) {
+                let name = v["library"]["name"].as_str().unwrap_or_default();
+                s.message = Some(format!("Turned on the organization's library {name}"));
             }
         }
         Err(e) => s.message = Some(format!("Couldn't apply the organization's design system: {e}")),
@@ -452,14 +383,14 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "org.designSystem",
             "Organization design system",
-            "{org, server?} → {server, org, library: {file, name, version, link} or null, review: {preset, grid, radii, brand, disabled}, docs: {url, label} or null, guidelines, editable (you may change it: owners and admins), choices: [{file, name, version}] (the files of its projects with a team library, for those who may change it)}: the official library and review rules the organization's files follow",
+            "{org, server?} → {server, org, library: {file, name, version, link} or null, review: {preset, grid, radii, brand, disabled}, docs: {url, label} or null, guidelines, editable (you may change it: owners and admins), choices: [{file, name, version}] (the files of its projects with a team library, for those who may change it)}: the official library and documentation the organization's files follow. `review` is what the server keeps (an older app may have set it); it isn't applied to files nor given to agents",
             false,
             design_system
         ),
         spec!(
             "org.setDesignSystem",
             "Set organization design system",
-            "{org, library? (a file id of one of the organization's projects with a team library published to the server; null: none; missing: unchanged), review? ({preset, grid, radii, brand, disabled} as design.configure; missing: unchanged), docsUrl? (an https:// address of its documentation), docsLabel?, guidelines? (Markdown, at most 4000 characters; null clears each), server?} → as org.designSystem. Owners and admins",
+            "{org, library? (a file id of one of the organization's projects with a team library published to the server; null: none; missing: unchanged), review? ({preset, grid, radii, brand, disabled} as design.configure; missing: unchanged; kept by the server only, not applied to files), docsUrl? (an https:// address of its documentation), docsLabel?, guidelines? (Markdown, at most 4000 characters; null clears each), server?} → as org.designSystem. Owners and admins",
             false,
             set_design_system
         ),
@@ -473,21 +404,21 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "org.standards",
             "Organization standards",
-            "{org?, server? (default: the organization the file in front was opened from)} → {org (null: none applies), docs: {url, label} or null, guidelines, library: {file, name, version, enabled (on in this file), id?, components?, styles?, collections?, variables? (each [{id, name, …}], at most 200)} or null, review, text (what an agent follows, in a paragraph)}: what agents always follow in an organization's files",
+            "{org?, server? (default: the organization the file in front was opened from)} → {org (null: none applies), docs: {url, label} or null, guidelines, library: {file, name, version, enabled (on in this file), id?, components?, styles?, collections?, variables? (each [{id, name, …}], at most 200)} or null, text (what an agent follows, in a paragraph)}: what agents always follow in an organization's files",
             false,
             standards
         ),
         spec!(
             "org.check",
             "Check against organization standards",
-            "{ids: [layer ids] (and what they hold, at most 500 layers), org?, server?} → {org (null: no organization's standards apply), findings: [{rule: org.palette|org.radius|org.textStyle, severity, node, name, message}]}: raw colours off the organization's brand palette, corner radii off its scale and text with no text style; changes nothing",
+            "{ids: [layer ids] (and what they hold, at most 500 layers), org?, server?} → {org (null: no organization's standards apply), findings: [{rule: org.textStyle, severity, node, name, message}]}: text with no text style while the organization has an official library; changes nothing (the file's own design review is design.audit)",
             false,
             check
         ),
         spec!(
             "org.applyDesignSystem",
             "Apply organization design system",
-            "{org, server?} → {server, org, library: {file, name, added} or null, review (the rules were applied), ownReview (the file has rules of its own, kept)}: turns the organization's library on in this file (library.add) and applies its review rules when the file has none (design.configure), each its own undo step. project.open with `org` does it when the file arrives",
+            "{org, server?} → {server, org, library: {file, name, added} or null}: turns the organization's library on in this file (library.add), its own undo step. project.open with `org` does it when the file arrives. The file's design review stays its own",
             false,
             apply_design_system
         ),

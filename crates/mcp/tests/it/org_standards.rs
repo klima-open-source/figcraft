@@ -16,12 +16,17 @@ impl Backend for Org {
         if method == "engine.execute" && params["command"] == "org.standards" {
             return Ok(self.standards.clone());
         }
-        // The organization's own check, as the engine answers it for a raw red fill (its logic is
-        // tested against a real server in figcraft-server's sign_in_tests).
+        // The organization's own check, as the engine answers it for text with no text style
+        // while the organization has an official library.
         if method == "engine.execute" && params["command"] == "org.check" {
-            let mut red = |id: &Value| self.inner.call("node.get", json!({"id": id, "depth": 0})).is_ok_and(|n| n.to_string().contains("#FF0000"));
+            let mut unstyled = |id: &Value| {
+                self.inner.call("node.get", json!({"id": id, "depth": 0})).is_ok_and(|n| {
+                    let n = n.to_string();
+                    n.contains("\"type\":\"TEXT\"") && !n.contains("textStyle")
+                })
+            };
             let ids: Vec<Value> = params["params"]["ids"].as_array().cloned().unwrap_or_default();
-            let findings: Vec<Value> = ids.iter().filter(|id| red(id)).map(|id| json!({"rule": "org.palette", "node": id})).collect();
+            let findings: Vec<Value> = ids.iter().filter(|id| unstyled(id)).map(|id| json!({"rule": "org.textStyle", "node": id})).collect();
             return Ok(json!({"org": self.standards["org"], "findings": findings}));
         }
         self.inner.call(method, params)
@@ -40,15 +45,11 @@ fn standards() -> Value {
         "docs": {"url": "https://design.example.test/kit", "label": "Kit"},
         "guidelines": "Buttons say what they do.",
         "library": {"file": "f1", "name": "Kit", "enabled": true, "id": "lib1", "components": [{"id": 7, "name": "Button"}], "styles": [{"id": "s1", "name": "Brand/Primary"}]},
-        "review": {"preset": "recommended", "grid": 8, "radii": [8], "brand": ["#8B5CF6"]},
     })
 }
 
 fn org_app() -> Org {
-    let mut b = Org { inner: Headless::new(), standards: standards() };
-    // The organization's rules, as its app applies them to the file (org.applyDesignSystem).
-    b.inner.call("engine.execute", json!({"command": "design.configure", "params": {"brand": ["#8B5CF6"], "grid": 8, "radii": [8]}})).unwrap();
-    b
+    Org { inner: Headless::new(), standards: standards() }
 }
 
 fn ok(b: &mut dyn Backend, tool: &str, args: Value) -> Value {
@@ -69,15 +70,14 @@ fn the_design_comes_with_the_organizations_standards() {
 }
 
 #[test]
-fn a_change_off_the_organizations_palette_reports_a_finding() {
+fn a_change_that_leaves_the_organizations_library_reports_a_finding() {
     let mut b = org_app();
-    let off = ok(&mut b, "create_node", json!({"type": "rectangle", "x": 0, "y": 0, "width": 40, "height": 40, "props": {"fill": "#FF0000"}}));
+    let off = ok(&mut b, "create_node", json!({"type": "text", "text": "Hola", "x": 0, "y": 0}));
     let findings = off["standards"]["findings"].as_array().cloned().unwrap_or_default();
-    assert!(!findings.is_empty(), "{off}");
-    assert!(findings.iter().any(|f| f["rule"] == "org.palette"), "{off}");
-    // The same layer brought to the brand colour: that finding is gone.
-    let fixed = ok(&mut b, "set_properties", json!({"ids": [off["id"]], "props": {"fill": "#8B5CF6"}}));
-    assert!(fixed["standards"]["findings"].as_array().is_some_and(|f| !f.iter().any(|x| x["rule"] == "org.palette")), "{fixed}");
+    assert!(findings.iter().any(|f| f["rule"] == "org.textStyle"), "{off}");
+    // A rectangle has no text to style: no such finding.
+    let shape = ok(&mut b, "create_node", json!({"type": "rectangle", "x": 0, "y": 60, "width": 40, "height": 40, "props": {"fill": "#FF0000"}}));
+    assert!(shape["standards"]["findings"].as_array().is_some_and(|f| !f.iter().any(|x| x["rule"] == "org.textStyle")), "{shape}");
     // A file of no organization: no standards in the result.
     let mut plain = Org { inner: Headless::new(), standards: json!({"org": null}) };
     let made = ok(&mut plain, "create_node", json!({"type": "rectangle", "x": 0, "y": 0, "width": 40, "height": 40, "props": {"fill": "#FF0000"}}));

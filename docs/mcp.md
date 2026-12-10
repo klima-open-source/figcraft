@@ -718,13 +718,14 @@ In a file opened from an organization's project, agents always work to its desig
 
 - `design_context` adds `standards`: the documentation link, the guidelines, the official
   library's components, styles and variables (names and ids for `library.import` then
-  `instance.create`, `library.applyStyle`, `library.bindVariable`) and the review rules. The
-  resource `figcraft://design-system` holds the same (`org.standards`).
+  `instance.create`, `library.applyStyle`, `library.bindVariable`). The resource
+  `figcraft://design-system` holds the same (`org.standards`). The organization sets no review
+  rules: each file keeps its own design review (`design.configure`).
 - Every prompt (`prompts/get`) ends with the organization's design system, not only when asked.
 - `create_node`, `set_properties` and `batch` add `standards: {findings, note}` after the change:
-  the changed layers' raw colours off the brand palette, corner radii off the scale, text with no
-  text style (`org.check`), and the review's findings (`design.audit` on those layers). The change
-  is made either way; fix the findings before going on.
+  text with no text style while the organization has an official library (`org.check`), and the
+  file's own design review (`design.audit` on those layers). The change is made either way; fix the
+  findings before going on.
 - The in-app agent gets the same design system with each request.
 
 Outside an organization's files none of this is added.
@@ -2391,18 +2392,18 @@ only: a host stops hosting it, a guest leaves it.
   `sharing.transfer {file, email}` → `{server, file, owner}`; `org.audit {org}` → `{server, entries:
   [{at, by, action, file, detail}]}` (owners and admins).
 - An organization's design system ([server.md](server.md#design-system)), each with `server?`:
-  `org.designSystem {org}` → `{server, org, library: {file, name, version, link} or null, review:
-  {preset, grid, radii, brand, disabled}, editable, choices: [{file, name, version}]}`;
-  `org.setDesignSystem {org, library? (file id or null), review? (as design.configure), docsUrl?
+  `org.designSystem {org}` → `{server, org, library: {file, name, version, link} or null, review
+  (what the server keeps; not applied to files nor given to agents), editable, choices: [{file,
+  name, version}]}`; `org.setDesignSystem {org, library? (file id or null), review? (kept by the
+  server only), docsUrl?
   (https://), docsLabel?, guidelines?}` (owners and admins) → the same, with `docs: {url, label}`
   and `guidelines`; `org.uploadDesignSystem {org, project, path}` makes a Kligma file from disk the
   official library (into the project, its library published) → `{file, name, library, official,
-  note?}`; `org.applyDesignSystem {org}` turns the library on in the file in front and applies the
-  rules when it has none → `{server, org, library: {file, name, added} or null, review,
-  ownReview}`. `project.open {file, org}` applies it when the file arrives. `org.standards` → what
+  note?}`; `org.applyDesignSystem {org}` turns the library on in the file in front (its design
+  review stays its own) → `{server, org, library: {file, name, added} or null}`. `project.open {file, org}` applies it when the file arrives. `org.standards` → what
   agents follow in the file in front (`org: null` outside an organization): `{docs, guidelines,
-  library: {name, enabled, components, styles, collections, variables}, review, text}`;
-  `org.check {ids}` → `{findings: [{rule: org.palette|org.radius|org.textStyle, node, message}]}`.
+  library: {name, enabled, components, styles, collections, variables}, text}`;
+  `org.check {ids}` → `{findings: [{rule: org.textStyle, node, message}]}`.
 - An organization's skills ([server.md](server.md#skills)), each with `server?` and `org?` (default:
   the organization the file in front was opened from): `org.skills` → `{server, org, editable,
   skills: [{skill, name, description, files, mappings, skipped, by, uploaded}]}`; `org.skill

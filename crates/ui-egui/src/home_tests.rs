@@ -1257,9 +1257,9 @@ fn deleting_an_organization_waits_for_its_name() {
     assert!(!off(&mut u), "the name: on");
 }
 
-/// The Design system tab: the official library is a card with its actions, radii and brand
-/// colours are named chips, a bad documentation address says why and keeps Save changes off, and
-/// a change shows as unsaved.
+/// The Design system tab: the official library is a card with its actions, it shows no review
+/// rules (the organization's aren't edited here), a bad documentation address says why and keeps
+/// Save changes off, and a change shows as unsaved.
 #[test]
 fn the_design_system_tab_shows_its_parts_and_checks_what_is_typed() {
     let mut u = first_run();
@@ -1278,9 +1278,10 @@ fn the_design_system_tab_shows_its_parts_and_checks_what_is_typed() {
     assert!(has_text(&s, "Kit") && has_text(&s, "Official library · version 3"));
     let found = nodes(&mut u);
     let named = |label: &str| found.iter().find(|n| n.label().is_some_and(|l| l.starts_with(label))).cloned();
-    for label in ["8 px", "#3366FF", "Change…", "Open", "Remove 8 px", "Remove #3366FF", "Add a corner radius", "Add a brand colour"] {
+    for label in ["Change…", "Open", "Documentation link", "Guidelines for agents"] {
         assert!(named(label).is_some(), "{label}");
     }
+    assert!(!has_text(&s, "Review rules") && !has_text(&s, "Strict"), "no organization review rules");
     assert!(named("Save changes").is_some_and(|n| n.is_disabled()), "nothing changed: Save changes is off");
 
     u.app.ui.home_view.org_page.design_form.docs_url = "design.example.com".into();
@@ -1321,19 +1322,15 @@ fn a_member_reads_the_design_system() {
     let s = settle(&mut u);
     assert!(has_text(&s, "Only the organization's owners and admins change it.") && has_text(&s, "Brand guide") && has_text(&s, "Plain words."));
     let found = nodes(&mut u);
-    for label in ["Save changes", "Choose an organization file…", "Upload a Kligma file…", "Add a corner radius", "Documentation link"] {
+    for label in ["Save changes", "Choose an organization file…", "Upload a Kligma file…", "Documentation link"] {
         assert!(!found.iter().any(|n| n.label().is_some_and(|l| l.starts_with(label))), "a member gets no {label}");
     }
 }
 
-/// What the design system's fields take: brand colours in any hex form become #RRGGBB, and only
-/// https addresses are kept as its documentation.
+/// Only https addresses are kept as the design system's documentation.
 #[test]
-fn design_system_fields_take_colours_and_https_addresses() {
-    use crate::home::org_admin::{brand_colour, docs_url_problem};
-    assert_eq!(brand_colour("3366ff").as_deref(), Some("#3366FF"));
-    assert_eq!(brand_colour("#abc").as_deref(), Some("#AABBCC"));
-    assert!(brand_colour("blue").is_none() && brand_colour("#12345").is_none());
+fn design_system_documentation_is_an_https_address() {
+    use crate::home::org_admin::docs_url_problem;
     assert!(docs_url_problem("").is_none() && docs_url_problem("https://design.example.com/kit").is_none());
     assert!(docs_url_problem("http://design.example.com").is_some() && docs_url_problem("https://localhost").is_some());
 }
