@@ -2,7 +2,7 @@
 //! members only read it, and the official library has to be a file of its own projects with a
 //! team library under it.
 
-use figcraft_collab::message::{Access, Admin, AdminReply, Role};
+use figcraft_collab::message::{Access, Admin, AdminReply, OrgDocs, Role};
 use figcraft_doc::{DesignPreset, DesignReview};
 use serde_json::json;
 
@@ -18,6 +18,21 @@ fn publish(raw: &mut Raw, name: &str) -> String {
         AdminReply::Published { file, .. } => file.id,
         other => panic!("{other:?}"),
     }
+}
+
+fn guide(url: &str, guidelines: &str) -> OrgDocs {
+    OrgDocs { url: url.into(), label: "Guía".into(), guidelines: guidelines.into() }
+}
+
+/// What `set` (an owner setting the design system with these docs) refuses and keeps.
+fn docs_are_checked(mut set: impl FnMut(OrgDocs) -> AdminReply) {
+    for bad in [guide("http://design.example.test", ""), guide("javascript:alert(1)", ""), guide("https://", ""), guide("https://a b", "")] {
+        assert!(matches!(set(bad.clone()), AdminReply::Failed { .. }), "{bad:?}");
+    }
+    let long = "x".repeat(figcraft_collab::message::MAX_ORG_GUIDELINES + 1);
+    assert!(matches!(set(guide("https://design.example.test", &long)), AdminReply::Failed { .. }));
+    let kept = set(guide("https://design.example.test/kit", "Buttons say what they do."));
+    assert!(matches!(&kept, AdminReply::OrgDesign(d) if d.docs.url == "https://design.example.test/kit"), "{kept:?}");
 }
 
 fn strict() -> DesignReview {
@@ -61,9 +76,10 @@ fn owners_and_admins_set_the_design_system_members_read_it() {
     for raw in [&mut bob, &mut carol] {
         ask(raw, Admin::Orgs);
     }
-    let set = |raw: &mut Raw, library: &str, review: DesignReview| {
-        ask(raw, Admin::SetOrgDesignSystem { org: org.clone(), library: Some(library.into()), review })
+    let set_with = |raw: &mut Raw, library: &str, review: DesignReview, docs: OrgDocs| {
+        ask(raw, Admin::SetOrgDesignSystem { org: org.clone(), library: Some(library.into()), review, docs })
     };
+    let set = |raw: &mut Raw, library: &str, review: DesignReview| set_with(raw, library, review, OrgDocs::default());
 
     // Not a file of the organization, or no library under it: refused.
     assert!(matches!(set(&mut ada, &loose, strict()), AdminReply::Failed { .. }), "outside the organization");
@@ -73,7 +89,9 @@ fn owners_and_admins_set_the_design_system_members_read_it() {
     assert!(matches!(set(&mut ada, &kit, huge), AdminReply::Failed { .. }));
     // A member can't; an admin can.
     assert!(matches!(set(&mut bob, &kit, strict()), AdminReply::Failed { .. }), "members only read it");
-    match set(&mut carol, &kit, strict()) {
+    // Documentation is an https:// address; the guidelines have a cap.
+    docs_are_checked(|docs| set_with(&mut ada, &kit, strict(), docs));
+    match set_with(&mut carol, &kit, strict(), guide("https://design.example.test/kit", "Buttons say what they do.")) {
         AdminReply::OrgDesign(d) => {
             assert_eq!(d.library.as_ref().map(|l| (l.file.as_str(), l.name.as_str())), Some((kit.as_str(), "Kit")));
             assert!(d.library.as_ref().is_some_and(|l| l.version > 0), "{d:?}");
@@ -86,6 +104,7 @@ fn owners_and_admins_set_the_design_system_members_read_it() {
     match ask(&mut bob, Admin::OrgDesignSystem { org: org.clone() }) {
         AdminReply::OrgDesign(d) => {
             assert_eq!(d.review, strict(), "members read the rules");
+            assert_eq!(d.docs.guidelines, "Buttons say what they do.", "and the guidelines");
             assert!(!d.editable && d.choices.is_empty(), "and can't change them");
         }
         other => panic!("{other:?}"),

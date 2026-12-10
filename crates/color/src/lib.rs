@@ -49,8 +49,23 @@ enum ColorRepr {
     Text(String),
 }
 
+/// The fields as `Serialize` writes them, for formats that aren't self-describing (the collab
+/// protocol's binary messages), which can't read the untagged [`ColorRepr`].
+#[derive(Deserialize)]
+struct ColorFields {
+    r: f32,
+    g: f32,
+    b: f32,
+    #[serde(default = "one")]
+    a: f32,
+}
+
 impl<'de> Deserialize<'de> for Color {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        if !d.is_human_readable() {
+            let ColorFields { r, g, b, a } = ColorFields::deserialize(d)?;
+            return Ok(Color::new(r, g, b, a));
+        }
         match ColorRepr::deserialize(d)? {
             ColorRepr::Obj { r, g, b, a } => Ok(Color::new(r, g, b, a)),
             ColorRepr::Arr(v) => match v.as_slice() {

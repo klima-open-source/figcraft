@@ -711,6 +711,24 @@ a later step can use `{"$step": 0, "field": "ids/0"}` to target the first match.
 | `wait_for_changes {after?, timeoutMs?, topics?, limit?}` | Wait for new comment events in the attached app; returns pending events at once, else waits up to `timeoutMs` (default 20 s, max 25 s). Pass the returned `cursor` back to keep watching. Headless returns immediately. |
 | `agent_folders {}` | Where FigCraft opens and saves files for agents: `{read_folder, write_folder, confined, roots}`, the folders this session's file access is confined to (the window's answer while it is open, otherwise the headless session's); `null` for a direction it may not use, `confined: false` (and `roots: null`) for a window attached with `--attach` that has no roots. `roots` is `{read, write, allowedServers}`: every folder that may be read and written, as confinement applies them now. |
 
+### Organization standards
+
+In a file opened from an organization's project, agents always work to its design system
+([server.md](server.md#design-system)):
+
+- `design_context` adds `standards`: the documentation link, the guidelines, the official
+  library's components, styles and variables (names and ids for `library.import` then
+  `instance.create`, `library.applyStyle`, `library.bindVariable`) and the review rules. The
+  resource `figcraft://design-system` holds the same (`org.standards`).
+- Every prompt (`prompts/get`) ends with the organization's design system, not only when asked.
+- `create_node`, `set_properties` and `batch` add `standards: {findings, note}` after the change:
+  the changed layers' raw colours off the brand palette, corner radii off the scale, text with no
+  text style (`org.check`), and the review's findings (`design.audit` on those layers). The change
+  is made either way; fix the findings before going on.
+- The in-app agent gets the same design system with each request.
+
+Outside an organization's files none of this is added.
+
 ### Design context
 
 `design_context` (the command `inspect.designContext`) reads the selection, or `ids`, or `scope`
@@ -2373,10 +2391,16 @@ only: a host stops hosting it, a guest leaves it.
 - An organization's design system ([server.md](server.md#design-system)), each with `server?`:
   `org.designSystem {org}` → `{server, org, library: {file, name, version, link} or null, review:
   {preset, grid, radii, brand, disabled}, editable, choices: [{file, name, version}]}`;
-  `org.setDesignSystem {org, library? (file id or null), review? (as design.configure)}` (owners and
-  admins) → the same; `org.applyDesignSystem {org}` turns the library on in the file in front and
-  applies the rules when it has none → `{server, org, library: {file, name, added} or null, review,
-  ownReview}`. `project.open {file, org}` applies it when the file arrives.
+  `org.setDesignSystem {org, library? (file id or null), review? (as design.configure), docsUrl?
+  (https://), docsLabel?, guidelines?}` (owners and admins) → the same, with `docs: {url, label}`
+  and `guidelines`; `org.uploadDesignSystem {org, project, path}` makes a Kligma file from disk the
+  official library (into the project, its library published) → `{file, name, library, official,
+  note?}`; `org.applyDesignSystem {org}` turns the library on in the file in front and applies the
+  rules when it has none → `{server, org, library: {file, name, added} or null, review,
+  ownReview}`. `project.open {file, org}` applies it when the file arrives. `org.standards` → what
+  agents follow in the file in front (`org: null` outside an organization): `{docs, guidelines,
+  library: {name, enabled, components, styles, collections, variables}, review, text}`;
+  `org.check {ids}` → `{findings: [{rule: org.palette|org.radius|org.textStyle, node, message}]}`.
 - An organization's skills ([server.md](server.md#skills)), each with `server?` and `org?` (default:
   the organization the file in front was opened from): `org.skills` → `{server, org, editable,
   skills: [{skill, name, description, files, mappings, skipped, by, uploaded}]}`; `org.skill

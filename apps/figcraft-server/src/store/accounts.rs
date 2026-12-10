@@ -277,7 +277,7 @@ impl Store {
             Admin::DeleteGroup { org, group } => return self.delete_group(me, org, group),
             Admin::ShareWithGroup { file, org, group, access } => return self.share_with_group(me, file, org, group, *access),
             Admin::OrgDesignSystem { org } => return self.org_design(me, org).into(),
-            Admin::SetOrgDesignSystem { org, library, review } => return self.set_org_design(me, org, library.as_deref(), review).into(),
+            Admin::SetOrgDesignSystem { org, library, review, docs } => return self.set_org_design(me, org, docs, library.as_deref(), review).into(),
             Admin::OrgSkills { org } => return self.org_skills(me, org).into(),
             Admin::OrgSkill { org, skill } => return self.org_skill(me, org, skill).into(),
             Admin::UploadSkill { org, data, .. } => return self.upload_skill(me, org, data).into(),

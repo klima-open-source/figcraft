@@ -1,4 +1,5 @@
-//! MCP resources: the document, one layer, one command and the open comments.
+//! MCP resources: the document, one layer, one command, the open comments and the design system an
+//! organization's file follows.
 
 use serde_json::{Value, json};
 
@@ -7,6 +8,7 @@ use crate::backend::Backend;
 pub const DOC_URI: &str = "figcraft://document";
 pub const COMMANDS_URI: &str = "figcraft://commands";
 pub const COMMENTS_URI: &str = "figcraft://comments";
+pub const DESIGN_SYSTEM_URI: &str = "figcraft://design-system";
 pub const NODE_TEMPLATE: &str = "figcraft://node/{id}";
 pub const COMMAND_TEMPLATE: &str = "figcraft://command/{id}";
 
@@ -20,6 +22,7 @@ pub fn list() -> Value {
         {"uri": DOC_URI, "name": "document", "title": "Active document", "description": "The active document as JSON (current page's layer tree, pages, styles, selection, history), like inspect_document.", "mimeType": "application/json"},
         {"uri": COMMANDS_URI, "name": "commands", "title": "Command catalog", "description": "Every Kligma command with label, menu, shortcut and parameter docs.", "mimeType": "application/json"},
         {"uri": COMMENTS_URI, "name": "comments", "title": "Open comments", "description": "Every open comment thread on every page, as JSON (the same objects as comment.list).", "mimeType": "application/json"},
+        {"uri": DESIGN_SYSTEM_URI, "name": "design-system", "title": "Organization design system", "description": "In a file of an organization, the design system to always follow: its documentation, guidelines, official library (components, styles, variables) and review rules (org.standards). `org` is null for other files.", "mimeType": "application/json"},
     ]})
 }
 
@@ -36,6 +39,9 @@ pub fn read(b: &mut dyn Backend, uri: &str) -> Result<Value, ReadError> {
     }
     if uri == COMMANDS_URI {
         return b.call("engine.commands", json!({})).map_err(ReadError::Backend);
+    }
+    if uri == DESIGN_SYSTEM_URI {
+        return b.call("engine.execute", json!({"command": "org.standards", "params": {}})).map_err(ReadError::Backend);
     }
     if uri == COMMENTS_URI {
         return b.call("engine.execute", json!({"command": "comment.list", "params": {"page": "all", "filter": "open"}})).map_err(ReadError::Backend);

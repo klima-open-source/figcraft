@@ -634,9 +634,16 @@ pub enum Admin {
     /// can't read it.
     OrgDesignSystem { org: String },
     /// Set an organization's design system (its owners and admins): `library` is a file of one of
-    /// its projects with a team library published under it (`None`: no official library), and
-    /// `review` the review rules its files follow ([`AdminReply::OrgDesign`]).
-    SetOrgDesignSystem { org: String, library: Option<String>, review: figcraft_doc::DesignReview },
+    /// its projects with a team library published under it (`None`: no official library),
+    /// `review` the review rules its files follow and `docs` where its documentation is and the
+    /// guidelines the rules can't say ([`AdminReply::OrgDesign`]).
+    SetOrgDesignSystem {
+        org: String,
+        library: Option<String>,
+        review: figcraft_doc::DesignReview,
+        #[serde(default)]
+        docs: OrgDocs,
+    },
     /// An organization's skills: instructions its members' agents follow, uploaded as `.skill`
     /// packages ([`AdminReply::OrgSkills`]; its members).
     OrgSkills { org: String },
@@ -837,6 +844,33 @@ pub struct OrgDesign {
     /// The files of its projects with a team library under them, which may be the official one
     /// (for those who may change it; empty for the others), by name.
     pub choices: Vec<OrgLibrary>,
+    /// Where its documentation is and its written guidelines.
+    #[serde(default)]
+    pub docs: OrgDocs,
+}
+
+/// The longest documentation address and label, and the most characters the guidelines hold.
+pub const MAX_ORG_DOCS_URL: usize = 500;
+pub const MAX_ORG_DOCS_LABEL: usize = 100;
+pub const MAX_ORG_GUIDELINES: usize = 4000;
+
+/// Where an organization's design system is documented, and the guidelines its review rules can't
+/// say (tone, layout principles), in Markdown ([`OrgDesign`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgDocs {
+    /// An `https://` address (empty: none).
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub guidelines: String,
+}
+
+impl OrgDocs {
+    pub fn is_empty(&self) -> bool {
+        self.url.is_empty() && self.label.is_empty() && self.guidelines.is_empty()
+    }
 }
 
 /// An organization's official library ([`OrgDesign`]).
