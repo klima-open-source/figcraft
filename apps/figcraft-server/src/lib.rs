@@ -13,6 +13,7 @@ pub mod accounts;
 pub mod cli;
 pub mod codes;
 pub mod config;
+pub mod dashboard;
 pub mod directory;
 pub mod disk;
 pub mod mail;
@@ -29,12 +30,18 @@ use crate::store::Store;
 /// restarting (their apps reconnect once it is back).
 pub struct Running {
     hosting: Hosting,
+    dashboard: Option<SocketAddr>,
 }
 
 impl Running {
     /// Where it listens.
     pub fn addr(&self) -> SocketAddr {
         self.hosting.addr()
+    }
+
+    /// Where the admin dashboard listens, when it is on.
+    pub fn dashboard_addr(&self) -> Option<SocketAddr> {
+        self.dashboard
     }
 
     /// Open connections.
@@ -106,7 +113,30 @@ pub fn start_with_mail(cfg: &Config, accounts: Option<accounts::Verifier>, maile
     if addr.ip().is_loopback() && cfg.public_url.is_none() {
         log::info!("only this machine can connect: listen on 0.0.0.0:{} (or behind a reverse proxy) to share", addr.port());
     }
-    Ok(Running { hosting })
+    let dashboard = match (cfg.dashboard()?, cfg.accounts()?) {
+        (Some((listen, url)), Some(accounts)) => {
+            // The dashboard asks the hub as the person signed in, over this machine.
+            let hub = match addr.ip() {
+                std::net::IpAddr::V4(ip) if ip.is_unspecified() => SocketAddr::from(([127, 0, 0, 1], addr.port())),
+                std::net::IpAddr::V6(ip) if ip.is_unspecified() => SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, addr.port())),
+                _ => addr,
+            };
+            let settings = dashboard::Settings {
+                url: url.clone(),
+                issuer: accounts.issuer,
+                resource: accounts.resource,
+                hub: figcraft_collab_net::Endpoint { host: hub.to_string(), path: "/".into(), secure: false, cert: None },
+                limits: cfg.net(),
+                data: cfg.data.clone(),
+            };
+            let listener = TcpListener::bind(listen).map_err(|e| format!("the admin dashboard can't listen on {listen}: {e}"))?;
+            let at = dashboard::Dashboard::new(settings).serve(listener)?;
+            log::info!("admin dashboard: listening on {at} for {url}");
+            Some(at)
+        }
+        _ => None,
+    };
+    Ok(Running { hosting, dashboard })
 }
 
 #[cfg(test)]
@@ -121,6 +151,8 @@ mod cli_tests;
 mod codes_tests;
 #[cfg(test)]
 mod comment_link_tests;
+#[cfg(test)]
+mod dashboard_tests;
 #[cfg(test)]
 mod directory_tests;
 #[cfg(test)]

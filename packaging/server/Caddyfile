@@ -17,6 +17,18 @@ figcraft.example.com {
 # 	}
 # }
 
+# With the admin dashboard (admin_listen = "127.0.0.1:8090", admin_url = "https://figcraft.example.com/admin/";
+# docs/server.md, "Admin dashboard"), IN PLACE OF the active block above:
+#
+# figcraft.example.com {
+# 	handle /admin/* {
+# 		reverse_proxy 127.0.0.1:8090
+# 	}
+# 	handle {
+# 		reverse_proxy 127.0.0.1:47900
+# 	}
+# }
+
 # Browser editor and server on the same hostname instead. Use this block IN PLACE OF the
 # active block above. Copy the complete browser release into /srv/figcraft-web, with index.html
 # directly inside it and subdirectories such as snippets/ kept. See packaging/web/README.md for

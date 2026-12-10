@@ -51,6 +51,8 @@ impl Store {
             Admin::CreateLink { file, access: a, .. } => ("createLink", org_of(file), file.clone(), a.id().into()),
             Admin::Revoke { file, link } => ("revoke", org_of(file), file.clone(), link.clone()),
             Admin::CreateOrg { name } => ("createOrg", String::new(), String::new(), name.clone()),
+            Admin::CreateOrgFor { name, owner } => ("createOrgFor", String::new(), String::new(), format!("{name} {owner}")),
+            Admin::SetOrgOwner { org, email } => ("setOrgOwner", org.clone(), String::new(), email.clone()),
             Admin::RenameOrg { org, name } => ("renameOrg", org.clone(), String::new(), name.clone()),
             Admin::Invite { org, email, role } => ("invite", org.clone(), String::new(), format!("{email} {}", role.id())),
             Admin::SetRole { org, email, role } => ("setRole", org.clone(), String::new(), format!("{email} {}", role.id())),

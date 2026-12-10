@@ -23,6 +23,9 @@ services:
     # Loopback only: ports Docker publishes bypass the firewall, so the proxy is the way in.
     ports:
       - "127.0.0.1:47900:47900"
+      # The admin dashboard, when FIGCRAFT_SERVER_ADMIN_LISTEN=0.0.0.0:8090 (docs/server.md,
+      # "Admin dashboard"); nothing answers here otherwise.
+      - "127.0.0.1:8090:8090"
     volumes:
       - figcraft-data:/data
 
