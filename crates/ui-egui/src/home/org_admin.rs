@@ -197,6 +197,32 @@ pub struct OrgPage {
     skills_for: Option<String>,
     pub(crate) skills: Option<Value>,
     pub(crate) skill_view: Option<Value>,
+    /// The Import from Claude Code window (open when `Some`).
+    pub(crate) import: Option<ImportWindow>,
+}
+
+/// The Import from Claude Code window: what was found in the folder looked in (`org.scanSkills`),
+/// the skills chosen (by their folder's path), and once imported what became of each.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ImportWindow {
+    pub found: Option<Value>,
+    pub chosen: std::collections::BTreeSet<String>,
+    pub results: Option<Vec<Value>>,
+    pub importing: bool,
+}
+
+impl ImportWindow {
+    /// The window showing `found`, every skill that can go chosen.
+    pub(crate) fn with(found: Value) -> Self {
+        let chosen = found["skills"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|k| k["error"].is_null())
+            .filter_map(|k| k["path"].as_str().map(str::to_string))
+            .collect();
+        ImportWindow { found: Some(found), chosen, ..ImportWindow::default() }
+    }
 }
 
 /// The Invite people window: the addresses typed (one or several, separated by commas, spaces or
@@ -304,6 +330,12 @@ enum Act {
     Skills(&'static str, Value),
     /// Pick a `.skill` file and upload it to the organization.
     UploadSkill(String),
+    /// Look for skill folders (`None`: Claude Code's ~/.claude/skills) for the Import window.
+    ScanSkills(Option<String>),
+    /// Pick a folder to look for skills in.
+    PickSkillFolder,
+    /// Import the chosen skill folders (org, folder looked in, the chosen folders).
+    ImportSkills(String, String, Vec<String>),
     /// Pick a Kligma file and make it the organization's design system, in a project (org, project).
     UploadDesign(String, String),
 }
@@ -343,6 +375,10 @@ fn page(app: &mut FigApp, ui: &mut Ui, t: &Tokens, title: &str, draw: Draw) {
     app.ui.home_view.org_page.loading = app.session.waiting_for("project.files");
     let open_name = app.session.ds().map(|d| d.doc.name.clone()).unwrap_or_default();
     app.ui.home_view.org_page.open_file = app.session.doc_org().map(|(_, org)| (org, open_name));
+    let importing = app.session.waiting_for("org.importSkills");
+    if let Some(w) = app.ui.home_view.org_page.import.as_mut() {
+        w.importing = importing;
+    }
     let mut acts = Vec::new();
     {
         let u = &mut app.ui;
@@ -366,6 +402,7 @@ pub(crate) fn window_open(u: &crate::UiState) -> bool {
         || page.new_org.is_some()
         || page.removing.is_some()
         || page.library_window.is_some()
+        || page.import.is_some()
 }
 
 /// Close the topmost of the page's windows; false when none is open.
@@ -376,7 +413,11 @@ pub(crate) fn close_window(u: &mut crate::UiState) -> bool {
         return true;
     }
     let page = &mut u.home_view.org_page;
-    page.removing.take().is_some() || page.library_window.take().is_some() || page.new_org.take().is_some() || page.invite.take().is_some()
+    page.removing.take().is_some()
+        || page.library_window.take().is_some()
+        || page.import.take().is_some()
+        || page.new_org.take().is_some()
+        || page.invite.take().is_some()
 }
 
 /// Send the Invite window's next address once the last one's answer is in, and note what became
@@ -503,6 +544,27 @@ fn apply(app: &mut FigApp, ctx: &egui::Context, server: &str, acts: Vec<Act>) {
                         app.toast(tr("Skill uploaded"));
                     }
                 });
+            }
+            Act::ScanSkills(path) => scan_skills(app, path),
+            Act::PickSkillFolder => {
+                app.pick_folder(tr("Choose a folder with skills"), move |app, path| scan_skills(app, Some(path.to_string_lossy().into_owned())));
+            }
+            Act::ImportSkills(org, path, chosen) => {
+                let params = json!({"org": org, "server": server, "path": path, "skills": chosen});
+                app.run_background(
+                    ctx,
+                    "org.importSkills",
+                    params,
+                    Box::new(move |app, _, v| {
+                        let page = &mut app.ui.home_view.org_page;
+                        if let Some(w) = page.import.as_mut() {
+                            w.results = Some(v["results"].as_array().cloned().unwrap_or_default());
+                        }
+                        if page.skills_for.as_deref() == v["org"].as_str() {
+                            page.skills = Some(v);
+                        }
+                    }),
+                );
             }
             Act::Design(cmd, mut params) => {
                 params["server"] = json!(server);
@@ -880,6 +942,25 @@ fn windows(ctx: &egui::Context, t: &Tokens, state: &orgs_ui::OrgsUi, page: &mut 
         });
         if open && !close {
             page.library_window = Some(window);
+        }
+    }
+    if let Some(mut window) = page.import.take() {
+        let (mut open, mut close) = (true, false);
+        let have: Vec<String> = page
+            .skills
+            .as_ref()
+            .and_then(|l| l["skills"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|k| k["name"].as_str().map(str::to_lowercase))
+            .collect();
+        crate::dialogs::window(tr("Import from Claude Code"), ctx).open(&mut open).show(ctx, |ui| {
+            ui.set_width(520.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            close = import_window(ui, t, &mut window, &have, &org, acts);
+        });
+        if open && !close {
+            page.import = Some(window);
         }
     }
     if let Some(form) = page.invite.as_mut() {
@@ -1776,15 +1857,121 @@ fn skills_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: b
     if editable {
         ui.add_space(12.0);
         let room = skills.len() < figcraft_engine::org_skills::MAX_ORG_SKILLS;
-        if widgets::button(ui, tr("Upload .skill…"), true, !waiting && room).clicked() {
-            acts.push(Act::UploadSkill(org.to_string()));
-        }
+        ui.horizontal(|ui| {
+            if widgets::button(ui, tr("Upload .skill…"), true, !waiting && room).clicked() {
+                acts.push(Act::UploadSkill(org.to_string()));
+            }
+            if !cfg!(target_arch = "wasm32") && widgets::button(ui, tr("Import from Claude Code…"), false, !waiting && room).clicked() {
+                acts.push(Act::ScanSkills(None));
+            }
+        });
         ui.add_space(4.0);
         widgets::label(ui, tr("A skill with the same name is replaced."), t.text_secondary);
     } else {
         ui.add_space(8.0);
         widgets::label(ui, tr("Only the organization's owners and admins change them."), t.text_secondary);
     }
+}
+
+/// Look for skill folders at `path` (`None`: Claude Code's ~/.claude/skills) and show what was
+/// found in the Import from Claude Code window.
+fn scan_skills(app: &mut FigApp, path: Option<String>) {
+    if let Some(v) = app.run("org.scanSkills", json!({"path": path})) {
+        app.ui.home_view.org_page.import = Some(ImportWindow::with(v));
+    }
+}
+
+/// "12 KB" for a person.
+fn kb(bytes: u64) -> String {
+    format!("{} KB", bytes.div_ceil(1024).max(1))
+}
+
+/// The Import from Claude Code window: the skill folders found, each chosen or not, imported as
+/// one; then what became of each. True when it should close.
+fn import_window(ui: &mut Ui, t: &Tokens, w: &mut ImportWindow, have: &[String], org: &str, acts: &mut Vec<Act>) -> bool {
+    if let Some(results) = &w.results {
+        for r in results {
+            let name = r["name"].as_str().unwrap_or_default();
+            let reason = r["reason"].as_str().unwrap_or_default();
+            let (line, color) = match r["status"].as_str() {
+                Some("uploaded") => (trf("{name}: uploaded", &[("name", &name)]), t.text),
+                Some("replaced") => (trf("{name}: replaced the organization's skill of the same name", &[("name", &name)]), t.text),
+                _ => (trf("{name}: not imported. {reason}", &[("name", &name), ("reason", &reason)]), t.danger),
+            };
+            widgets::label(ui, &line, color);
+            let left: Vec<&str> = r["leftOut"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if !left.is_empty() {
+                widgets::label(ui, &trf("Left out (not text): {files}", &[("files", &left.join(", "))]), t.text_secondary);
+            }
+            ui.add_space(6.0);
+        }
+        ui.add_space(8.0);
+        return widgets::button(ui, tr("Done"), true, true).clicked();
+    }
+    let Some(found) = &w.found else {
+        widgets::label(ui, tr("Looking for skills…"), t.text_secondary);
+        return false;
+    };
+    let path = found["path"].as_str().unwrap_or_default().to_string();
+    let skills: Vec<Value> = found["skills"].as_array().cloned().unwrap_or_default();
+    if skills.is_empty() {
+        widgets::label(ui, &trf("No Claude Code skills were found in {path}. Choose a folder.", &[("path", &path)]), t.text_secondary);
+    } else {
+        widgets::label(ui, &trf("Skills in {path}:", &[("path", &path)]), t.text_secondary);
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().max_height(320.0).id_salt("import_skills").show(ui, |ui| {
+            for k in &skills {
+                let name = k["name"].as_str().unwrap_or_default();
+                let at = k["path"].as_str().unwrap_or_default().to_string();
+                if let Some(error) = k["error"].as_str() {
+                    ui.label(RichText::new(name).font(semibold(13.0)).color(t.text_secondary));
+                    widgets::label(ui, &trf("Can't be imported: {reason}", &[("reason", &error)]), t.danger);
+                    ui.add_space(8.0);
+                    continue;
+                }
+                let on = w.chosen.contains(&at);
+                if widgets::checkbox(ui, on, name) {
+                    if on {
+                        w.chosen.remove(&at);
+                    } else {
+                        w.chosen.insert(at.clone());
+                    }
+                }
+                let files = k["files"].as_u64().unwrap_or(0).to_string();
+                let size = kb(k["bytes"].as_u64().unwrap_or(0));
+                let desc = k["description"].as_str().unwrap_or_default();
+                widgets::label(ui, &format!("{desc} · {}", trf("{files} files · {size}", &[("files", &files), ("size", &size)])), t.text_secondary);
+                if have.contains(&name.to_lowercase()) {
+                    widgets::label(ui, tr("Replaces the organization's skill of the same name."), t.text_secondary);
+                }
+                let left: Vec<&str> = k["leftOut"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if !left.is_empty() {
+                    widgets::label(ui, &trf("Left out (not text): {files}", &[("files", &left.join(", "))]), t.text_secondary);
+                }
+                ui.add_space(8.0);
+            }
+        });
+    }
+    ui.add_space(12.0);
+    let mut close = false;
+    ui.horizontal(|ui| {
+        let n = w.chosen.len();
+        let label = trf("Import ({n})", &[("n", &n.to_string())]);
+        if widgets::button(ui, &label, true, n > 0 && !w.importing).clicked() {
+            acts.push(Act::ImportSkills(org.to_string(), path.clone(), w.chosen.iter().cloned().collect()));
+        }
+        if widgets::button(ui, tr("Choose another folder…"), false, !w.importing).clicked() {
+            acts.push(Act::PickSkillFolder);
+        }
+        if widgets::button(ui, tr("Cancel"), false, true).clicked() {
+            close = true;
+        }
+    });
+    if w.importing {
+        ui.add_space(6.0);
+        widgets::label(ui, tr("Importing…"), t.text_secondary);
+    }
+    close
 }
 
 /// One skill as `org.skill` answered it: its instructions and the files it carries.

@@ -1383,6 +1383,30 @@ fn the_skills_tab_lists_each_skill_and_changes_only_for_admins() {
     u.app.ui.home_view.org_page.prime_skills("o1", list(false));
     settle(&mut u);
     assert!(named(&mut u, "Read Web") && !named(&mut u, "Delete Web") && !named(&mut u, "Upload .skill…"), "members read them, not change them");
+    assert!(!named(&mut u, "Import from Claude Code…"));
+    u.app.ui.home_view.org_page.prime_skills("o1", list(true));
+    settle(&mut u);
+    assert!(named(&mut u, "Import from Claude Code…"));
+
+    // Claude Code's skill folders, as the window lists them: each importable one chosen, the one
+    // the organization has already marked as replaced, and a broken one saying why.
+    let dir = std::env::temp_dir().join(format!("figcraft-cc-skills-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (folder, text) in [
+        ("web", "---\nname: Web\ndescription: Implement in the Nuxt app\n---\nUse components/ui.\n"),
+        ("mobile", "---\nname: Mobile\ndescription: Implement in the Flutter app\n---\nUse lib/ui.\n"),
+        ("broken", "no header"),
+    ] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join("SKILL.md"), text).unwrap();
+    }
+    let found = u.app.run("org.scanSkills", json!({"path": dir.to_string_lossy()})).unwrap();
+    u.app.ui.home_view.org_page.import = Some(crate::home::org_admin::ImportWindow::with(found));
+    let s = settle(&mut u);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(has_text(&s, "Replaces the organization's skill of the same name."), "Web is the organization's already");
+    assert!(crate::live_tests::texts(&s).iter().any(|(t, ..)| t.starts_with("Can't be imported:")), "the broken one says why");
+    assert!(named(&mut u, "Web") && named(&mut u, "Mobile") && named(&mut u, "Import (2)") && named(&mut u, "Choose another folder…"));
 }
 
 /// Home ▸ Projects shows the organization's projects as folders, each a button named after its

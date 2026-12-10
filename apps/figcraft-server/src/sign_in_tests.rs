@@ -334,6 +334,46 @@ fn a_file_of_an_organization_offers_its_skills() {
     assert!(a.execute("org.skillBook", &json!({})).is_err());
 }
 
+/// Skills kept as folders, as Claude Code keeps them, imported into an organization: the chosen
+/// one first, then the whole folder, where the one already there is replaced, a new one uploaded
+/// with its reference, and one without a header refused with why.
+#[test]
+fn claude_code_skill_folders_import_into_an_organization() {
+    let (issuer, idp) = provider();
+    let dir = TempDir::new("org-skills-folders");
+    let server = crate::start_with(&config(dir.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = Session::new();
+    a.live.install(Box::new(NetLink::new(Arc::new(|| {})).with_guest_config(quick).with_browser(browser(idp))));
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let skills = dir.path().join("claude-skills");
+    for (rel, text) in [
+        ("web/SKILL.md", "---\nname: Web\ndescription: Implement a design in the Nuxt app.\n---\nRead references/tokens.md.\n"),
+        ("web/references/tokens.md", "Colours come from `tokens.css`."),
+        ("copy/SKILL.md", "---\nname: Copy\ndescription: How we write.\n---\nShort sentences.\n"),
+        ("broken/SKILL.md", "no header"),
+    ] {
+        let p = skills.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let found = ex(&mut a, "org.scanSkills", json!({"path": skills.to_string_lossy()}));
+    assert_eq!(found["skills"].as_array().unwrap().len(), 3, "{found}");
+
+    let first = ex(&mut a, "org.importSkills", json!({"server": url, "org": org, "path": skills.to_string_lossy(), "skills": ["web"]}));
+    assert_eq!(first["results"][0]["status"], "uploaded", "{first}");
+    let all = ex(&mut a, "org.importSkills", json!({"server": url, "org": org, "path": skills.to_string_lossy()}));
+    let status = |name: &str| all["results"].as_array().unwrap().iter().find(|r| r["name"] == name).map(|r| r["status"].clone());
+    assert_eq!(status("Web"), Some(json!("replaced")), "{all}");
+    assert_eq!(status("Copy"), Some(json!("uploaded")));
+    assert_eq!(status("broken"), Some(json!("failed")));
+    let names: Vec<&str> = all["skills"].as_array().unwrap().iter().filter_map(|k| k["name"].as_str()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    let web = ex(&mut a, "org.skill", json!({"server": url, "org": org, "skill": "web"}));
+    assert_eq!(web["files"][0]["path"], "references/tokens.md", "the reference travelled with it");
+}
+
 /// An organization's design system from a Kligma file, end to end: its owner uploads the file
 /// into a project (its components published as its library, and it the official one), links the
 /// documentation and writes the guidelines; a new file of the project follows it, and agents read

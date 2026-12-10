@@ -105,6 +105,7 @@ pub use sharing::org_skills;
 pub use sharing::orgs;
 pub use sharing::people;
 pub use sharing::projects;
+pub use sharing::skill_folder;
 pub use sharing::team;
 
 pub use batch::{BatchScope, BatchStep};

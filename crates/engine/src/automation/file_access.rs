@@ -626,6 +626,13 @@ pub fn allow(path: impl AsRef<Path>, access: Access) -> Result<PathBuf> {
     }
 }
 
+/// Where `path` really is, its links followed (it may be read now): to tell whether a link inside
+/// a folder leads out of it.
+pub fn real_path(path: impl AsRef<Path>) -> Result<PathBuf> {
+    let path = path.as_ref();
+    std::fs::canonicalize(allow(path, Access::Read)?).map_err(io(path))
+}
+
 /// Whether `path` may be accessed so now.
 pub fn allowed(path: impl AsRef<Path>, access: Access) -> bool {
     allow(path, access).is_ok()

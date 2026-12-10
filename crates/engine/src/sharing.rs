@@ -12,4 +12,7 @@ pub mod org_skills;
 pub mod orgs;
 pub mod people;
 pub mod projects;
+pub mod skill_folder;
+#[cfg(test)]
+mod skill_folder_tests;
 pub mod team;
