@@ -408,4 +408,3 @@ fn a_provider_can_stay_out_of_the_apps_sign_in() {
         other => panic!("answered {other:?}"),
     }
 }
-

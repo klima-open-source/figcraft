@@ -190,7 +190,16 @@ impl Dashboard {
                     }
                     let (me, open) = (self.clone(), open.clone());
                     let spawned = std::thread::Builder::new().name("dashboard-request".into()).spawn(move || {
-                        if let Some(req) = read_request(&mut sock) {
+                        if let Some(mut req) = read_request(&mut sock) {
+                            if !secure(&me.settings) {
+                                // Over plain http (a loopback admin_url) the cookies were set without
+                                // the `__Host-` prefix: read them under the names the dashboard uses.
+                                for (name, _) in &mut req.cookies {
+                                    if [COOKIE, LOGIN_COOKIE].iter().any(|c| c.strip_prefix("__Host-") == Some(name.as_str())) {
+                                        *name = format!("__Host-{name}");
+                                    }
+                                }
+                            }
                             let res = me.handle(&req);
                             write_response(&mut sock, &res, &me.settings);
                         }
@@ -1164,6 +1173,11 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: D
     )
 }
 
+/// Whether the dashboard is served over https (a plain http `admin_url` is only allowed on loopback).
+fn secure(settings: &Settings) -> bool {
+    !settings.url.trim().starts_with("http://")
+}
+
 fn write_response(sock: &mut TcpStream, res: &Response, settings: &Settings) {
     let reason = match res.status {
         200 => "OK",
@@ -1178,7 +1192,12 @@ fn write_response(sock: &mut TcpStream, res: &Response, settings: &Settings) {
     let mut head = format!("HTTP/1.1 {} {reason}\r\n{}", res.status, security_headers(settings));
     for (k, v) in &res.headers {
         // Values are the dashboard's own: none holds a line break, but never let one through.
-        let v: String = v.chars().filter(|c| !c.is_control()).collect();
+        let mut v: String = v.chars().filter(|c| !c.is_control()).collect();
+        if k == "Set-Cookie" && !secure(settings) {
+            // Browsers don't keep a `Secure` (or `__Host-`) cookie from a plain http page, so a
+            // dashboard on this machine without TLS (loopback admin_url) sets plain ones.
+            v = v.trim_start_matches("__Host-").replace("; Secure", "");
+        }
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n", res.body.len()));
