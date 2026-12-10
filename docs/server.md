@@ -352,6 +352,10 @@ comment, view or nothing. The organization's owners and admins always edit; gues
 - A file you published signed in goes into a project of an organization you are a member of
   (`project.moveFile`, or **Organizations… ▸ Add one of your files**); the organization's admins
   move any file in or out too.
+- Members make a file directly in a project (`project.newFile`, **New file** in the project's
+  folder): an empty file published as their account, moved into the project and opened live.
+  The app keeps an offline copy of each project file it has open; see
+  [online-first.md](online-first.md).
 - Members open a project's file (`project.open`, **Open**) with a **project link** the server makes
   for the access their role gives (`Project (edit)`, `Project (view)` … in `figcraft-server links
   list`; its token kept readable in `links.json` so it can be handed out, like a team link). When the
@@ -406,6 +410,51 @@ at the company.
 - **Upgrade note.** Accounts need a server and apps of this version or newer: an older server
   refuses the account connection (the app says it doesn't take accounts), and an older app never
   opens one. No data migration; without the two settings nothing changes.
+
+### Design system
+
+An organization keeps a design system: its **official library** (a file of one of its projects
+with a [team library](#team-libraries) published under it) and the **review rules** its files
+follow (the settings `design.configure` keeps: strictness, spacing grid, corner radii, brand
+colours, rules turned off). Its owners and admins set it (`org.setDesignSystem`; Home ▸
+Organization ▸ **Design system**); its members read it (`org.designSystem`).
+
+- **Applied by the app.** A file opened from one of the organization's projects
+  (`project.open` with `org`; Home ▸ Projects, the Organizations window) turns the library on
+  (`library.add`) and takes the review rules (`design.configure`) when it has none of its own,
+  each its own undo step; the status line says what was done. `org.applyDesignSystem` (**Apply to
+  the open file**) does the same for the file in front.
+- **No token in the document.** The file keeps the library as
+  `figcraft://join?server=…&file=…&org=…`: whoever opens it reaches the library with their own
+  account (the server gives them a personal link, as for any of the project's files), so it works
+  for every member the project lets see it, and for nobody else. Such a library is checked for
+  updates when asked (`library.updates`, `library.list`), not in the background.
+- **Checks.** The official library must be a file of one of the organization's projects with a
+  library published under it; review rules keep a file's limits (32 radii, 32 brand colours, 64
+  rules turned off, a grid of 1–64 px). Changes go to `audit.jsonl` (`setOrgDesignSystem`).
+- **Upgrade note.** A server older than this version doesn't keep design systems (the app says so);
+  `orgs.json` gains a `design` entry only for organizations that set one.
+
+### Frontends
+
+An organization keeps its **frontends**: the code bases its designs are implemented in (a web app,
+a mobile app…). Each has a name, its stack (`Nuxt 3 + Tailwind`), its repository, a **skill** (how
+an agent implements a design there, in Markdown) and its **component mappings** (a
+`figcraft.connect.json`). Its owners and admins keep them (`org.saveFrontend`,
+`org.deleteFrontend`; Home ▸ Organization ▸ **Frontends**); its members read and use them.
+
+- **In the app's agent.** In a file opened from one of the organization's projects, the agent's
+  skills include each frontend as **Implement for <name>** (`org.frontendSkills`): its stack,
+  repository and skill.
+- **For outside agents (MCP).** The `implement_design` prompt takes `frontend`: the frontend's
+  mappings come into the file (`codeConnect.import`, one undo step) and its skill follows the
+  workflow. `org.useFrontend` does the same from the command line or the console (**Use … in the
+  open file**).
+- **Caps.** 16 frontends per organization, a skill of 20,000 characters, mappings of 256 KiB in the
+  connect-file shape (each link with component, language, name and template; the templates are
+  checked against the design when imported). Names are unique in the organization; a repository is
+  an `https://`, `ssh://` or `git@` address. Changes go to `audit.jsonl` (`saveFrontend`,
+  `deleteFrontend`).
 
 ### Invitation mails
 

@@ -107,14 +107,18 @@ pub enum OrgTab {
     #[default]
     People,
     Groups,
+    DesignSystem,
+    Frontends,
     Activity,
     Settings,
 }
 
 impl OrgTab {
-    const ALL: [(OrgTab, &'static str); 4] = [
+    const ALL: [(OrgTab, &'static str); 6] = [
         (OrgTab::People, tr_noop("People")),
         (OrgTab::Groups, tr_noop("Groups")),
+        (OrgTab::DesignSystem, tr_noop("Design system")),
+        (OrgTab::Frontends, tr_noop("Frontends")),
         (OrgTab::Activity, tr_noop("Activity")),
         (OrgTab::Settings, tr_noop("Settings")),
     ];
@@ -147,6 +151,106 @@ pub struct OrgPage {
     /// A folder's files are on their way (one request at a time: a second would replace it).
     loading: bool,
     previews_org: String,
+    /// The name typed for a new file in the open folder.
+    pub new_file: String,
+    /// Design system: the organization asked about, its answer (`org.designSystem`) and the form.
+    design_for: Option<String>,
+    pub(crate) design: Option<Value>,
+    pub(crate) design_form: DesignForm,
+    /// Frontends: the organization asked about, its answer (`org.frontends`) and the one being
+    /// added or changed.
+    frontends_for: Option<String>,
+    pub(crate) frontends: Option<Value>,
+    pub(crate) frontend_form: Option<FrontendForm>,
+}
+
+/// A frontend being added (`id` empty) or changed in the Frontends tab.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct FrontendForm {
+    pub id: String,
+    pub name: String,
+    pub stack: String,
+    pub repo: String,
+    pub skill: String,
+    /// Its component mappings, as a `figcraft.connect.json` holds them.
+    pub mappings: String,
+}
+
+impl FrontendForm {
+    fn from(f: &Value) -> Self {
+        let s = |k: &str| f[k].as_str().unwrap_or_default().to_string();
+        FrontendForm { id: s("frontend"), name: s("name"), stack: s("stack"), repo: s("repo"), skill: s("skill"), mappings: s("mappings") }
+    }
+}
+
+impl OrgPage {
+    /// The Design system tab as the server answered `design` for `org` (tests: no server to ask).
+    #[cfg(test)]
+    pub(crate) fn prime_design(&mut self, org: &str, design: Value) {
+        self.design_for = Some(org.to_string());
+        self.design_form = DesignForm::from(&design);
+        self.design = Some(design);
+    }
+
+    /// The Frontends tab as the server answered `list` for `org` (tests).
+    #[cfg(test)]
+    pub(crate) fn prime_frontends(&mut self, org: &str, list: Value) {
+        self.frontends_for = Some(org.to_string());
+        self.frontends = Some(list);
+    }
+}
+
+/// The Design system tab's form, filled from the server's answer.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct DesignForm {
+    /// The official library's file, or none.
+    pub library: Option<String>,
+    pub preset: String,
+    pub grid: String,
+    /// Comma-separated radii in pixels, and brand colours as `#RRGGBB`.
+    pub radii: String,
+    pub brand: String,
+}
+
+impl DesignForm {
+    /// The form for `design` (an `org.designSystem` answer).
+    pub(crate) fn from(design: &Value) -> Self {
+        let review = &design["review"];
+        let join = |v: &Value| {
+            v.as_array()
+                .into_iter()
+                .flatten()
+                .map(|x| x.as_f64().map_or_else(|| x.as_str().unwrap_or_default().to_string(), |n| n.to_string()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        DesignForm {
+            library: design["library"]["file"].as_str().map(str::to_string),
+            preset: review["preset"].as_str().unwrap_or("recommended").to_string(),
+            grid: review["grid"].as_f64().map(|g| g.to_string()).unwrap_or_default(),
+            radii: join(&review["radii"]),
+            brand: join(&review["brand"]),
+        }
+    }
+
+    /// The `review` parameter of `org.setDesignSystem`, or why the form can't be saved. The rules
+    /// the organization turned off (`disabled`) are kept as they are.
+    pub(crate) fn review(&self, design: &Value) -> Result<Value, String> {
+        let grid = match self.grid.trim() {
+            "" => None,
+            g => Some(g.parse::<f64>().map_err(|_| tr("The spacing grid is a number of pixels.").to_string())?),
+        };
+        let mut radii = Vec::new();
+        for r in self.radii.split(',').map(str::trim).filter(|r| !r.is_empty()) {
+            radii.push(r.parse::<f64>().map_err(|_| tr("Corner radii are numbers of pixels, separated by commas.").to_string())?);
+        }
+        let brand: Vec<&str> = self.brand.split(',').map(str::trim).filter(|b| !b.is_empty()).collect();
+        let mut v = json!({"preset": self.preset, "radii": radii, "brand": brand, "disabled": design["review"]["disabled"].as_array().cloned().unwrap_or_default()});
+        if let Some(g) = grid {
+            v["grid"] = json!(g);
+        }
+        Ok(v)
+    }
 }
 
 /// How the Projects folders are ordered.
@@ -167,6 +271,11 @@ enum Act {
     Audit(String),
     /// Ask for a project's files, for its folder's tiles.
     Preview(String),
+    /// An `org.*DesignSystem` command; its answer fills the Design system tab (applying says what
+    /// it did instead).
+    Design(&'static str, Value),
+    /// An `org.*Frontend*` command; its answer fills the Frontends tab (using one says what it did).
+    Frontends(&'static str, Value),
 }
 
 /// Row heights and the widest the page grows.
@@ -245,6 +354,51 @@ fn apply(app: &mut FigApp, ctx: &egui::Context, server: &str, acts: Vec<Act>) {
             Act::Project(cmd, params) => orgs_ui::project_change(app, ctx, cmd, params),
             Act::Group(cmd, params) => orgs_ui::group_change(app, ctx, cmd, params),
             Act::Audit(org) => orgs_ui::load_audit(app, ctx, &org),
+            Act::Frontends(cmd, mut params) => {
+                params["server"] = json!(server);
+                app.run_background(
+                    ctx,
+                    cmd,
+                    params,
+                    Box::new(move |app, _, v| {
+                        if cmd == "org.useFrontend" {
+                            let linked = v["linked"].as_u64().unwrap_or(0).to_string();
+                            let name = v["name"].as_str().unwrap_or_default().to_string();
+                            app.toast(trf("{name}: {linked} component mappings in this file", &[("name", &name), ("linked", &linked)]));
+                            return;
+                        }
+                        let page = &mut app.ui.home_view.org_page;
+                        if page.frontends_for.as_deref() == v["org"].as_str() {
+                            page.frontends = Some(v);
+                            if cmd != "org.frontends" {
+                                page.frontend_form = None;
+                            }
+                        }
+                    }),
+                );
+            }
+            Act::Design(cmd, mut params) => {
+                params["server"] = json!(server);
+                app.run_background(
+                    ctx,
+                    cmd,
+                    params,
+                    Box::new(move |app, _, v| {
+                        if cmd == "org.applyDesignSystem" {
+                            app.toast(applied_note(&v));
+                            return;
+                        }
+                        let page = &mut app.ui.home_view.org_page;
+                        if page.design_for.as_deref() == v["org"].as_str() {
+                            page.design_form = DesignForm::from(&v);
+                            page.design = Some(v);
+                        }
+                        if cmd == "org.setDesignSystem" {
+                            app.toast(tr("Design system saved"));
+                        }
+                    }),
+                );
+            }
             Act::Preview(project) => {
                 let org = app.ui.orgs.as_ref().and_then(|o| o.selected.clone()).unwrap_or_default();
                 let pid = project.clone();
@@ -390,6 +544,8 @@ fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage
     match page.tab {
         OrgTab::People => people_tab(ui, t, page, &org, &people, mine, me, waiting, acts),
         OrgTab::Groups => groups_tab(ui, t, state, &org, &people, mine, waiting, acts),
+        OrgTab::DesignSystem => design_tab(ui, t, page, &org, waiting, acts),
+        OrgTab::Frontends => frontends_tab(ui, t, page, &org, waiting, acts),
         OrgTab::Activity => activity_tab(ui, t, state, page, &org, &people, acts),
         OrgTab::Settings => settings_tab(ui, t, page, &org, detail.as_ref(), mine, waiting, acts),
     }
@@ -974,15 +1130,26 @@ fn folder_view(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, p: &Value
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !crate::a11y::field_focused(ui.ctx()) {
         page.folder = None;
     }
+    ui.add_space(12.0);
+    // A new file, made on the server in this project and opened live (online first).
+    if mine != Role::Guest {
+        ui.horizontal(|ui| {
+            let resp = widgets::text_input(ui, Id::unique("org_new_file_home"), &mut page.new_file, 240.0, tr("New file name"));
+            a11y::text(&resp, tr("New file name"), &page.new_file);
+            let make = widgets::button(ui, tr("New file"), true, !waiting).clicked()
+                || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !waiting);
+            if make {
+                let name = page.new_file.trim().to_string();
+                acts.push(Act::Project("project.newFile", json!({"org": org, "project": id, "name": name})));
+                page.new_file.clear();
+            }
+        });
+    }
     ui.add_space(16.0);
     let files = page.previews.get(&id).cloned().unwrap_or_default();
     if files.is_empty() {
         let n = p["files"].as_u64().unwrap_or_default();
-        let say = if n > 0 {
-            tr("Asking the server…")
-        } else {
-            tr("This project has no files yet. Publish a file signed in and add it to the project from Organizations…")
-        };
+        let say = if n > 0 { tr("Asking the server…") } else { tr("This project has no files yet. Make one with New file.") };
         widgets::label(ui, say, t.text_secondary);
         return;
     }
@@ -1008,7 +1175,7 @@ fn folder_view(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, p: &Value
                 let at = f["updated"].as_u64().or_else(|| f["created"].as_u64()).unwrap_or_default();
                 ui.painter().text(pos2(r.min.x + 12.0, r.max.y - 24.0), egui::Align2::LEFT_TOP, updated(at), regular(11.0), t.text_secondary);
                 if resp.clicked() && !waiting {
-                    acts.push(Act::Project("project.open", json!({"file": file})));
+                    acts.push(Act::Project("project.open", json!({"file": file, "org": org})));
                 }
             }
         });
@@ -1089,6 +1256,276 @@ fn activity_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut
             ui.label(RichText::new(crate::canvas::comments::ago(at)).font(regular(11.0)).color(t.text_secondary)).on_hover_text(date(at));
         });
     }
+}
+
+/// The Frontends tab: the code bases the organization implements its designs in, each with its
+/// stack, repository, the skill an agent follows there and its component mappings. Owners and
+/// admins add, change and remove them; everyone can bring one's mappings into the open file. The
+/// agent lists each as a skill ("Implement for …") in files opened from the organization.
+fn frontends_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: bool, acts: &mut Vec<Act>) {
+    if page.frontends_for.as_deref() != Some(org) {
+        page.frontends_for = Some(org.to_string());
+        page.frontends = None;
+        page.frontend_form = None;
+        acts.push(Act::Frontends("org.frontends", json!({"org": org})));
+    }
+    let Some(list) = page.frontends.clone() else {
+        widgets::label(ui, tr("Asking the server…"), t.text_secondary);
+        return;
+    };
+    let editable = list["editable"].as_bool().unwrap_or(false);
+    widgets::label(
+        ui,
+        tr(
+            "Agents implement a design for the frontend you pick, following its skill and its component mappings. In files opened from the organization, the agent lists each one as a skill.",
+        ),
+        t.text_secondary,
+    );
+    ui.add_space(12.0);
+    if let Some(form) = page.frontend_form.as_mut() {
+        frontend_form(ui, t, form, org, waiting, acts);
+        // Saved, the answer closes it; Escape closes it unsaved.
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            page.frontend_form = None;
+        }
+        return;
+    }
+    let frontends: Vec<Value> = list["frontends"].as_array().cloned().unwrap_or_default();
+    if frontends.is_empty() {
+        widgets::label(ui, tr("No frontends yet."), t.text_secondary);
+    }
+    for f in &frontends {
+        let r = row(ui, t, ROW_H);
+        let name = f["name"].as_str().unwrap_or_default().to_string();
+        let id = f["frontend"].as_str().unwrap_or_default().to_string();
+        cell(ui, r, r.min.x, r.max.x - 300.0, |ui| {
+            ui.label(RichText::new(&name).font(semibold(13.0)).color(t.text));
+            let links = f["links"].as_u64().unwrap_or(0).to_string();
+            let line = trf(
+                "{stack} · {links} component mappings",
+                &[("stack", &f["stack"].as_str().filter(|s| !s.is_empty()).unwrap_or("—")), ("links", &links)],
+            );
+            ui.label(RichText::new(line).font(regular(11.0)).color(t.text_secondary));
+        });
+        cell(ui, r, r.max.x - 300.0, r.max.x, |ui| {
+            if widgets::button(ui, &trf("Use {name} in the open file", &[("name", &name)]), false, !waiting).clicked() {
+                acts.push(Act::Frontends("org.useFrontend", json!({"org": org, "frontend": id})));
+            }
+            if editable {
+                if widgets::button(ui, &trf("Edit {name}", &[("name", &name)]), false, !waiting).clicked() {
+                    page.frontend_form = Some(FrontendForm::from(f));
+                }
+                if widgets::button(ui, &trf("Delete {name}", &[("name", &name)]), false, !waiting).clicked() {
+                    acts.push(Act::Frontends("org.deleteFrontend", json!({"org": org, "frontend": id})));
+                }
+            }
+        });
+    }
+    if editable {
+        ui.add_space(12.0);
+        if widgets::button(ui, tr("Add frontend"), true, !waiting && frontends.len() < figcraft_engine::org_frontends::MAX_FRONTENDS).clicked() {
+            page.frontend_form = Some(FrontendForm::default());
+        }
+    } else {
+        ui.add_space(8.0);
+        widgets::label(ui, tr("Only the organization's owners and admins change them."), t.text_secondary);
+    }
+}
+
+/// The form for a frontend being added or changed.
+fn frontend_form(ui: &mut Ui, t: &Tokens, form: &mut FrontendForm, org: &str, waiting: bool, acts: &mut Vec<Act>) {
+    egui::Frame::NONE.fill(t.panel).stroke(Stroke::new(1.0, t.border)).corner_radius(CornerRadius::same(8)).inner_margin(16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let title = if form.id.is_empty() { tr("Add frontend").to_string() } else { trf("Edit {name}", &[("name", &form.name)]) };
+        ui.label(RichText::new(title).font(semibold(13.0)).color(t.text));
+        ui.add_space(10.0);
+        let lines: [(&str, &str, &str, &mut String); 3] = [
+            ("frontend_name", tr_noop("Name"), "Web", &mut form.name),
+            ("frontend_stack", tr_noop("Stack"), "Nuxt 3 + Tailwind", &mut form.stack),
+            ("frontend_repo", tr_noop("Repository"), "https://gitlab.com/…", &mut form.repo),
+        ];
+        for (id, label, hint, text) in lines {
+            ui.horizontal(|ui| {
+                ui.add_sized([120.0, 24.0], egui::Label::new(RichText::new(tr(label)).font(regular(12.0)).color(t.text_secondary)));
+                let resp = widgets::text_input(ui, Id::unique(id), text, 320.0, hint);
+                a11y::text(&resp, tr(label), text);
+            });
+            ui.add_space(6.0);
+        }
+        let areas: [(&str, &str, &mut String); 2] = [
+            ("frontend_skill", tr_noop("Skill: how an agent implements a design here (Markdown)"), &mut form.skill),
+            ("frontend_mappings", tr_noop("Component mappings (figcraft.connect.json)"), &mut form.mappings),
+        ];
+        for (id, label, text) in areas {
+            ui.label(RichText::new(tr(label)).font(regular(12.0)).color(t.text_secondary));
+            ui.add_space(4.0);
+            let resp = ui.add(
+                egui::TextEdit::multiline(text).id(Id::unique(id)).desired_rows(6).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace),
+            );
+            a11y::text(&resp, tr(label), text);
+            ui.add_space(8.0);
+        }
+        ui.horizontal(|ui| {
+            if widgets::button(ui, tr("Save"), true, !form.name.trim().is_empty() && !waiting).clicked() {
+                let mut p =
+                    json!({"org": org, "name": form.name, "stack": form.stack, "repo": form.repo, "skill": form.skill, "mappings": form.mappings});
+                if !form.id.is_empty() {
+                    p["frontend"] = json!(form.id);
+                }
+                acts.push(Act::Frontends("org.saveFrontend", p));
+            }
+            widgets::label(ui, tr("Escape cancels."), t.text_secondary);
+        });
+    });
+}
+
+/// What `org.applyDesignSystem` did, for a toast.
+fn applied_note(v: &Value) -> String {
+    let added = v["library"]["added"].as_bool().unwrap_or(false);
+    let review = v["review"].as_bool().unwrap_or(false);
+    let name = v["library"]["name"].as_str().unwrap_or_default();
+    match (added, review) {
+        (true, true) => trf("Turned on {name} and the review rules in this file", &[("name", &name)]),
+        (true, false) => trf("Turned on {name} in this file", &[("name", &name)]),
+        (false, true) => tr("Applied the review rules to this file").to_string(),
+        (false, false) => tr("This file follows the design system already").to_string(),
+    }
+}
+
+/// The review presets, as `design.configure` names them, and their labels.
+const PRESETS: [(&str, &str); 3] =
+    [("recommended", tr_noop("Recommended")), ("strict", tr_noop("Strict")), ("accessibility", tr_noop("Accessibility"))];
+
+/// The Design system tab: the official library and the review rules the organization's files
+/// follow. Owners and admins change them; files opened from the organization's projects turn the
+/// library on and take the rules when they have none of their own.
+fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: bool, acts: &mut Vec<Act>) {
+    if page.design_for.as_deref() != Some(org) {
+        page.design_for = Some(org.to_string());
+        page.design = None;
+        acts.push(Act::Design("org.designSystem", json!({"org": org})));
+    }
+    let Some(design) = page.design.clone() else {
+        widgets::label(ui, tr("Asking the server…"), t.text_secondary);
+        return;
+    };
+    let editable = design["editable"].as_bool().unwrap_or(false);
+    widgets::label(
+        ui,
+        tr("Files opened from the organization's projects turn this library on, and take these review rules when they have none of their own."),
+        t.text_secondary,
+    );
+    ui.add_space(16.0);
+
+    // The official library.
+    ui.label(RichText::new(tr("Official library")).font(semibold(12.0)).color(t.text));
+    ui.add_space(6.0);
+    let choices: Vec<(String, String)> = design["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| (c["file"].as_str().unwrap_or_default().to_string(), c["name"].as_str().unwrap_or_default().to_string()))
+        .collect();
+    let current_name = design["library"]["name"].as_str().unwrap_or_default().to_string();
+    let shown = match &page.design_form.library {
+        None => tr("None").to_string(),
+        Some(f) => choices.iter().find(|(id, _)| id == f).map_or_else(|| current_name.clone(), |(_, n)| n.clone()),
+    };
+    if editable {
+        ui.horizontal(|ui| {
+            let resp = widgets::dropdown(ui, &shown, 240.0, None);
+            a11y::combo(&resp, tr("Official library"), &shown, a11y::menu_open(&resp));
+            crate::right::menu_popup(&resp).show(|ui| {
+                if crate::right::menu_item(ui, tr("None"), "") {
+                    page.design_form.library = None;
+                    ui.close();
+                }
+                for (id, name) in &choices {
+                    if crate::right::menu_item(ui, name, "") {
+                        page.design_form.library = Some(id.clone());
+                        ui.close();
+                    }
+                }
+            });
+        });
+        if choices.is_empty() {
+            ui.add_space(4.0);
+            widgets::label(
+                ui,
+                tr("Publish a file's library to the server and move the file into one of the projects to offer it here."),
+                t.text_secondary,
+            );
+        }
+    } else {
+        widgets::label(ui, &shown, t.text);
+    }
+    ui.add_space(20.0);
+
+    // The review rules.
+    ui.label(RichText::new(tr("Review rules")).font(semibold(12.0)).color(t.text));
+    ui.add_space(6.0);
+    let preset_label =
+        PRESETS.iter().find(|(id, _)| *id == page.design_form.preset).map_or_else(|| page.design_form.preset.clone(), |(_, l)| tr(l).to_string());
+    if editable {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Strictness")).font(regular(12.0)).color(t.text_secondary));
+            let resp = widgets::dropdown(ui, &preset_label, 160.0, None);
+            a11y::combo(&resp, tr("Strictness"), &preset_label, a11y::menu_open(&resp));
+            crate::right::menu_popup(&resp).show(|ui| {
+                for (id, label) in PRESETS {
+                    if crate::right::menu_item(ui, tr(label), "") {
+                        page.design_form.preset = id.to_string();
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.add_space(8.0);
+        let fields: [(&str, &str, &mut String); 3] = [
+            ("org_design_grid", tr_noop("Spacing grid (px)"), &mut page.design_form.grid),
+            ("org_design_radii", tr_noop("Corner radii (px, comma-separated)"), &mut page.design_form.radii),
+            ("org_design_brand", tr_noop("Brand colours (#RRGGBB, comma-separated)"), &mut page.design_form.brand),
+        ];
+        for (id, label, text) in fields {
+            ui.horizontal(|ui| {
+                ui.add_sized([240.0, 24.0], egui::Label::new(RichText::new(tr(label)).font(regular(12.0)).color(t.text_secondary)));
+                let resp = widgets::text_input(ui, Id::unique(id), text, 280.0, "");
+                a11y::text(&resp, tr(label), text);
+            });
+            ui.add_space(6.0);
+        }
+    } else {
+        let summary = trf(
+            "{preset} · grid {grid} px · radii {radii} · brand {brand}",
+            &[
+                ("preset", &preset_label),
+                ("grid", &page.design_form.grid),
+                ("radii", &if page.design_form.radii.is_empty() { "—".to_string() } else { page.design_form.radii.clone() }),
+                ("brand", &if page.design_form.brand.is_empty() { "—".to_string() } else { page.design_form.brand.clone() }),
+            ],
+        );
+        widgets::label(ui, &summary, t.text);
+        ui.add_space(6.0);
+        widgets::label(ui, tr("Only the organization's owners and admins change it."), t.text_secondary);
+    }
+    ui.add_space(16.0);
+    ui.horizontal(|ui| {
+        if editable {
+            let review = page.design_form.review(&design);
+            let changed = page.design_form != DesignForm::from(&design);
+            if widgets::button(ui, tr("Save"), true, changed && review.is_ok() && !waiting).clicked()
+                && let Ok(review) = &review
+            {
+                acts.push(Act::Design("org.setDesignSystem", json!({"org": org, "library": page.design_form.library, "review": review})));
+            }
+            if let Err(why) = review {
+                widgets::label(ui, &why, t.danger);
+            }
+        }
+        if widgets::button(ui, tr("Apply to the open file"), false, !waiting).clicked() {
+            acts.push(Act::Design("org.applyDesignSystem", json!({"org": org})));
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

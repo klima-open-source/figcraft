@@ -182,6 +182,8 @@ mod download_burst_tests;
 #[cfg(test)]
 mod dst_crash_tests;
 #[cfg(test)]
+mod frontends_tests;
+#[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
 mod idle_io_tests;
@@ -199,6 +201,10 @@ mod library_notice_tests;
 mod library_tests;
 #[cfg(test)]
 mod mail_tests;
+#[cfg(test)]
+mod online_first_tests;
+#[cfg(test)]
+mod org_design_tests;
 #[cfg(test)]
 mod orgs_tests;
 #[cfg(test)]

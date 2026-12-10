@@ -2351,7 +2351,12 @@ only: a host stops hosting it, a guest leaves it.
   {org, project, name?, access?}` and `project.delete {org, project}` → `{server, projects:
   [{project, org, name, access, yours, files, created}]}`; `project.files {org, project}` →
   `{server, files: [...]}`; `project.moveFile {file, org?, project? (null: out)}`; `project.open
-  {file}` joins the file with the access your role gives → the session plus `access`.
+  {file}` joins the file with the access your role gives → the session plus `access` and
+  `offline: false`, or, when the server can't be reached and this computer keeps an offline copy,
+  opens the copy not connected → `{session, offline: true, file, server, name, saved}`
+  (`collab.reconnect` syncs it; [online-first.md](online-first.md)); `project.newFile {org,
+  project, name?}` makes an empty file on the server in the project and opens it live → as
+  `project.open` plus `file` and `project`.
 - Sharing a file with people ([server.md](server.md#sharing-a-file-with-people)), each with
   `server?`: `sharing.info {file}`, `sharing.add {file, email, access? (edit|comment|view; default
   edit)}`, `sharing.remove {file, email}` and `sharing.general {file, access (edit|comment|view|
@@ -2365,6 +2370,22 @@ only: a host stops hosting it, a guest leaves it.
   `sharing.removeGroup {file, group}` → as `sharing.info` (people rows for groups have `group` set);
   `sharing.transfer {file, email}` → `{server, file, owner}`; `org.audit {org}` → `{server, entries:
   [{at, by, action, file, detail}]}` (owners and admins).
+- An organization's design system ([server.md](server.md#design-system)), each with `server?`:
+  `org.designSystem {org}` → `{server, org, library: {file, name, version, link} or null, review:
+  {preset, grid, radii, brand, disabled}, editable, choices: [{file, name, version}]}`;
+  `org.setDesignSystem {org, library? (file id or null), review? (as design.configure)}` (owners and
+  admins) → the same; `org.applyDesignSystem {org}` turns the library on in the file in front and
+  applies the rules when it has none → `{server, org, library: {file, name, added} or null, review,
+  ownReview}`. `project.open {file, org}` applies it when the file arrives.
+- An organization's frontends ([server.md](server.md#frontends)), each with `server?` and `org?`
+  (default: the organization the file in front was opened from): `org.frontends` → `{server, org,
+  editable, frontends: [{frontend, name, stack, repo, skill, mappings, links}]}`;
+  `org.saveFrontend {org, frontend? (id or name: change it), name, stack?, repo?, skill?, mappings?
+  | mappingsPath?}` and `org.deleteFrontend {org, frontend}` (owners and admins) → the same;
+  `org.useFrontend {frontend}` brings its mappings into the file in front → `{…, skill, linked,
+  warnings}`; `org.frontendSkills` → `{skills: [{name, description, body}]}`. The
+  `implement_design` prompt takes `frontend`: its mappings come into the file and its skill follows
+  the workflow.
 - `collab.report {reason}` (at most 500 characters) reports the file you joined on a server to its
   operator → `{sent}`; the session's message says when the server kept it, or why not (ten an hour
   per address). Servers older than this version don't take reports (`hosting` is null).

@@ -629,6 +629,23 @@ pub enum Admin {
     CreateOrgFor { name: String, owner: String },
     /// Make `email` an owner of `org`, invited if they aren't in it ([`AdminReply::AllOrgs`]).
     SetOrgOwner { org: String, email: String },
+    /// Not only the administrators' again: an organization's design system, its official library
+    /// and review rules ([`AdminReply::OrgDesign`]; its members). Servers older than this request
+    /// can't read it.
+    OrgDesignSystem { org: String },
+    /// Set an organization's design system (its owners and admins): `library` is a file of one of
+    /// its projects with a team library published under it (`None`: no official library), and
+    /// `review` the review rules its files follow ([`AdminReply::OrgDesign`]).
+    SetOrgDesignSystem { org: String, library: Option<String>, review: figcraft_doc::DesignReview },
+    /// An organization's frontends, the code bases its designs are implemented in
+    /// ([`AdminReply::Frontends`]; its members).
+    Frontends { org: String },
+    /// Add a frontend to an organization (`frontend.id` empty) or change the one of its id (its
+    /// owners and admins): [`AdminReply::Frontends`].
+    SaveFrontend { org: String, frontend: Frontend },
+    /// Remove an organization's frontend `frontend` (its id; owners and admins):
+    /// [`AdminReply::Frontends`].
+    DeleteFrontend { org: String, frontend: String },
 }
 
 /// Something done in an organization ([`Admin::Audit`]).
@@ -801,6 +818,66 @@ pub struct OrgDetail {
     pub members: Vec<OrgMember>,
 }
 
+/// An organization's design system ([`Admin::OrgDesignSystem`]): the library and review rules the
+/// files in its projects follow.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OrgDesign {
+    pub org: String,
+    /// Its official library: a file of one of its projects with a team library under it.
+    pub library: Option<OrgLibrary>,
+    /// The review rules its files follow (`design.configure`).
+    pub review: figcraft_doc::DesignReview,
+    /// Whether the asker may change it (the organization's owners and admins).
+    pub editable: bool,
+    /// The files of its projects with a team library under them, which may be the official one
+    /// (for those who may change it; empty for the others), by name.
+    pub choices: Vec<OrgLibrary>,
+}
+
+/// An organization's official library ([`OrgDesign`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgLibrary {
+    /// The file it is published under.
+    pub file: String,
+    /// The file's name.
+    pub name: String,
+    /// The library's latest version on the server (0: none published any more).
+    pub version: u64,
+}
+
+/// Most frontends an organization keeps; the most characters a frontend's skill holds, and the
+/// most bytes its component mappings take.
+pub const MAX_FRONTENDS: usize = 16;
+pub const MAX_FRONTEND_SKILL: usize = 20_000;
+pub const MAX_FRONTEND_MAPPINGS: usize = 256 * 1024;
+
+/// A code base an organization implements its designs in ([`Admin::Frontends`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Frontend {
+    /// Its id (the server gives one to a new frontend).
+    pub id: String,
+    pub name: String,
+    /// What it is built with, e.g. "Nuxt 3 + Tailwind".
+    pub stack: String,
+    /// Where its code is (an https://, ssh:// or git@ address; empty: not said).
+    pub repo: String,
+    /// How an agent implements a design there (Markdown).
+    pub skill: String,
+    /// Its component mappings: a connect file as `codeConnect.export` writes it (JSON text;
+    /// empty: none).
+    pub mappings: String,
+}
+
+/// An organization's frontends ([`Admin::Frontends`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgFrontends {
+    pub org: String,
+    /// By name.
+    pub frontends: Vec<Frontend>,
+    /// Whether the asker may change them (the organization's owners and admins).
+    pub editable: bool,
+}
+
 /// The most files an [`AdminReply::Team`] lists (the most recently changed ones).
 pub const MAX_TEAM: usize = 500;
 
@@ -948,6 +1025,12 @@ pub enum AdminReply {
     Groups(Vec<GroupInfo>),
     /// Every organization on the server, by name (the answer to the administrators' requests).
     AllOrgs(Vec<OrgSummary>),
+    /// An organization's design system (the answer to [`Admin::OrgDesignSystem`] and
+    /// [`Admin::SetOrgDesignSystem`]).
+    OrgDesign(Box<OrgDesign>),
+    /// An organization's frontends (the answer to [`Admin::Frontends`], [`Admin::SaveFrontend`]
+    /// and [`Admin::DeleteFrontend`]).
+    Frontends(Box<OrgFrontends>),
 }
 
 /// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).

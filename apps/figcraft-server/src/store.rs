@@ -57,7 +57,9 @@ use crate::disk::{self, ACTIONS, ASSET_ACTIONS, LIBRARY, LINKS, LOG, LOG_HEADER,
 mod accounts;
 mod audit;
 mod backend;
+mod design;
 mod files;
+mod frontends;
 mod groups;
 mod journal;
 mod library;

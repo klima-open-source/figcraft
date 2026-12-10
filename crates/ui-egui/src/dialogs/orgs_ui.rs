@@ -249,7 +249,7 @@ fn open_project(app: &mut FigApp, ctx: &Context, project: &str) {
 pub(crate) fn project_change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value) {
     let Some(o) = app.ui.orgs.as_ref() else { return };
     params["server"] = json!(o.server);
-    let opens = cmd.ends_with(".open");
+    let opens = cmd.ends_with(".open") || cmd == "project.newFile";
     app.run_background(
         ctx,
         cmd,
@@ -347,6 +347,7 @@ const WAITS: &[&str] = &[
     "project.create",
     "project.moveFile",
     "project.open",
+    "project.newFile",
     "sharing.add",
     "sharing.remove",
     "sharing.general",
@@ -554,7 +555,7 @@ fn draw(ui: &mut egui::Ui, t: &Tokens, state: &mut OrgsUi, waiting: bool, me: &s
                                     egui::Label::new(RichText::new(f["name"].as_str().unwrap_or_default()).font(regular(11.0))).truncate(),
                                 );
                                 if crate::widgets::button(ui, tr("Open"), false, !waiting).clicked() {
-                                    acts.project_run = Some(("project.open", json!({"file": file.clone()})));
+                                    acts.project_run = Some(("project.open", json!({"file": file.clone(), "org": state.selected.clone()})));
                                 }
                                 if crate::widgets::button(ui, tr("Share…"), false, true).clicked() {
                                     acts.share_file = Some(file);
