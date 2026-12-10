@@ -389,6 +389,27 @@ Organization ▸ **Design system**); its members read it (`org.designSystem`).
 - **Upgrade note.** A server older than this version doesn't keep design systems (the app says so);
   `orgs.json` gains a `design` entry only for organizations that set one.
 
+### Frontends
+
+An organization keeps its **frontends**: the code bases its designs are implemented in (a web app,
+a mobile app…). Each has a name, its stack (`Nuxt 3 + Tailwind`), its repository, a **skill** (how
+an agent implements a design there, in Markdown) and its **component mappings** (a
+`figcraft.connect.json`). Its owners and admins keep them (`org.saveFrontend`,
+`org.deleteFrontend`; Home ▸ Organization ▸ **Frontends**); its members read and use them.
+
+- **In the app's agent.** In a file opened from one of the organization's projects, the agent's
+  skills include each frontend as **Implement for <name>** (`org.frontendSkills`): its stack,
+  repository and skill.
+- **For outside agents (MCP).** The `implement_design` prompt takes `frontend`: the frontend's
+  mappings come into the file (`codeConnect.import`, one undo step) and its skill follows the
+  workflow. `org.useFrontend` does the same from the command line or the console (**Use … in the
+  open file**).
+- **Caps.** 16 frontends per organization, a skill of 20,000 characters, mappings of 256 KiB in the
+  connect-file shape (each link with component, language, name and template; the templates are
+  checked against the design when imported). Names are unique in the organization; a repository is
+  an `https://`, `ssh://` or `git@` address. Changes go to `audit.jsonl` (`saveFrontend`,
+  `deleteFrontend`).
+
 ### Invitation mails
 
 With `mail_smtp` and `mail_from` set, the server mails people when they are invited to an

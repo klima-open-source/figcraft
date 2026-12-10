@@ -38,6 +38,9 @@ pub(super) struct Org {
     /// Its design system ([`super::design`]).
     #[serde(default, skip_serializing_if = "super::design::Design::is_empty")]
     pub design: super::design::Design,
+    /// Its frontends ([`super::frontends`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frontends: Vec<figcraft_collab::message::Frontend>,
 }
 
 /// Someone in an organization (or invited to it).
@@ -176,8 +179,16 @@ impl Store {
         let t = now();
         let owner =
             Member { id: me.id.clone(), email: me.email.to_lowercase(), name: me.name.clone(), role: Role::Owner, added: t, by: me.id.clone() };
-        let org =
-            Org { id: id.clone(), name, created: t, members: vec![owner], projects: Vec::new(), groups: Vec::new(), design: Default::default() };
+        let org = Org {
+            id: id.clone(),
+            name,
+            created: t,
+            members: vec![owner],
+            projects: Vec::new(),
+            groups: Vec::new(),
+            design: Default::default(),
+            frontends: Vec::new(),
+        };
         match self.change_orgs(|orgs| {
             orgs.push(org);
             Ok(())
@@ -388,8 +399,16 @@ impl Store {
         let id = token::file_id()?;
         let t = now();
         let member = Member { id: String::new(), email: owner, name: String::new(), role: Role::Owner, added: t, by: me.id.clone() };
-        let org =
-            Org { id: id.clone(), name, created: t, members: vec![member], projects: Vec::new(), groups: Vec::new(), design: Default::default() };
+        let org = Org {
+            id: id.clone(),
+            name,
+            created: t,
+            members: vec![member],
+            projects: Vec::new(),
+            groups: Vec::new(),
+            design: Default::default(),
+            frontends: Vec::new(),
+        };
         self.change_orgs(|orgs| {
             orgs.push(org);
             Ok(())

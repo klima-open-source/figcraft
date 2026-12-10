@@ -154,6 +154,8 @@ fn apply_design_system(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn joined(s: &mut Session, id: crate::live::SessionId, uid: u64) {
     let Some(at) = s.org_design_pending.iter().position(|(sid, ..)| *sid == id) else { return };
     let (_, server, org) = s.org_design_pending.remove(at);
+    // The file's organization, for its frontends (`org.frontendSkills`, `org.useFrontend`).
+    s.doc_orgs.insert(uid, (server.clone(), org.clone()));
     if s.ds().ok().map(|d| d.uid) != Some(uid) {
         return;
     }

@@ -121,11 +121,18 @@ pub const PROMPTS: &[PromptDef] = &[
         name: "implement_design",
         title: "Implement the selected design",
         description: "Build the design selected in Kligma in this codebase from its stated values, real assets and connected components, then check the result against the design.",
-        args: &[PromptArg {
-            name: "destination",
-            description: "Where it goes in the code, e.g. a route or a component (default: ask if it isn't clear)",
-            required: false,
-        }],
+        args: &[
+            PromptArg {
+                name: "destination",
+                description: "Where it goes in the code, e.g. a route or a component (default: ask if it isn't clear)",
+                required: false,
+            },
+            PromptArg {
+                name: "frontend",
+                description: "One of the organization's frontends (its name, as org.frontends lists them): its skill is followed and its component mappings brought into the file",
+                required: false,
+            },
+        ],
         template: r#"Implement the design selected in Kligma in this codebase. Destination: {destination}.
 
 Paths you pass are absolute, or relative to where the Kligma MCP server runs, which may not be this project; they must be inside its automation roots when it has them.
@@ -154,7 +161,14 @@ pub fn list() -> Value {
     })).collect::<Vec<_>>()})
 }
 
+#[cfg(test)]
 pub fn get(name: &str, args: &Value) -> Result<Value, String> {
+    get_with(name, args, None)
+}
+
+/// [`get`], with `extra` (the instructions of the frontend the prompt was asked for) added after
+/// the workflow.
+pub fn get_with(name: &str, args: &Value, extra: Option<&str>) -> Result<Value, String> {
     let p = PROMPTS
         .iter()
         .find(|p| p.name == name)
@@ -201,12 +215,30 @@ pub fn get(name: &str, args: &Value) -> Result<Value, String> {
         }
     }
     text.push_str(rest);
+    if let Some(extra) = extra.filter(|e| !e.trim().is_empty()) {
+        text.push_str(
+            "\n\nThe frontend you implement for (the organization's instructions; they come before the general steps above where they differ):\n\n",
+        );
+        text.push_str(extra.trim());
+    }
     Ok(json!({"description": p.description, "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frontend's instructions come after the workflow, and its name alone adds nothing.
+    #[test]
+    fn a_frontends_skill_follows_the_implementation_workflow() {
+        let text = |extra: Option<&str>| {
+            get_with("implement_design", &json!({"frontend": "Web"}), extra).unwrap()["messages"][0]["content"]["text"].as_str().unwrap().to_string()
+        };
+        let plain = text(None);
+        assert!(!plain.contains("The frontend you implement for"), "{plain}");
+        let with = text(Some("Use `components/ui`."));
+        assert!(with.starts_with(&plain) && with.ends_with("Use `components/ui`."), "{with}");
+    }
 
     #[test]
     fn arguments_are_text_not_template_syntax() {
