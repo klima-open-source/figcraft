@@ -413,12 +413,13 @@ at the company.
 ### Design system
 
 An organization keeps a design system: its **official library** (a file of one of its projects
-with a [team library](#team-libraries) published under it), the **review rules** its files
-follow (the settings `design.configure` keeps: strictness, spacing grid, corner radii, brand
-colours, rules turned off), a link to its **documentation** (an `https://` address) and written
-**guidelines** for what the rules can't say (tone, layout principles; Markdown, 4,000
-characters). Its owners and admins set it (`org.setDesignSystem`; Home ▸ Organization ▸ **Design
-system**); its members read it (`org.designSystem`).
+with a [team library](#team-libraries) published under it), a link to its **documentation** (an
+`https://` address) and written **guidelines** for agents (tone, layout principles; Markdown,
+4,000 characters). Its owners and admins set it (`org.setDesignSystem`; Home ▸ Organization ▸
+**Design system**, in two cards: Component library, and Documentation and guidelines); its
+members read it (`org.designSystem`). Each file keeps its own design review (`design.configure`):
+the organization sets no review rules for its files. The server still keeps a `review` entry an
+older app may have set, but the app neither shows, applies nor hands it to agents.
 
 - **From a Kligma file.** **Upload Kligma file…** (`org.uploadDesignSystem {org, project, path}`)
   puts a `.figcraft` file from disk into one of the organization's projects, publishes its
@@ -427,25 +428,25 @@ system**); its members read it (`org.designSystem`).
 - **Agents always follow it.** In a file opened from the organization's projects, agents get the
   design system with the design (`design_context`'s `standards`, the `figcraft://design-system`
   resource, every MCP prompt and the in-app agent's context): documentation, guidelines, the
-  official library's components, styles and variables, and the review rules (`org.standards`).
-  After each change (`create_node`, `set_properties`, `batch`) the tool result carries the changed
-  layers' `standards` findings: raw colours off the brand palette, corner radii off the scale and
-  text with no text style (`org.check`), and the review's own findings (`design.audit`). Nothing is
-  blocked: the findings tell the agent what to fix.
+  official library's components, styles and variables (`org.standards`). After each change
+  (`create_node`, `set_properties`, `batch`) the tool result carries the changed layers'
+  `standards` findings: text with no text style while there is an official library (`org.check`),
+  and the file's own design review (`design.audit`). Nothing is blocked: the findings tell the
+  agent what to fix.
 
 - **Applied by the app.** A file opened from one of the organization's projects
   (`project.open` with `org`; Home ▸ Projects, the Organizations window) turns the library on
-  (`library.add`) and takes the review rules (`design.configure`) when it has none of its own,
-  each its own undo step; the status line says what was done. `org.applyDesignSystem` (**Apply to
-  the open file**) does the same for the file in front.
+  (`library.add`), its own undo step; the status line says what was done. `org.applyDesignSystem`
+  (**Apply to “file”** on the Design system tab, shown while a file of the organization is open)
+  does the same for the file in front. The file's own design review is left as it is.
 - **No token in the document.** The file keeps the library as
   `figcraft://join?server=…&file=…&org=…`: whoever opens it reaches the library with their own
   account (the server gives them a personal link, as for any of the project's files), so it works
   for every member the project lets see it, and for nobody else. Such a library is checked for
   updates when asked (`library.updates`, `library.list`), not in the background.
 - **Checks.** The official library must be a file of one of the organization's projects with a
-  library published under it; review rules keep a file's limits (32 radii, 32 brand colours, 64
-  rules turned off, a grid of 1–64 px). Changes go to `audit.jsonl` (`setOrgDesignSystem`).
+  library published under it; the documentation is an `https://` address. Changes go to
+  `audit.jsonl` (`setOrgDesignSystem`).
 - **Upgrade note.** A server older than this version doesn't keep design systems (the app says so);
   `orgs.json` gains a `design` entry only for organizations that set one.
 

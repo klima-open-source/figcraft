@@ -56,8 +56,8 @@ with severities; design.fix repairs the fixable ones as one undo step; design.ru
 presets; design.configure {preset, grid, radii, brand, disabled} sets the file's design system, and \
 design.assert {failOn, minScore} is a read-only CI gate. \
 Organization standards: in a file of an organization, always follow its design system. design_context returns it \
-as `standards` (also figcraft://design-system): its documentation, guidelines, official library's components, \
-styles and variables, and review rules. Build with that library (library.import then instance.create, \
+as `standards` (also figcraft://design-system): its documentation, guidelines and official library's \
+components, styles and variables. Build with that library (library.import then instance.create, \
 library.applyStyle, library.bindVariable) instead of raw values, and fix the `standards` findings that \
 create_node, set_properties and batch return after each change. \
 Resources: figcraft://document, figcraft://node/{id}, figcraft://command/{id}, figcraft://comments, \

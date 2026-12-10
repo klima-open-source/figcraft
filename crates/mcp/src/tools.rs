@@ -887,8 +887,8 @@ fn org_standards(b: &mut dyn Backend) -> Option<Value> {
 const MAX_CHECKED: usize = 200;
 const MAX_FINDINGS: usize = 30;
 
-/// After a change in a file of an organization: the design review of the changed layers against
-/// its rules, so the agent fixes what breaks its design system before going on. Nothing for a file
+/// After a change in a file of an organization: the changed layers checked against its design
+/// system and the file's own design review, so the agent fixes what breaks its design system before going on. Nothing for a file
 /// of no organization; never an error (the change is made either way).
 fn standards_findings(b: &mut dyn Backend, ids: &[u64]) -> Option<Value> {
     if ids.is_empty() {
@@ -896,12 +896,12 @@ fn standards_findings(b: &mut dyn Backend, ids: &[u64]) -> Option<Value> {
     }
     org_standards(b)?;
     let ids: Vec<u64> = ids.iter().copied().take(MAX_CHECKED).collect();
-    // The organization's own checks (palette, radii, text styles), then its review rules.
+    // The organization's own check (text styles from its library), then the file's design review.
     let own = exec(b, "org.check", json!({"ids": ids})).ok();
     let audit = exec(b, "design.audit", json!({"ids": ids})).ok();
     let findings: Vec<Value> = [own, audit].iter().flatten().filter_map(|r| r["findings"].as_array()).flatten().take(MAX_FINDINGS).cloned().collect();
     let note = if findings.is_empty() {
-        "The changed layers keep to the organization's review rules."
+        "The changed layers keep to the organization's design system and the file's design review."
     } else {
         "The changed layers break the organization's design system: fix each finding with its official library's components, styles and variables (design_context's `standards`)."
     };

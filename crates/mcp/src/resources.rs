@@ -22,7 +22,7 @@ pub fn list() -> Value {
         {"uri": DOC_URI, "name": "document", "title": "Active document", "description": "The active document as JSON (current page's layer tree, pages, styles, selection, history), like inspect_document.", "mimeType": "application/json"},
         {"uri": COMMANDS_URI, "name": "commands", "title": "Command catalog", "description": "Every Kligma command with label, menu, shortcut and parameter docs.", "mimeType": "application/json"},
         {"uri": COMMENTS_URI, "name": "comments", "title": "Open comments", "description": "Every open comment thread on every page, as JSON (the same objects as comment.list).", "mimeType": "application/json"},
-        {"uri": DESIGN_SYSTEM_URI, "name": "design-system", "title": "Organization design system", "description": "In a file of an organization, the design system to always follow: its documentation, guidelines, official library (components, styles, variables) and review rules (org.standards). `org` is null for other files.", "mimeType": "application/json"},
+        {"uri": DESIGN_SYSTEM_URI, "name": "design-system", "title": "Organization design system", "description": "In a file of an organization, the design system to always follow: its documentation, guidelines, and official library (components, styles, variables) (org.standards). `org` is null for other files.", "mimeType": "application/json"},
     ]})
 }
 
