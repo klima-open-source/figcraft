@@ -2345,7 +2345,12 @@ only: a host stops hosting it, a guest leaves it.
   {org, project, name?, access?}` and `project.delete {org, project}` → `{server, projects:
   [{project, org, name, access, yours, files, created}]}`; `project.files {org, project}` →
   `{server, files: [...]}`; `project.moveFile {file, org?, project? (null: out)}`; `project.open
-  {file}` joins the file with the access your role gives → the session plus `access`.
+  {file}` joins the file with the access your role gives → the session plus `access` and
+  `offline: false`, or, when the server can't be reached and this computer keeps an offline copy,
+  opens the copy not connected → `{session, offline: true, file, server, name, saved}`
+  (`collab.reconnect` syncs it; [online-first.md](online-first.md)); `project.newFile {org,
+  project, name?}` makes an empty file on the server in the project and opens it live → as
+  `project.open` plus `file` and `project`.
 - Sharing a file with people ([server.md](server.md#sharing-a-file-with-people)), each with
   `server?`: `sharing.info {file}`, `sharing.add {file, email, access? (edit|comment|view; default
   edit)}`, `sharing.remove {file, email}` and `sharing.general {file, access (edit|comment|view|

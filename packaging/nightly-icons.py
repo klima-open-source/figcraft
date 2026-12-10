@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Derive the Nightly app icons from the committed stable master, with no image tools needed.
+"""Pack the Nightly app icons from the committed Nightly master, with no image tools needed.
 
-The Nightly uses the same chameleon on a deeper field, so the two icons are told apart at 16 px
-without a badge, crescent or letter. Nothing is upscaled: the 1024 px render (the real padded
-macOS-grid master) is the only input, and every smaller frame is an area average of it, so each
-size is rendered from the full detail.
-
-The background contribution of every pixel is solved from the palette's three colours (ink and
-paper are neutral, the field is saturated), the field colour is moved and the ink, paper, shading
-and alpha are left exactly as they are.
+The Nightly is the Kligma logo on a night sky (`assets/app-icon/kligma-nightly.svg`), so the two
+icons are told apart at 16 px without a badge or letter. Nothing is upscaled: the 1024 px render
+(`kligma-nightly-1024.png`, the real padded macOS-grid master that `cargo xtask icon` writes) is
+the only input, and every smaller frame is an area average of it, so each size is rendered from
+the full detail.
 
     python3 packaging/nightly-icons.py [--check]
 
@@ -23,10 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ICONS = ROOT / "assets/app-icon"
-MASTER = ICONS / "figcraft-1024.png"
-
-PALETTE_FIELD = (0x02, 0xda, 0x96)  # FigCraft green, the committed field
-NIGHTLY_FIELD = (0x01, 0x96, 0x68)  # the same field, deeper: one third of the way to black
+MASTER = ICONS / "kligma-nightly-1024.png"
 MASTER_SIZE = 1024
 # Windows frames: 32bpp DIBs up to 128 px (what every resource compiler and Explorer accepts) and
 # one PNG frame for 256. macOS: PNG payloads per slot, including the @2x slots iconutil expects.
@@ -100,28 +94,6 @@ def unfilter(filter_type, line, previous, bpp):
             line[i] = (line[i] + predictor) & 0xFF
     else:
         raise ValueError(f"unknown PNG filter type {filter_type}")
-
-
-def deepen(row, width):
-    """One row of the master's RGBA with only the field colour moved."""
-    delta = (NIGHTLY_FIELD[0] - PALETTE_FIELD[0], NIGHTLY_FIELD[1] - PALETTE_FIELD[1], NIGHTLY_FIELD[2] - PALETTE_FIELD[2])
-    between = (PALETTE_FIELD[0] - PALETTE_FIELD[1], PALETTE_FIELD[1] - PALETTE_FIELD[2])
-    denominator = between[0] * between[0] + between[1] * between[1]
-    out = bytearray(row)
-    for x in range(width):
-        i = x * 4
-        alpha = row[i + 3]
-        if alpha == 0:
-            continue
-        red, green, blue = row[i], row[i + 1], row[i + 2]
-        # ink and paper are neutral, so a pixel's saturation is exactly its field contribution
-        weight = ((red - green) * between[0] + (green - blue) * between[1]) / denominator
-        if weight <= 0:
-            continue
-        weight = min(weight, 1.0)
-        for channel in range(3):
-            out[i + channel] = min(255, max(0, round(row[i + channel] + weight * delta[channel])))
-    return bytes(out)
 
 
 def taps(width, size):
@@ -227,8 +199,7 @@ def build():
     width, height, rows = read_png(MASTER)
     if (width, height) != (MASTER_SIZE, MASTER_SIZE):
         raise ValueError(f"{MASTER} must be {MASTER_SIZE}x{MASTER_SIZE}, not {width}x{height}")
-    deep = [deepen(row, width) for row in rows]
-    rendered = {size: average(deep, width, size) for size in PNG_SIZES}
+    rendered = {size: average(rows, width, size) for size in PNG_SIZES}
     files = {}
     for size in PNG_SIZES:
         files[file_name(size)] = png_bytes(rendered[size], size)

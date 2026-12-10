@@ -88,6 +88,8 @@ struct App {
     title: String,
     /// Shared with the services, which write the copies after a panic.
     recovery: recovery::Shared,
+    /// When (app clock) the offline copies of open organization files are next refreshed.
+    offline_next: f64,
     files: Option<file_watch::Watch>,
     /// Keeps the custom title bar's undecorated windows borderless (Windows, #1343).
     window_frame: window_frame::WindowFrame,
@@ -189,6 +191,16 @@ impl eframe::App for App {
         {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
+        // The offline copies of open organization files, refreshed every few seconds while they
+        // change (figcraft_engine::offline): only files that changed are written.
+        let offline_next = &mut self.offline_next;
+        with_app(|fig| {
+            let now = fig.now_secs();
+            if now >= *offline_next {
+                *offline_next = now + recovery::INTERVAL;
+                fig.session.keep_offline_copies();
+            }
+        });
         // Last: closing the main window asks about unsaved changes (and keeps the app running
         // while other windows are open), through the runtime's close path.
         with_app(|fig| fig.close_path(ctx));
@@ -490,6 +502,8 @@ fn main() -> eframe::Result {
     *recovery::lock(&recovery) = copies;
     // Plugins installed from a server's plugin directory live with the user's settings.
     session.plugins.install_dir = services::config_dir().map(|d| d.join("Plugins"));
+    // Organization files open offline from the copies kept here (figcraft_engine::offline).
+    session.live.offline_dir = services::config_dir().map(|d| d.join("Offline"));
     // Invite links open this app (Windows registers per user at run time; installed builds by
     // default, never a build from source unless asked). Registering is the stable app's, so a
     // Nightly links nothing and never touches the registration.
@@ -686,6 +700,7 @@ fn main() -> eframe::Result {
                 title: String::new(),
                 files,
                 recovery,
+                offline_next: 0.0,
                 nightly: exit_record,
                 nightly_notice: exit_notice,
                 nightly_notice_pending,

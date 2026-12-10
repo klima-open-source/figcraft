@@ -1,6 +1,7 @@
 //! The app icon: rasterises the master `assets/app-icon/figcraft.svg` (the chameleon, see
 //! `assets/app-icon/README.md`) with the `resvg` CLI (`cargo install resvg`). Writes
-//! figcraft-<size>.png (macOS grid), the hicolor theme and figcraft.ico. The outputs are
+//! figcraft-<size>.png (macOS grid), the hicolor theme, figcraft.ico and the Nightly master
+//! kligma-nightly-1024.png (from kligma-nightly.svg). The outputs are
 //! committed, so building and packaging never need `resvg`.
 
 use std::path::Path;
@@ -89,6 +90,19 @@ pub fn generate(root: &Path) -> bool {
         }
         Err(error) => {
             eprintln!("icon: cannot read {}: {error}", png.display());
+            ok = false;
+        }
+    }
+    // The Nightly master: its logo on the night sky, on the same macOS grid. The Nightly frames and
+    // containers are packed from it by packaging/nightly-icons.py, which needs no image tools.
+    match std::fs::read_to_string(dir.join("kligma-nightly.svg")) {
+        Ok(night) if night.contains(VIEW_BOX) => {
+            let mac_night = tmp.join("mac-nightly.svg");
+            ok &= std::fs::write(&mac_night, night.replacen(VIEW_BOX, MAC_VIEW_BOX, 1)).is_ok();
+            ok &= render(&mac_night, 1024, &dir.join("kligma-nightly-1024.png"));
+        }
+        _ => {
+            eprintln!("icon: expected {VIEW_BOX} in kligma-nightly.svg");
             ok = false;
         }
     }
