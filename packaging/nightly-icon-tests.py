@@ -81,12 +81,15 @@ class Containers(unittest.TestCase):
                 offset += 12 + length
             self.assertEqual(len(zlib.decompress(idat)), (size * 4 + 1) * size, path.name)
 
-    def test_the_nightly_field_is_deeper_and_the_palette_is_the_committed_one(self):
-        self.assertEqual(ICON.PALETTE_FIELD, (0x02, 0xDA, 0x96), "the stable icon's field colour")
-        self.assertEqual(ICON.NIGHTLY_FIELD, tuple(bytes.fromhex(PROVENANCE["method"]["nightly_background"].lstrip("#"))))
-        stable = json.loads((ICONS / "nightly-provenance.json").read_text())["method"]["original_palette"]["background"]
-        self.assertEqual(stable, "#02da96")
-        self.assertLess(sum(ICON.NIGHTLY_FIELD), sum(ICON.PALETTE_FIELD), "a deeper field, not a brighter one")
+    def test_the_nightly_is_told_apart_from_the_stable_icon_at_16_px(self):
+        def mean(path):
+            _, _, rows = ICON.read_png(path)
+            pixels = [row[i : i + 4] for row in rows for i in range(0, len(row), 4) if row[i + 3] == 255]
+            return [sum(p[c] for p in pixels) / len(pixels) for c in range(3)]
+
+        stable, nightly = mean(ICONS / "figcraft-16.png"), mean(ICONS / "figcraft-nightly-16.png")
+        self.assertLess(sum(nightly), sum(stable) / 2, "a night sky, far darker than the stable tile")
+        self.assertGreater(nightly[2], nightly[1], "a blue-violet night, not a grey one like the dark icon")
 
     def test_the_committed_files_are_what_the_generator_makes(self):
         for name, data in ICON.build().items():
