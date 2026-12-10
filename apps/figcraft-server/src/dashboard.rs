@@ -1,5 +1,7 @@
-//! The admin dashboard: a web page where the server's administrators (`superadmins`) see every
-//! organization, make one for its owner, give one another owner and delete one. It listens on
+//! The admin dashboard: web pages where the server's administrators (`superadmins`) see the whole
+//! server (totals, every organization with its people, projects, files, design system, skills and
+//! activity, and everyone in any organization), make an organization for its owner, give one
+//! another owner and delete one. Its text is Spanish, for Unergy's administrators. It listens on
 //! `admin_listen`, behind the reverse proxy that serves `admin_url`, and signs people in with the
 //! server's identity provider (OAuth with PKCE, as a public client registered once).
 //!
@@ -20,7 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use figcraft_collab::message::{Admin, AdminReply, OrgSummary};
+use figcraft_collab::message::{Access, Admin, AdminAccount, AdminOrgDetail, AdminOrgRow, AdminOverview, AdminReply, AuditEntry, Role, SkillInfo};
 use figcraft_collab_net::invite::Endpoint;
 use figcraft_collab_net::{NetLimits, http, manage, oauth};
 use serde::{Deserialize, Serialize};
@@ -194,28 +196,38 @@ impl Dashboard {
         if req.path == base.trim_end_matches('/') && base != "/" {
             return Response::redirect(&base);
         }
-        let Some(route) = req.path.strip_prefix(&base) else { return Response::page(404, self.message("Not found", "There's nothing here.")) };
+        let Some(route) = req.path.strip_prefix(&base) else { return Response::page(404, self.message("No encontrado", "Aquí no hay nada.")) };
         let sid = req.cookie(COOKIE).map(str::to_string);
-        match (req.method.as_str(), route) {
-            ("GET", "") => match sid.as_deref().and_then(|s| self.session(s)) {
-                Some((email, csrf, notice)) => self.home(sid.as_deref().unwrap_or_default(), &email, &csrf, notice),
-                None => Response::page(200, self.sign_in_page(None)),
-            },
-            ("GET", "login") => self.login(),
-            ("GET", "callback") => self.callback(req),
+        let parts: Vec<&str> = route.split('/').collect();
+        match (req.method.as_str(), parts.as_slice()) {
+            ("GET", ["login"]) => self.login(),
+            ("GET", ["callback"]) => self.callback(req),
+            ("GET", page) => {
+                let Some(sid) = sid.as_deref() else { return Response::page(200, self.sign_in_page(None)) };
+                let Some((email, csrf, notice)) = self.session(sid) else { return Response::page(200, self.sign_in_page(None)) };
+                let Some(token) = self.token(sid) else { return Response::page(200, self.sign_in_page(None)) };
+                let me = Me { email: &email, csrf: &csrf, notice };
+                match page {
+                    [""] => self.overview(&token, me),
+                    ["accounts"] => self.accounts(&token, me),
+                    ["orgs", org] if valid_id(org) => self.org(&token, org, me),
+                    ["orgs", org, "skills", skill] if valid_id(org) && valid_id(skill) => self.skill(&token, org, skill, me),
+                    _ => Response::page(404, self.message("No encontrado", "Aquí no hay nada.")),
+                }
+            }
             ("POST", action) => {
                 let Some(sid) = sid else { return Response::redirect(&base) };
                 if !self.same_origin(req) || !self.csrf_ok(&sid, req.field("csrf")) {
-                    return Response::page(403, self.message("This form expired", "Go back to the dashboard and try again."));
+                    return Response::page(403, self.message("Este formulario venció", "Vuelve al panel e inténtalo de nuevo."));
                 }
-                if action == "logout" {
+                if action == ["logout"] {
                     self.lock().sessions.remove(&sid);
                     return Response::redirect(&base).with_cookie("", 0);
                 }
-                self.act(&sid, action, req);
-                Response::redirect(&base)
+                let back = self.act(&sid, action, req);
+                Response::redirect(&back)
             }
-            _ => Response::page(404, self.message("Not found", "There's nothing here.")),
+            _ => Response::page(404, self.message("No encontrado", "Aquí no hay nada.")),
         }
     }
 
@@ -258,9 +270,9 @@ impl Dashboard {
     fn ask(&self, token: &str, req: Admin) -> Result<AdminReply, String> {
         let (accounts, replies) = manage::account(&self.settings.hub, token, vec![req], &self.settings.limits, HUB_WAIT)?;
         if accounts.me.is_none() {
-            return Err("your sign-in has ended: sign in again".into());
+            return Err("tu sesión terminó: vuelve a iniciar sesión".into());
         }
-        replies.into_iter().next().ok_or_else(|| "the server gave no answer".into())
+        replies.into_iter().next().ok_or_else(|| "el servidor no respondió".into())
     }
 
     /// Sign in the person whose access token this is, if they are one of the server's
@@ -325,14 +337,17 @@ impl Dashboard {
             Ok(s) => s,
             Err(e) => {
                 log::warn!("dashboard: can't start a sign-in: {e}");
-                return Response::page(502, self.sign_in_page(Some("The sign-in provider can't be reached now. Try again in a moment.")));
+                return Response::page(
+                    502,
+                    self.sign_in_page(Some("No se puede llegar al proveedor de inicio de sesión ahora. Inténtalo en un momento.")),
+                );
             }
         };
         let mut st = self.lock();
         let now = Instant::now();
         st.pending.retain(|_, (_, at)| now.duration_since(*at) < PENDING_WAIT);
         if st.pending.len() >= MAX_PENDING {
-            return Response::page(503, self.sign_in_page(Some("Too many sign-ins are under way. Try again in a few minutes.")));
+            return Response::page(503, self.sign_in_page(Some("Hay demasiados inicios de sesión en curso. Inténtalo en unos minutos.")));
         }
         st.pending.insert(start.state.clone(), (start.verifier, now));
         Response::redirect(&start.url)
@@ -340,15 +355,17 @@ impl Dashboard {
 
     fn callback(&self, req: &Request) -> Response {
         let failed = |text: &str| Response::page(400, self.sign_in_page(Some(text)));
-        let Some(state) = req.param("state") else { return failed("The sign-in didn't finish. Try again.") };
-        let Some((verifier, at)) = self.lock().pending.remove(state) else { return failed("This sign-in expired. Try again.") };
+        let unfinished = "El inicio de sesión no terminó. Inténtalo de nuevo.";
+        let expired = "Este inicio de sesión venció. Inténtalo de nuevo.";
+        let Some(state) = req.param("state") else { return failed(unfinished) };
+        let Some((verifier, at)) = self.lock().pending.remove(state) else { return failed(expired) };
         if at.elapsed() >= PENDING_WAIT {
-            return failed("This sign-in expired. Try again.");
+            return failed(expired);
         }
         if req.param("error").is_some() {
-            return failed("The sign-in was refused.");
+            return failed("El inicio de sesión fue rechazado.");
         }
-        let Some(code) = req.param("code").filter(|c| !c.is_empty()) else { return failed("The sign-in didn't finish. Try again.") };
+        let Some(code) = req.param("code").filter(|c| !c.is_empty()) else { return failed(unfinished) };
         let tokens = oauth::provider(&self.settings.issuer).and_then(|p| {
             let client = self.client_id(&p)?;
             oauth::finish_web(&p, &client, &self.redirect_uri(), code, &verifier, &self.settings.resource)
@@ -357,7 +374,7 @@ impl Dashboard {
             Ok(t) => t,
             Err(e) => {
                 log::warn!("dashboard: a sign-in couldn't be finished: {e}");
-                return failed("The sign-in couldn't be finished. Try again.");
+                return failed("No se pudo terminar el inicio de sesión. Inténtalo de nuevo.");
             }
         };
         match self.sign_in_with_token(&tokens.access, tokens.expires_in) {
@@ -365,37 +382,37 @@ impl Dashboard {
                 let age = tokens.expires_in.clamp(60, MAX_SESSION.as_secs());
                 Response::redirect(&self.base()).with_cookie(&sid, age)
             }
-            Err(e) if e == NOT_ADMIN => Response::page(403, self.message("Not an administrator", NOT_ADMIN)),
+            Err(e) if e == NOT_ADMIN => Response::page(403, self.message("No eres administrador", NOT_ADMIN_TEXT)),
             Err(e) => {
                 log::warn!("dashboard: a sign-in wasn't taken: {e}");
-                failed("The server didn't take the sign-in. Try again.")
+                failed("El servidor no aceptó el inicio de sesión. Inténtalo de nuevo.")
             }
         }
     }
 
-    /// Do a form's change, and note what came of it for the next page.
-    fn act(&self, sid: &str, action: &str, req: &Request) {
-        let Some(token) = self.token(sid) else { return };
-        let parts: Vec<&str> = action.split('/').collect();
-        let (request, done) = match parts.as_slice() {
+    /// Do a form's change, and note what came of it for the next page: the page to go back to.
+    fn act(&self, sid: &str, action: &[&str], req: &Request) -> String {
+        let base = self.base();
+        let Some(token) = self.token(sid) else { return base };
+        let (request, done, back) = match action {
             ["orgs"] => {
                 let (name, owner) = (req.field("name").trim(), req.field("owner").trim());
-                (Admin::CreateOrgFor { name: name.into(), owner: owner.into() }, format!("Created {name}; {owner} is its owner."))
+                (Admin::CreateOrgFor { name: name.into(), owner: owner.into() }, format!("Se creó {name}; {owner} es su dueño."), base.clone())
             }
-            ["orgs", org, "owner"] => {
+            ["orgs", org, "owner"] if valid_id(org) => {
                 let email = req.field("email").trim();
-                (Admin::SetOrgOwner { org: (*org).into(), email: email.into() }, format!("{email} is an owner now."))
+                (Admin::SetOrgOwner { org: (*org).into(), email: email.into() }, format!("{email} ahora es dueño."), format!("{base}orgs/{org}"))
             }
-            ["orgs", org, "delete"] => {
+            ["orgs", org, "delete"] if valid_id(org) => {
                 if req.field("confirm") != "yes" {
-                    self.notice(sid, "Tick the box to confirm the deletion.".into(), true);
-                    return;
+                    self.notice(sid, "Marca la casilla para confirmar que quieres eliminarla.".into(), true);
+                    return format!("{base}orgs/{org}");
                 }
-                (Admin::DeleteOrg { org: (*org).into() }, "The organization was deleted.".into())
+                (Admin::DeleteOrg { org: (*org).into() }, "La organización fue eliminada.".into(), base.clone())
             }
             _ => {
-                self.notice(sid, "That isn't something the dashboard does.".into(), true);
-                return;
+                self.notice(sid, "El panel no hace eso.".into(), true);
+                return base;
             }
         };
         match self.ask(&token, request) {
@@ -403,97 +420,517 @@ impl Dashboard {
             Ok(_) => self.notice(sid, done, false),
             Err(e) => self.notice(sid, capitalized(&e), true),
         }
+        back
     }
 
-    fn home(&self, sid: &str, email: &str, csrf: &str, notice: Notice) -> Response {
-        let Some(token) = self.token(sid) else { return Response::page(200, self.sign_in_page(None)) };
-        let (orgs, problem) = match self.ask(&token, Admin::AllOrgs) {
-            Ok(AdminReply::AllOrgs(list)) => (list, None),
-            Ok(AdminReply::Failed { reason }) => (Vec::new(), Some(capitalized(&reason))),
-            Ok(_) => (Vec::new(), Some("The server doesn't know the administrators' requests (update it).".to_string())),
-            Err(e) => (Vec::new(), Some(capitalized(&e))),
+    fn overview(&self, token: &str, me: Me) -> Response {
+        match self.ask(token, Admin::AdminOverview) {
+            Ok(AdminReply::AdminOverview(o)) => Response::page(200, self.overview_page(&me, &o)),
+            other => self.problem(&me, "Resumen", other),
+        }
+    }
+
+    fn org(&self, token: &str, org: &str, me: Me) -> Response {
+        match self.ask(token, Admin::AdminOrg { org: org.into() }) {
+            Ok(AdminReply::AdminOrg(d)) => Response::page(200, self.org_page(&me, &d)),
+            other => self.problem(&me, "Organización", other),
+        }
+    }
+
+    fn skill(&self, token: &str, org: &str, skill: &str, me: Me) -> Response {
+        match self.ask(token, Admin::AdminOrg { org: org.into() }) {
+            Ok(AdminReply::AdminOrg(d)) => match d.skills.iter().find(|s| s.id == skill) {
+                Some(s) => Response::page(200, self.skill_page(&me, &d, s)),
+                None => Response::page(404, self.message("No encontrada", "Esa habilidad ya no está en la organización.")),
+            },
+            other => self.problem(&me, "Habilidad", other),
+        }
+    }
+
+    fn accounts(&self, token: &str, me: Me) -> Response {
+        match self.ask(token, Admin::AdminAccounts) {
+            Ok(AdminReply::AdminAccounts(list)) => Response::page(200, self.accounts_page(&me, &list)),
+            other => self.problem(&me, "Cuentas", other),
+        }
+    }
+
+    /// A page that couldn't be made: why, inside the usual frame.
+    fn problem(&self, me: &Me, title: &str, reply: Result<AdminReply, String>) -> Response {
+        let why = match reply {
+            Ok(AdminReply::Failed { reason }) => capitalized(&reason),
+            Ok(_) => "El servidor no conoce las consultas de los administradores (actualízalo).".to_string(),
+            Err(e) => capitalized(&e),
         };
-        let notice = notice.or(problem.map(|p| (p, true)));
-        Response::page(200, self.orgs_page(email, csrf, &orgs, notice))
+        let body = format!("<section class=card><h1>{}</h1><p class=\"notice failed\" role=alert>{}</p></section>", esc(title), esc(&why));
+        Response::page(502, self.frame(me, title, "", &body))
     }
 
     fn message(&self, title: &str, text: &str) -> String {
-        layout(title, &format!("<main class=narrow>{LOGO_BLOCK}<section class=card><h1>{}</h1><p class=muted>{}</p><p><a class=button href=\"{}\">Back to the dashboard</a></p></section></main>", esc(title), esc(text), esc(&self.base())))
-            .replace("{logo}", oauth::LOGO)
-    }
-
-    fn sign_in_page(&self, problem: Option<&str>) -> String {
-        let problem = problem.map_or(String::new(), |p| format!("<p class=\"notice failed\" role=alert>{}</p>", esc(p)));
         layout(
-            "Sign in",
+            title,
             &format!(
-                "<main class=narrow>{LOGO_BLOCK}<section class=card><h1>Organizations admin</h1><p class=muted>Sign in with your account to make organizations and choose their owners. Only this server's administrators can enter.</p>{problem}<p><a class=\"button primary\" href=\"{}login\">Sign in</a></p></section></main>",
+                "<main class=narrow>{LOGO_BLOCK}<section class=card><h1>{}</h1><p class=muted>{}</p><p><a class=button href=\"{}\">Volver al panel</a></p></section></main>",
+                esc(title),
+                esc(text),
                 esc(&self.base())
             ),
         )
         .replace("{logo}", oauth::LOGO)
     }
 
-    fn orgs_page(&self, email: &str, csrf: &str, orgs: &[OrgSummary], notice: Notice) -> String {
-        let base = esc(&self.base());
-        let csrf = esc(csrf);
-        let hidden = format!("<input type=hidden name=csrf value=\"{csrf}\">");
-        let notice = notice.map_or(String::new(), |(text, failed)| {
-            let (class, role) = if failed { ("failed", "alert") } else { ("ok", "status") };
-            format!("<p class=\"notice {class}\" role={role}>{}</p>", esc(&text))
-        });
-        let rows: String = if orgs.is_empty() {
-            "<tr><td colspan=4 class=muted>No organizations yet.</td></tr>".into()
-        } else {
-            orgs.iter().map(|o| org_row(o, &base, &hidden)).collect()
-        };
-        let count = match orgs.len() {
-            1 => "1 organization".to_string(),
-            n => format!("{n} organizations"),
-        };
+    fn sign_in_page(&self, problem: Option<&str>) -> String {
+        let problem = problem.map_or(String::new(), |p| format!("<p class=\"notice failed\" role=alert>{}</p>", esc(p)));
         layout(
-            "Organizations",
+            "Iniciar sesión",
             &format!(
-                "<header class=top><div class=brand>{{logo}}<span>Admin</span></div><form method=post action=\"{base}logout\" class=who>{hidden}<span class=muted>{}</span><button type=submit>Sign out</button></form></header>\
-<main>{notice}\
-<section class=card><h1>New organization</h1><p class=muted>Its owner manages its people and projects in Kligma. They become owner the first time they sign in with this address, and get an email when the server sends them.</p>\
-<form method=post action=\"{base}orgs\" class=grid>{hidden}\
-<label>Name<input name=name required maxlength=100 autocomplete=off></label>\
-<label>Owner's email<input name=owner type=email required maxlength=254 autocomplete=off></label>\
-<button type=submit class=primary>Create organization</button></form></section>\
-<section class=card><h2>Organizations <span class=muted>· {count}</span></h2><div class=scroll><table><thead><tr><th scope=col>Name</th><th scope=col>Owners</th><th scope=col>Members</th><th scope=col>Manage</th></tr></thead><tbody>{rows}</tbody></table></div></section>\
-</main>",
-                esc(email)
+                "<main class=narrow>{LOGO_BLOCK}<section class=card><h1>Administración de Kligma</h1><p class=muted>Inicia sesión con tu cuenta para ver todo el servidor, crear organizaciones y elegir sus dueños. Solo entran los administradores de este servidor.</p>{problem}<p><a class=\"button primary\" href=\"{}login\">Iniciar sesión</a></p></section></main>",
+                esc(&self.base())
             ),
         )
         .replace("{logo}", oauth::LOGO)
     }
+
+    /// A signed-in page: the header (sections, who, sign out), the notice, a breadcrumb and `body`.
+    fn frame(&self, me: &Me, title: &str, crumbs: &str, body: &str) -> String {
+        let base = esc(&self.base());
+        let hidden = format!("<input type=hidden name=csrf value=\"{}\">", esc(me.csrf));
+        let notice = me.notice.as_ref().map_or(String::new(), |(text, failed)| {
+            let (class, role) = if *failed { ("failed", "alert") } else { ("ok", "status") };
+            format!("<p class=\"notice {class}\" role={role}>{}</p>", esc(text))
+        });
+        let crumbs = if crumbs.is_empty() { String::new() } else { format!("<nav class=crumbs aria-label=\"Estás en\">{crumbs}</nav>") };
+        // The logo goes in before any name is: a name holding `{logo}` stays text.
+        let header = format!(
+            "<header class=top><div class=brand>{}<span>Administración</span></div>\
+<nav class=sections aria-label=Secciones><a href=\"{base}\">Resumen</a><a href=\"{base}accounts\">Cuentas</a></nav>\
+<form method=post action=\"{base}logout\" class=who>{hidden}<span class=muted>{}</span><button type=submit>Cerrar sesión</button></form></header>",
+            oauth::LOGO,
+            esc(me.email)
+        );
+        layout(title, &format!("{header}<main>{crumbs}{notice}{body}</main>"))
+    }
+
+    fn hidden(me: &Me) -> String {
+        format!("<input type=hidden name=csrf value=\"{}\">", esc(me.csrf))
+    }
+
+    fn overview_page(&self, me: &Me, o: &AdminOverview) -> String {
+        let base = esc(&self.base());
+        let hidden = Self::hidden(me);
+        let tiles = format!(
+            "<section class=tiles aria-label=\"El servidor en números\">{}{}{}{}{}{}</section>",
+            tile("Organizaciones", &o.orgs.len().to_string(), ""),
+            tile("Personas", &o.joined.to_string(), &format!("{} invitadas sin entrar", o.invited)),
+            tile("Proyectos", &o.projects.to_string(), ""),
+            tile("Archivos", &o.org_files.to_string(), &format!("en proyectos · {} en el servidor", o.files)),
+            tile("Espacio", &size(o.bytes), "en disco"),
+            tile("Habilidades", &o.skills.to_string(), ""),
+        );
+        let rows: String = if o.orgs.is_empty() {
+            "<tr><td colspan=8 class=muted>Todavía no hay organizaciones. Crea la primera arriba.</td></tr>".into()
+        } else {
+            o.orgs.iter().take(MAX_ROWS).map(|r| org_row(r, &base)).collect()
+        };
+        let more = more_note(o.orgs.len());
+        let activity = activity_table(o.activity.iter().map(|a| (&a.entry, Some((a.org.as_str(), a.org_name.as_str())))), &base, true);
+        let body = format!(
+            "{tiles}\
+<section class=card><h1>Nueva organización</h1><p class=muted>Su dueño administra sus personas, proyectos, sistema de diseño y habilidades en Kligma. Queda como dueño la primera vez que inicia sesión con este correo, y le llega un aviso si el servidor envía correos.</p>\
+<form method=post action=\"{base}orgs\" class=grid>{hidden}\
+<label>Nombre<input name=name required maxlength=100 autocomplete=off></label>\
+<label>Correo del dueño<input name=owner type=email required maxlength=254 autocomplete=off></label>\
+<button type=submit class=primary>Crear organización</button></form></section>\
+<section class=card><h2>Organizaciones <span class=muted>· {}</span></h2><div class=scroll><table><thead><tr><th scope=col>Nombre</th><th scope=col>Dueños</th><th scope=col class=num>Personas</th><th scope=col class=num>Proyectos</th><th scope=col class=num>Archivos</th><th scope=col class=num>Espacio</th><th scope=col>Sistema de diseño</th><th scope=col class=num>Habilidades</th></tr></thead><tbody>{rows}</tbody></table></div>{more}</section>\
+<section class=card><h2>Actividad reciente</h2>{activity}</section>",
+            plural(o.orgs.len(), "organización", "organizaciones"),
+        );
+        self.frame(me, "Resumen", "", &body)
+    }
+
+    fn org_page(&self, me: &Me, d: &AdminOrgDetail) -> String {
+        let base = esc(&self.base());
+        let hidden = Self::hidden(me);
+        let s = &d.summary;
+        let id = esc(&s.id);
+        let name = esc(&s.name);
+        let crumbs = format!("<a href=\"{base}\">Resumen</a> <span aria-hidden=true>›</span> <span aria-current=page>{name}</span>");
+        let owners = if s.owners.is_empty() {
+            "nadie".to_string()
+        } else {
+            s.owners
+                .iter()
+                .map(|e| if s.pending_owners.contains(e) { format!("{} (invitado)", esc(e)) } else { esc(e) })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let jump = "<nav class=jump aria-label=\"En esta página\"><a href=\"#personas\">Personas</a><a href=\"#proyectos\">Proyectos</a><a href=\"#archivos\">Archivos</a><a href=\"#grupos\">Grupos</a><a href=\"#sistema\">Sistema de diseño</a><a href=\"#habilidades\">Habilidades</a><a href=\"#actividad\">Actividad</a><a href=\"#acciones\">Acciones</a></nav>";
+        let people: String = if d.members.is_empty() {
+            "<tr><td colspan=5 class=muted>Nadie todavía.</td></tr>".into()
+        } else {
+            d.members
+                .iter()
+                .take(MAX_ROWS)
+                .map(|m| {
+                    let status = if m.member.pending { "<span class=tag>Invitado</span>" } else { "<span class=\"tag ok\">Inició sesión</span>" };
+                    format!(
+                        "<tr><th scope=row>{}<div class=muted>{}</div></th><td>{}</td><td>{status}</td><td>{}</td><td>{}</td></tr>",
+                        esc(if m.member.name.trim().is_empty() { &m.member.email } else { &m.member.name }),
+                        if m.member.name.trim().is_empty() { String::new() } else { esc(&m.member.email) },
+                        role_es(m.member.role),
+                        date(m.member.added),
+                        esc(&m.by),
+                    )
+                })
+                .collect()
+        };
+        let projects: String = if d.projects.is_empty() {
+            "<tr><td colspan=4 class=muted>Todavía no hay proyectos.</td></tr>".into()
+        } else {
+            d.projects
+                .iter()
+                .take(MAX_ROWS)
+                .map(|p| {
+                    format!(
+                        "<tr><th scope=row>{}</th><td>{}</td><td class=num>{}</td><td>{}</td></tr>",
+                        esc(&p.name),
+                        access_es(p.access),
+                        p.files,
+                        date(p.created)
+                    )
+                })
+                .collect()
+        };
+        let files: String = if d.files.is_empty() {
+            "<tr><td colspan=6 class=muted>Sus proyectos no tienen archivos todavía.</td></tr>".into()
+        } else {
+            d.files
+                .iter()
+                .take(MAX_ROWS)
+                .map(|f| {
+                    format!(
+                        "<tr><th scope=row>{}</th><td>{}</td><td>{}</td><td class=num>{}</td><td>{}</td><td class=num>{}</td></tr>",
+                        esc(&f.info.name),
+                        esc(&f.project),
+                        if f.owner.is_empty() { "—".into() } else { esc(&f.owner) },
+                        size(f.info.bytes),
+                        date_time(f.info.updated),
+                        f.info.people,
+                    )
+                })
+                .collect()
+        };
+        let groups: String = if d.groups.is_empty() {
+            "<p class=muted>Sin grupos.</p>".into()
+        } else {
+            let rows: String = d
+                .groups
+                .iter()
+                .take(MAX_ROWS)
+                .map(|g| {
+                    format!(
+                        "<tr><th scope=row>{}</th><td>{}</td></tr>",
+                        esc(&g.name),
+                        if g.members.is_empty() { "—".into() } else { esc(&g.members.join(", ")) }
+                    )
+                })
+                .collect();
+            format!(
+                "<div class=scroll><table><thead><tr><th scope=col>Grupo</th><th scope=col>Personas</th></tr></thead><tbody>{rows}</tbody></table></div>"
+            )
+        };
+        let library = d.design.library.as_ref().map_or("<p class=muted>Sin biblioteca oficial.</p>".to_string(), |l| {
+            let name = if l.name.is_empty() { "(archivo sin nombre)".to_string() } else { esc(&l.name) };
+            let version = if l.version == 0 { "sin versión publicada".to_string() } else { format!("versión {}", l.version) };
+            format!("<p><strong>{name}</strong> <span class=muted>· {version}</span></p>")
+        });
+        let docs = &d.design.docs;
+        let link = if docs.url.starts_with("https://") {
+            let label = if docs.label.trim().is_empty() { esc(&docs.url) } else { esc(&docs.label) };
+            format!("<p><a href=\"{}\" rel=\"noopener noreferrer\">{label}</a></p>", esc(&docs.url))
+        } else {
+            "<p class=muted>Sin enlace a la documentación.</p>".to_string()
+        };
+        let guidelines = if docs.guidelines.trim().is_empty() {
+            "<p class=muted>Sin pautas.</p>".to_string()
+        } else {
+            format!("<pre class=text>{}</pre>", esc(&docs.guidelines))
+        };
+        let skills: String = if d.skills.is_empty() {
+            "<tr><td colspan=5 class=muted>Sin habilidades.</td></tr>".into()
+        } else {
+            d.skills
+                .iter()
+                .take(MAX_ROWS)
+                .map(|k| {
+                    format!(
+                        "<tr><th scope=row><a href=\"{base}orgs/{id}/skills/{}\">{}</a><div class=muted>{}</div></th><td class=num>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                        esc(&k.id),
+                        esc(&k.name),
+                        esc(&k.description),
+                        k.files.len() + 1,
+                        if k.mappings { "Sí" } else { "—" },
+                        esc(&k.by),
+                        date(k.uploaded),
+                    )
+                })
+                .collect()
+        };
+        let activity = activity_table(d.activity.iter().map(|e| (e, None)), &base, false);
+        let body = format!(
+            "<section class=card><h1>{name}</h1><p class=muted>Creada el {} · Dueños: {owners}</p>{jump}</section>\
+<section class=card id=personas><h2>Personas <span class=muted>· {}</span></h2><div class=scroll><table><thead><tr><th scope=col>Persona</th><th scope=col>Rol</th><th scope=col>Estado</th><th scope=col>Agregada</th><th scope=col>Por</th></tr></thead><tbody>{people}</tbody></table></div>{}</section>\
+<section class=card id=proyectos><h2>Proyectos <span class=muted>· {}</span></h2><div class=scroll><table><thead><tr><th scope=col>Proyecto</th><th scope=col>Los miembros pueden</th><th scope=col class=num>Archivos</th><th scope=col>Creado</th></tr></thead><tbody>{projects}</tbody></table></div></section>\
+<section class=card id=archivos><h2>Archivos <span class=muted>· {}</span></h2><div class=scroll><table><thead><tr><th scope=col>Archivo</th><th scope=col>Proyecto</th><th scope=col>Dueño</th><th scope=col class=num>Tamaño</th><th scope=col>Último cambio</th><th scope=col class=num>Ahora dentro</th></tr></thead><tbody>{files}</tbody></table></div>{}</section>\
+<section class=card id=grupos><h2>Grupos</h2>{groups}</section>\
+<section class=card id=sistema><h2>Sistema de diseño</h2><h3>Biblioteca oficial</h3>{library}<h3>Documentación</h3>{link}<h3>Pautas para los agentes</h3>{guidelines}</section>\
+<section class=card id=habilidades><h2>Habilidades <span class=muted>· {}</span></h2><div class=scroll><table><thead><tr><th scope=col>Habilidad</th><th scope=col class=num>Archivos</th><th scope=col>Mapeo de componentes</th><th scope=col>Subida por</th><th scope=col>Fecha</th></tr></thead><tbody>{skills}</tbody></table></div></section>\
+<section class=card id=actividad><h2>Actividad</h2>{activity}</section>\
+<section class=card id=acciones><h2>Acciones</h2>\
+<form method=post action=\"{base}orgs/{id}/owner\" class=inline>{hidden}<label>Agregar un dueño (correo)<input name=email type=email required maxlength=254 autocomplete=off></label><button type=submit>Hacer dueño</button></form>\
+<form method=post action=\"{base}orgs/{id}/delete\" class=\"inline danger-zone\">{hidden}<label class=check><input type=checkbox name=confirm value=yes required> Eliminar {name} para todos sus miembros; sus archivos siguen siendo de sus dueños</label><button type=submit class=danger>Eliminar organización</button></form></section>",
+            date(s.created),
+            d.members.len(),
+            more_note(d.members.len()),
+            d.projects.len(),
+            d.files.len(),
+            more_note(d.files.len()),
+            d.skills.len(),
+        );
+        self.frame(me, &s.name, &crumbs, &body)
+    }
+
+    fn skill_page(&self, me: &Me, d: &AdminOrgDetail, k: &SkillInfo) -> String {
+        let base = esc(&self.base());
+        let org = esc(&d.summary.name);
+        let crumbs = format!(
+            "<a href=\"{base}\">Resumen</a> <span aria-hidden=true>›</span> <a href=\"{base}orgs/{}#habilidades\">{org}</a> <span aria-hidden=true>›</span> <span aria-current=page>{}</span>",
+            esc(&d.summary.id),
+            esc(&k.name)
+        );
+        let files = if k.files.is_empty() {
+            "<p class=muted>Solo el SKILL.md.</p>".to_string()
+        } else {
+            format!("<ul class=files>{}</ul>", k.files.iter().map(|f| format!("<li><code>{}</code></li>", esc(f))).collect::<String>())
+        };
+        let skipped = if k.skipped.is_empty() {
+            String::new()
+        } else {
+            format!("<p class=muted>Se omitieron (no son texto): {}</p>", esc(&k.skipped.join(", ")))
+        };
+        let body = format!(
+            "<section class=card><h1>{}</h1><p class=muted>{}</p><p class=muted>Subida por {} el {} · Mapeo de componentes: {}</p></section>\
+<section class=card><h2>Instrucciones (SKILL.md)</h2><pre class=text>{}</pre></section>\
+<section class=card><h2>Otros archivos</h2>{files}{skipped}</section>",
+            esc(&k.name),
+            esc(&k.description),
+            esc(&k.by),
+            date(k.uploaded),
+            if k.mappings { "sí" } else { "no" },
+            esc(&k.instructions),
+        );
+        self.frame(me, &k.name, &crumbs, &body)
+    }
+
+    fn accounts_page(&self, me: &Me, list: &[AdminAccount]) -> String {
+        let base = esc(&self.base());
+        let crumbs = format!("<a href=\"{base}\">Resumen</a> <span aria-hidden=true>›</span> <span aria-current=page>Cuentas</span>");
+        let rows: String = if list.is_empty() {
+            "<tr><td colspan=4 class=muted>Todavía no hay nadie en ninguna organización.</td></tr>".into()
+        } else {
+            list.iter()
+                .take(MAX_ROWS)
+                .map(|a| {
+                    let status = if a.joined { "<span class=\"tag ok\">Inició sesión</span>" } else { "<span class=tag>Solo invitada</span>" };
+                    let orgs: String = a
+                        .memberships
+                        .iter()
+                        .map(|m| {
+                            let pending = if m.pending { " <span class=muted>(invitada)</span>" } else { "" };
+                            format!("<li><a href=\"{base}orgs/{}\">{}</a> · {}{pending}</li>", esc(&m.org), esc(&m.org_name), role_es(m.role))
+                        })
+                        .collect();
+                    format!(
+                        "<tr><th scope=row>{}</th><td>{}</td><td>{status}</td><td><ul class=owners>{orgs}</ul></td></tr>",
+                        esc(&a.email),
+                        if a.name.trim().is_empty() { "—".into() } else { esc(&a.name) }
+                    )
+                })
+                .collect()
+        };
+        let body = format!(
+            "<section class=card><h1>Cuentas <span class=muted>· {}</span></h1><p class=muted>Todas las personas que están en alguna organización, con su rol en cada una. Quien solo fue invitado aún no ha iniciado sesión con ese correo.</p>\
+<div class=scroll><table><thead><tr><th scope=col>Correo</th><th scope=col>Nombre</th><th scope=col>Estado</th><th scope=col>Organizaciones</th></tr></thead><tbody>{rows}</tbody></table></div>{}</section>",
+            plural(list.len(), "persona", "personas"),
+            more_note(list.len()),
+        );
+        self.frame(me, "Cuentas", &crumbs, &body)
+    }
+}
+
+/// The signed-in person a page is made for: their address, their form token and the notice.
+struct Me<'a> {
+    email: &'a str,
+    csrf: &'a str,
+    notice: Notice,
 }
 
 /// What someone who isn't one of the server's administrators is told.
 const NOT_ADMIN: &str = "This dashboard is for the server's administrators. Ask its operator to add your address to `superadmins`.";
+const NOT_ADMIN_TEXT: &str = "Este panel es para los administradores del servidor. Pide a quien lo opera que agregue tu correo a `superadmins`.";
 
-/// One organization's row: its owners, and forms to add an owner and to delete it.
-fn org_row(o: &OrgSummary, base: &str, hidden: &str) -> String {
-    let id = esc(&o.id);
+/// Most rows a table lists.
+const MAX_ROWS: usize = 500;
+
+/// Whether `s` can be an id in a path (organizations, skills): letters, digits, `-` and `_`.
+fn valid_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// A line under a table that was cut at [`MAX_ROWS`].
+fn more_note(n: usize) -> String {
+    if n > MAX_ROWS { format!("<p class=muted>Se muestran {MAX_ROWS} de {n}.</p>") } else { String::new() }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+}
+
+fn tile(label: &str, value: &str, note: &str) -> String {
+    let note = if note.is_empty() { String::new() } else { format!("<span class=muted>{}</span>", esc(note)) };
+    format!("<div class=tile><span class=label>{}</span><strong>{}</strong>{note}</div>", esc(label), esc(value))
+}
+
+/// One organization's row in the overview.
+fn org_row(r: &AdminOrgRow, base: &str) -> String {
+    let o = &r.summary;
     let owners: String = o
         .owners
         .iter()
         .map(|e| {
-            let pending = if o.pending_owners.contains(e) { " <span class=tag>invited</span>" } else { "" };
+            let pending = if o.pending_owners.contains(e) { " <span class=tag>invitado</span>" } else { "" };
             format!("<li>{}{pending}</li>", esc(e))
         })
         .collect();
-    let created =
-        chrono::DateTime::from_timestamp(i64::try_from(o.created).unwrap_or(0), 0).map_or(String::new(), |d| d.format("%Y-%m-%d").to_string());
     format!(
-        "<tr><th scope=row>{name}<div class=muted>created {created}</div></th><td><ul class=owners>{owners}</ul></td><td>{members}</td><td>\
-<details><summary>Add an owner</summary><form method=post action=\"{base}orgs/{id}/owner\" class=inline>{hidden}<label>Email<input name=email type=email required maxlength=254 autocomplete=off></label><button type=submit>Make owner</button></form></details>\
-<details><summary>Delete</summary><form method=post action=\"{base}orgs/{id}/delete\" class=inline>{hidden}<label class=check><input type=checkbox name=confirm value=yes required> Delete {name} for everyone in it; its files stay their owners'</label><button type=submit class=danger>Delete organization</button></form></details>\
-</td></tr>",
-        name = esc(&o.name),
-        members = o.members,
+        "<tr><th scope=row><a href=\"{base}orgs/{}\">{}</a><div class=muted>creada el {}</div></th><td><ul class=owners>{owners}</ul></td><td class=num>{}</td><td class=num>{}</td><td class=num>{}</td><td class=num>{}</td><td>{}</td><td class=num>{}</td></tr>",
+        esc(&o.id),
+        esc(&o.name),
+        date(o.created),
+        o.members,
+        r.projects,
+        r.files,
+        size(r.bytes),
+        if r.design { "Sí" } else { "—" },
+        r.skills,
     )
+}
+
+/// What was done, newest first: when, who, what and (on the overview) where.
+fn activity_table<'a>(entries: impl Iterator<Item = (&'a AuditEntry, Option<(&'a str, &'a str)>)>, base: &str, with_org: bool) -> String {
+    let rows: String = entries
+        .map(|(e, org)| {
+            let place = match org {
+                Some((id, name)) if !id.is_empty() && !name.is_empty() => format!("<td><a href=\"{base}orgs/{}\">{}</a></td>", esc(id), esc(name)),
+                Some(_) => "<td>—</td>".to_string(),
+                None => String::new(),
+            };
+            format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td>{place}<td>{}</td></tr>",
+                date_time(e.at),
+                esc(&e.by),
+                esc(&action_es(&e.action)),
+                if e.detail.is_empty() { "—".into() } else { esc(&e.detail) }
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        return "<p class=muted>Nada todavía.</p>".into();
+    }
+    let org_head = if with_org { "<th scope=col>Organización</th>" } else { "" };
+    format!(
+        "<div class=scroll><table><thead><tr><th scope=col>Cuándo</th><th scope=col>Quién</th><th scope=col>Qué</th>{org_head}<th scope=col>Detalle</th></tr></thead><tbody>{rows}</tbody></table></div>"
+    )
+}
+
+fn role_es(r: Role) -> &'static str {
+    match r {
+        Role::Owner => "Dueño",
+        Role::Admin => "Admin",
+        Role::Member => "Miembro",
+        Role::Guest => "Invitado",
+    }
+}
+
+fn access_es(a: Option<Access>) -> &'static str {
+    match a {
+        Some(Access::Edit) => "Editar",
+        Some(Access::Comment) => "Comentar",
+        Some(Access::View) => "Ver",
+        None => "Nada",
+    }
+}
+
+/// What a request of the audit log did, in words.
+fn action_es(action: &str) -> String {
+    match action {
+        "publish" => "Publicó un archivo",
+        "rename" => "Renombró un archivo",
+        "remove" => "Quitó un archivo del servidor",
+        "createLink" => "Creó un enlace",
+        "revoke" => "Revocó un enlace",
+        "createOrg" => "Creó la organización",
+        "createOrgFor" => "Creó una organización para su dueño",
+        "setOrgOwner" => "Agregó un dueño",
+        "renameOrg" => "Renombró la organización",
+        "invite" => "Invitó a alguien",
+        "setRole" => "Cambió un rol",
+        "removeMember" => "Quitó a alguien",
+        "deleteOrg" => "Eliminó la organización",
+        "createProject" => "Creó un proyecto",
+        "updateProject" => "Cambió un proyecto",
+        "deleteProject" => "Eliminó un proyecto",
+        "moveFile" => "Movió un archivo",
+        "shareWith" => "Compartió un archivo",
+        "setGeneralAccess" => "Cambió el acceso general de un archivo",
+        "transferFile" => "Transfirió un archivo",
+        "createGroup" => "Creó un grupo",
+        "setGroupMembers" => "Cambió un grupo",
+        "deleteGroup" => "Eliminó un grupo",
+        "shareWithGroup" => "Compartió un archivo con un grupo",
+        "setOrgDesignSystem" => "Cambió el sistema de diseño",
+        "uploadSkill" => "Subió una habilidad",
+        "deleteSkill" => "Eliminó una habilidad",
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
+/// A size on disk, as people read it.
+fn size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut v = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while v >= 1024.0 && unit < UNITS.len() - 1 {
+        v /= 1024.0;
+        unit += 1;
+    }
+    if v < 10.0 { format!("{v:.1} {}", UNITS[unit]) } else { format!("{v:.0} {}", UNITS[unit]) }
+}
+
+/// A day (UTC), from seconds since 1970.
+fn date(secs: u64) -> String {
+    chrono::DateTime::from_timestamp(i64::try_from(secs).unwrap_or(0), 0).map_or("—".into(), |d| d.format("%Y-%m-%d").to_string())
+}
+
+/// A day and time (UTC), from seconds since 1970.
+fn date_time(secs: u64) -> String {
+    if secs == 0 {
+        return "—".into();
+    }
+    chrono::DateTime::from_timestamp(i64::try_from(secs).unwrap_or(0), 0).map_or("—".into(), |d| d.format("%Y-%m-%d %H:%M UTC").to_string())
 }
 
 const LOGO_BLOCK: &str = "<div class=brand-center>{logo}</div>";
@@ -501,31 +938,37 @@ const LOGO_BLOCK: &str = "<div class=brand-center>{logo}</div>";
 /// A whole page: Kligma's colours, light or dark as the system is, and no script.
 fn layout(title: &str, body: &str) -> String {
     format!(
-        "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\"><meta name=color-scheme content=\"light dark\"><meta name=robots content=noindex><title>{} · Kligma admin</title><style>{STYLE}</style></head><body>{body}</body></html>",
+        "<!doctype html><html lang=es><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\"><meta name=color-scheme content=\"light dark\"><meta name=robots content=noindex><title>{} · Administración de Kligma</title><style>{STYLE}</style></head><body>{body}</body></html>",
         esc(title)
     )
 }
 
 const STYLE: &str = concat!(
-    ":root{--bg:#f5f6f8;--surface:#fff;--ink:#1a1d24;--muted:#5b5f69;--line:#d3d8e2;--violet:#7c4dee;--violet-ink:#fff;--ok-bg:#e3f9f0;--ok:#05603f;--failed-bg:#fde8ea;--failed:#a4161a;--focus:#7c4dee}",
-    "@media (prefers-color-scheme:dark){:root{--bg:#0d0e11;--surface:#14161b;--ink:#f2f3f5;--muted:#a0a3ac;--line:#2b3039;--violet:#a78bfa;--violet-ink:#0d0e11;--ok-bg:#0f2a20;--ok:#6ee7b7;--failed-bg:#2f1216;--failed:#f58f99;--focus:#a78bfa}}",
+    ":root{--bg:#f5f6f8;--surface:#fff;--ink:#1a1d24;--muted:#5b5f69;--line:#d3d8e2;--violet:#6d3fe0;--violet-ink:#fff;--ok-bg:#e3f9f0;--ok:#05603f;--failed-bg:#fde8ea;--failed:#a4161a;--focus:#6d3fe0}",
+    "@media (prefers-color-scheme:dark){:root{--bg:#0d0e11;--surface:#14161b;--ink:#f2f3f5;--muted:#a0a3ac;--line:#2b3039;--violet:#b9a2fb;--violet-ink:#0d0e11;--ok-bg:#0f2a20;--ok:#6ee7b7;--failed-bg:#2f1216;--failed:#f58f99;--focus:#b9a2fb}}",
     "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,\"Segoe UI\",sans-serif;-webkit-font-smoothing:antialiased}",
-    "main{max-width:960px;margin:0 auto;padding:24px 16px 48px;display:grid;gap:20px}main.narrow{max-width:420px;padding-top:12vh;text-align:center}",
-    ".top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;max-width:960px;margin:0 auto;padding:16px}",
+    "main{max-width:1120px;margin:0 auto;padding:8px 16px 48px;display:grid;gap:20px}main.narrow{max-width:440px;padding-top:12vh;text-align:center}",
+    ".top{display:flex;align-items:center;gap:20px;flex-wrap:wrap;max-width:1120px;margin:0 auto;padding:16px}",
     ".brand{display:flex;align-items:center;gap:10px;font-weight:600}.brand .logo{height:36px;width:auto}.brand-center .logo{height:64px;width:auto;margin:0 auto 24px;display:block}",
     ".logo .i{fill:var(--ink)}.logo .v{fill:var(--violet)}",
+    ".sections{display:flex;gap:4px;flex:1}.sections a,.jump a{color:var(--ink);text-decoration:none;font-weight:600;padding:6px 10px;border-radius:8px}.sections a:hover,.jump a:hover{background:var(--bg)}",
     ".who{display:flex;align-items:center;gap:12px;flex-wrap:wrap}",
-    ".card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px}",
-    "h1{font-size:20px;margin:0 0 6px;letter-spacing:-.01em}h2{font-size:17px;margin:0 0 12px}.muted{color:var(--muted)}p{margin:0 0 16px}",
+    ".crumbs{font-size:14px;color:var(--muted)}.crumbs a{color:var(--violet);font-weight:600}",
+    ".jump{display:flex;flex-wrap:wrap;gap:4px;margin-top:12px;border-top:1px solid var(--line);padding-top:12px}.jump a{color:var(--violet);font-size:14px}",
+    ".card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px;scroll-margin-top:16px}",
+    "h1{font-size:20px;margin:0 0 6px;letter-spacing:-.01em}h2{font-size:17px;margin:0 0 12px}h3{font-size:14px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}.muted{color:var(--muted)}p{margin:0 0 12px}",
+    ".tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.tile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:2px;align-content:start}.tile .label{font-size:13px;color:var(--muted);font-weight:600}.tile strong{font-size:26px;letter-spacing:-.02em}.tile .muted{font-size:13px}",
     "label{display:grid;gap:6px;font-weight:600;font-size:14px}input[type=email],input:not([type]){font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 11px;min-width:0}",
-    ".grid{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}@media (max-width:640px){.grid{grid-template-columns:1fr}}",
+    ".grid{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}@media (max-width:640px){.grid{grid-template-columns:1fr}.sections{flex-basis:100%}}",
     "button,.button{font:inherit;font-weight:600;border-radius:8px;padding:9px 14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block}",
     ".primary{background:var(--violet);border-color:var(--violet);color:var(--violet-ink)}.danger{color:var(--failed);border-color:var(--failed)}",
-    "button:focus-visible,.button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}",
+    "a:focus-visible,button:focus-visible,.button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}",
+    "a{color:var(--violet)}",
     ".notice{border-radius:8px;padding:10px 14px;margin:0}.notice.ok{background:var(--ok-bg);color:var(--ok)}.notice.failed{background:var(--failed-bg);color:var(--failed)}",
-    ".scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:12px 8px;border-top:1px solid var(--line)}thead th{border-top:0;font-size:13px;color:var(--muted)}",
-    ".owners{list-style:none;margin:0;padding:0}.tag{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted)}",
-    "details{margin-bottom:6px}summary{cursor:pointer;color:var(--violet);font-weight:600}.inline{display:grid;gap:8px;margin-top:8px;max-width:320px}.check{display:flex;gap:8px;font-weight:400}",
+    ".scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:10px 8px;border-top:1px solid var(--line)}thead th{border-top:0;font-size:13px;color:var(--muted)}th[scope=row]{font-weight:600}.num{text-align:right;font-variant-numeric:tabular-nums}",
+    ".owners,.files{list-style:none;margin:0;padding:0}.tag{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted);white-space:nowrap}.tag.ok{color:var(--ok);border-color:var(--ok)}",
+    "pre.text{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;margin:0;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:70vh;overflow:auto}",
+    ".inline{display:grid;gap:8px;margin-top:8px;max-width:420px}.danger-zone{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}.check{display:flex;gap:8px;font-weight:400}",
 );
 
 /// `s` as HTML text or an attribute's value.

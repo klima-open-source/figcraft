@@ -55,6 +55,7 @@ use crate::directory::{Directory, DirectoryConfig};
 use crate::disk::{self, ACTIONS, ASSET_ACTIONS, LIBRARY, LINKS, LOG, LOG_HEADER, META, SNAPSHOT, USAGE};
 
 mod accounts;
+mod admin;
 mod audit;
 mod backend;
 mod design;

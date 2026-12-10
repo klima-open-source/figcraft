@@ -661,6 +661,112 @@ pub enum Admin {
     /// Who may make organizations here, for the one asking ([`AdminReply::OrgPolicy`]). A server
     /// older than this request doesn't answer it; the app then offers making one as before.
     OrgPolicy,
+    /// The whole server at a glance: totals, every organization with its counts, and what was
+    /// done lately ([`AdminReply::AdminOverview`]; the server's administrators).
+    AdminOverview,
+    /// One organization in full: its people, projects, files, groups, design system, skills and
+    /// what was done in it ([`AdminReply::AdminOrg`]; the server's administrators).
+    AdminOrg { org: String },
+    /// Everyone in any organization, by email address, with where they are and their role
+    /// ([`AdminReply::AdminAccounts`]; the server's administrators).
+    AdminAccounts,
+}
+
+/// Most rows the administrators' overview lists of what was done lately, and of one
+/// organization's activity ([`Admin::AdminOverview`], [`Admin::AdminOrg`]).
+pub const MAX_ADMIN_ACTIVITY: usize = 50;
+pub const MAX_ADMIN_ORG_ACTIVITY: usize = 200;
+
+/// The server at a glance, for its administrators ([`Admin::AdminOverview`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AdminOverview {
+    /// Different email addresses across every organization: those who signed in, and those only
+    /// invited so far.
+    pub joined: u32,
+    pub invited: u32,
+    pub projects: u32,
+    /// Files in organizations' projects, and every file the server keeps (in projects or not),
+    /// with the bytes they take on disk.
+    pub org_files: u32,
+    pub files: u32,
+    pub bytes: u64,
+    pub skills: u32,
+    /// Every organization with its counts, by name.
+    pub orgs: Vec<AdminOrgRow>,
+    /// What was done lately on the server, newest first.
+    pub activity: Vec<AdminActivity>,
+}
+
+/// One organization's line in the overview.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AdminOrgRow {
+    pub summary: OrgSummary,
+    pub projects: u32,
+    pub files: u32,
+    pub bytes: u64,
+    pub skills: u32,
+    /// It has an official library or documentation.
+    pub design: bool,
+}
+
+/// Something done on the server, and the organization it was in (empty: none).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminActivity {
+    pub entry: AuditEntry,
+    pub org: String,
+    pub org_name: String,
+}
+
+/// One organization in full, for the server's administrators ([`Admin::AdminOrg`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AdminOrgDetail {
+    pub summary: OrgSummary,
+    pub members: Vec<AdminMember>,
+    pub projects: Vec<ProjectInfo>,
+    /// Its projects' files, most recently changed first.
+    pub files: Vec<AdminFile>,
+    pub groups: Vec<GroupInfo>,
+    pub design: OrgDesign,
+    /// Its skills, by name, each with its instructions.
+    pub skills: Vec<SkillInfo>,
+    /// What was done in it, newest first.
+    pub activity: Vec<AuditEntry>,
+}
+
+/// Someone in an organization, and who added them (an email address when the server knows it).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminMember {
+    pub member: OrgMember,
+    pub by: String,
+}
+
+/// A file of an organization's project, with the project's name and the email address of the
+/// account that owns it (empty: none known).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AdminFile {
+    pub info: FileInfo,
+    pub project: String,
+    pub owner: String,
+}
+
+/// Someone in one or more organizations ([`Admin::AdminAccounts`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminAccount {
+    pub email: String,
+    pub name: String,
+    /// They signed in at least once (some membership of theirs is tied to their account).
+    pub joined: bool,
+    pub memberships: Vec<AdminMembership>,
+}
+
+/// Where someone is, and as what.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminMembership {
+    pub org: String,
+    pub org_name: String,
+    pub role: Role,
+    /// Invited there, not signed in since.
+    pub pending: bool,
 }
 
 /// Something done in an organization ([`Admin::Audit`]).
@@ -1105,6 +1211,12 @@ pub enum AdminReply {
         create: bool,
         dashboard: String,
     },
+    /// The answer to [`Admin::AdminOverview`].
+    AdminOverview(Box<AdminOverview>),
+    /// The answer to [`Admin::AdminOrg`].
+    AdminOrg(Box<AdminOrgDetail>),
+    /// The answer to [`Admin::AdminAccounts`], by email address.
+    AdminAccounts(Vec<AdminAccount>),
 }
 
 /// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).

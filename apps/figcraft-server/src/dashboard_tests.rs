@@ -2,12 +2,12 @@
 //! nobody else may (and nobody else makes one at all), and the dashboard does it for them behind a
 //! sign-in and a form token.
 
-use figcraft_collab::message::{Admin, AdminReply, Role};
+use figcraft_collab::message::{Access, Admin, AdminReply, OrgDocs, Role};
 use serde_json::json;
 
 use crate::accounts_tests::{ask, signed_in, token, verifier};
 use crate::dashboard::{COOKIE, Dashboard, Request, Settings};
-use crate::test_util::{TempDir, config};
+use crate::test_util::{TempDir, config, snapshot};
 
 fn start(dir: &TempDir) -> crate::Running {
     let cfg = crate::config::Config { superadmins: "Root@Example.test, other@example.test".into(), ..config(dir.path()) };
@@ -140,4 +140,114 @@ fn the_dashboard_makes_organizations_behind_a_sign_in_and_a_form_token() {
 
     assert_eq!(dash.handle(&post(&sid, "/admin/logout", &[("csrf", &form)])).status, 303);
     assert!(dash.handle(&get(Some(&sid))).body.contains("/admin/login"), "signed out");
+}
+
+fn b64(s: &str) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(s)
+}
+
+/// An organization with a bit of everything, made by `root` for Ada, with hostile names: its id
+/// and its skill's.
+fn seeded(server: &crate::Running) -> (String, String) {
+    let mut root = signed_in(server.addr(), &token("root", json!({})));
+    let list = all(ask(&mut root, Admin::CreateOrgFor { name: "Aliados <b>".into(), owner: "ada@example.test".into() }));
+    let org = list[0].id.clone();
+    let mut ada = signed_in(server.addr(), &token("ada", json!({})));
+    ask(&mut ada, Admin::Orgs);
+    assert!(matches!(ask(&mut ada, Admin::Invite { org: org.clone(), email: "bob@example.test".into(), role: Role::Member }), AdminReply::Org(_)));
+    let project = match ask(&mut ada, Admin::CreateProject { org: org.clone(), name: "Plantas <i>".into(), access: Some(Access::View) }) {
+        AdminReply::Projects(p) => p[0].id.clone(),
+        other => panic!("{other:?}"),
+    };
+    let file = match ask(&mut ada, Admin::Publish { name: "Inicio <script>".into(), snapshot: snapshot("Inicio") }) {
+        AdminReply::Published { file, .. } => file.id,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(ask(&mut ada, Admin::MoveFile { file, org: org.clone(), project }), AdminReply::Done);
+    let skill = b64("---\nname: Web Nuxt\ndescription: Implement in the web app.\n---\nUse <script>alert(1)</script> never.\n");
+    let skill = match ask(&mut ada, Admin::UploadSkill { org: org.clone(), file: "SKILL.md".into(), data: skill }) {
+        AdminReply::OrgSkills(d) => d.skills[0].id.clone(),
+        other => panic!("{other:?}"),
+    };
+    let docs = OrgDocs { url: "https://design.example.test".into(), label: "Guía".into(), guidelines: "Un botón principal.".into() };
+    let set = ask(&mut ada, Admin::SetOrgDesignSystem { org: org.clone(), library: None, review: Default::default(), docs });
+    assert!(matches!(set, AdminReply::OrgDesign(_)), "{set:?}");
+    (org, skill)
+}
+
+#[test]
+fn administrators_read_the_whole_server_and_nobody_else_does() {
+    let dir = TempDir::new("admin-overview");
+    let server = start(&dir);
+    let (org, _) = seeded(&server);
+    let mut root = signed_in(server.addr(), &token("root", json!({})));
+    let overview = match ask(&mut root, Admin::AdminOverview) {
+        AdminReply::AdminOverview(o) => o,
+        other => panic!("{other:?}"),
+    };
+    let row = overview.orgs.iter().find(|r| r.summary.id == org).unwrap();
+    assert!(row.projects == 1 && row.files == 1 && row.skills == 1 && row.design && row.bytes > 0, "{row:?}");
+    assert!(overview.joined >= 1 && overview.invited >= 1, "Ada signed in, Bob is only invited: {overview:?}");
+    assert!(overview.activity.iter().any(|a| a.org == org && a.entry.action == "uploadSkill"), "what was done, with its organization");
+
+    let detail = match ask(&mut root, Admin::AdminOrg { org: org.clone() }) {
+        AdminReply::AdminOrg(d) => d,
+        other => panic!("{other:?}"),
+    };
+    let bob = detail.members.iter().find(|m| m.member.email == "bob@example.test").unwrap();
+    assert!(bob.member.pending && bob.by == "ada@example.test", "invited, by Ada's address: {bob:?}");
+    let ada = detail.members.iter().find(|m| m.member.email == "ada@example.test").unwrap();
+    assert!(ada.by.contains('@'), "made owner by an administrator, who is in no organization: still an address ({ada:?})");
+    assert!(detail.files.len() == 1 && detail.files[0].project == "Plantas <i>" && detail.files[0].owner == "ada@example.test", "{:?}", detail.files);
+    assert!(detail.skills[0].instructions.contains("<script>") && detail.design.docs.url.starts_with("https://"));
+
+    match ask(&mut root, Admin::AdminAccounts) {
+        AdminReply::AdminAccounts(list) => {
+            let bob = list.iter().find(|a| a.email == "bob@example.test").unwrap();
+            assert!(!bob.joined && bob.memberships[0].org == org, "{bob:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut ada = signed_in(server.addr(), &token("ada", json!({})));
+    for req in [Admin::AdminOverview, Admin::AdminOrg { org }, Admin::AdminAccounts] {
+        assert!(matches!(ask(&mut ada, req.clone()), AdminReply::Failed { .. }), "an owner isn't an administrator: {req:?}");
+    }
+}
+
+fn page(dash: &Dashboard, sid: &str, path: &str) -> String {
+    let res = dash.handle(&Request { path: path.into(), ..get(Some(sid)) });
+    assert_eq!(res.status, 200, "{path}: {}", res.body);
+    res.body
+}
+
+#[test]
+fn the_dashboard_shows_an_organization_in_full_its_names_escaped() {
+    let dir = TempDir::new("admin-pages");
+    let server = start(&dir);
+    let (org, skill) = seeded(&server);
+    let dash = dashboard(&server, &dir);
+    let sid = dash.sign_in_with_token(&token("root", json!({})), 3600).unwrap();
+
+    let overview = page(&dash, &sid, "/admin/");
+    assert!(overview.contains(&format!("/admin/orgs/{org}")) && overview.contains("Aliados &lt;b&gt;"), "linked, escaped");
+    assert!(overview.contains("Actividad reciente") && overview.contains("Subió una habilidad"));
+
+    let detail = page(&dash, &sid, &format!("/admin/orgs/{org}"));
+    for id in ["personas", "proyectos", "archivos", "grupos", "sistema", "habilidades", "actividad", "acciones"] {
+        assert!(detail.contains(&format!("id={id}")), "section {id}");
+    }
+    assert!(detail.contains("bob@example.test") && detail.contains("Plantas &lt;i&gt;") && detail.contains("Inicio &lt;script&gt;"));
+    assert!(detail.contains("https://design.example.test") && detail.contains("Web Nuxt"));
+    assert!(!detail.contains("<script>") && !detail.contains("<b>") && !detail.contains("<i>"), "nothing anyone named is markup");
+    assert!(detail.contains("name=csrf"), "its actions carry the form token");
+
+    let skill_page = page(&dash, &sid, &format!("/admin/orgs/{org}/skills/{skill}"));
+    assert!(skill_page.contains("&lt;script&gt;alert(1)&lt;/script&gt;") && !skill_page.contains("<script>"), "instructions as text");
+
+    let accounts = page(&dash, &sid, "/admin/accounts");
+    assert!(accounts.contains("bob@example.test") && accounts.contains("Solo invitada"));
+
+    let missing = dash.handle(&Request { path: "/admin/orgs/../etc".into(), ..get(Some(&sid)) });
+    assert_eq!(missing.status, 404, "only ids make a path");
 }
