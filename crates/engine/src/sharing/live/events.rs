@@ -514,6 +514,8 @@ impl Session {
         if let Some(layer) = open_on.filter(|_| self.tab() == Some(uid)) {
             self.live_open_on(layer);
         }
+        // A file opened from an organization's project follows its design system.
+        crate::org_design::joined(self, id, uid);
     }
 
     /// The file a join link named a layer of (`&node=`) opens on it: its page, selected and zoomed

@@ -214,6 +214,8 @@ impl Store {
             Admin::SetGroupMembers { org, group, emails } => return self.set_group_members(me, org, group, emails),
             Admin::DeleteGroup { org, group } => return self.delete_group(me, org, group),
             Admin::ShareWithGroup { file, org, group, access } => return self.share_with_group(me, file, org, group, *access),
+            Admin::OrgDesignSystem { org } => return self.org_design(me, org).into(),
+            Admin::SetOrgDesignSystem { org, library, review } => return self.set_org_design(me, org, library.as_deref(), review).into(),
             Admin::Team => return self.team(open).into(),
             Admin::Owned { files } => return self.owned(files).into(),
             Admin::Links { file }

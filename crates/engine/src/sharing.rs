@@ -6,6 +6,7 @@ pub mod collab;
 pub mod invite_links;
 pub mod live;
 pub mod online;
+pub mod org_design;
 pub mod orgs;
 pub mod people;
 pub mod projects;

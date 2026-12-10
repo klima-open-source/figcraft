@@ -113,6 +113,10 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let AdminReply::Link(link) = reply else { return Err(bad(CMD, format!("{server} doesn't keep projects (update the server)"))) };
     let invite = format!("figcraft://join?server={server}&file={file}&token={}", link.token);
     let id = crate::live::start_join(s, CMD, &invite, None, None, None)?;
+    // Once it arrives, it follows its organization's design system.
+    if let Some(org) = string(p, "org").filter(|o| !o.trim().is_empty()) {
+        s.org_design_pending.push((id, server.clone(), org.trim().to_string()));
+    }
     let mut out = s.live.get(id).map_or(Value::Null, |l| s.summary(l));
     out["access"] = json!(link.link.access.id());
     Ok(out)
@@ -159,7 +163,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "project.open",
             "Open project file",
-            "{file, server?} → the new session (as `collab.join`) with access: edit|comment|view, what you may do there by your role",
+            "{file, org? (the organization whose project holds it: once the file arrives it follows the organization's design system, as `org.applyDesignSystem`), server?} → the new session (as `collab.join`) with access: edit|comment|view, what you may do there by your role",
             false,
             open
         ),

@@ -215,3 +215,61 @@ fn organizations_projects_and_sharing(a: &mut Session, url: &str, file: &str) {
     let activity = ex(a, "org.audit", json!({"server": url, "org": made["org"]}));
     assert!(activity["entries"].as_array().unwrap().iter().any(|e| e["action"] == "shareWithGroup"));
 }
+
+/// An organization's design system, end to end: its owner makes a file's team library the
+/// official one and sets review rules; a new file follows it when asked, and a file opened from
+/// the organization's project follows it as it arrives. The document keeps the library's link
+/// without a token: whoever opens it reaches the library with their own account.
+#[test]
+fn files_of_an_organization_follow_its_design_system() {
+    let (issuer, idp) = provider();
+    let dir = TempDir::new("org-design-app");
+    let server = crate::start_with(&config(dir.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = Session::new();
+    a.live.install(Box::new(NetLink::new(Arc::new(|| {})).with_guest_config(quick).with_browser(browser(idp))));
+    ex(&mut a, "account.signIn", json!({"server": url}));
+
+    // The kit: a component, published with its library.
+    let f = ex(&mut a, "frame.create", json!({"x": 0, "y": 0, "width": 100, "height": 40, "name": "Button"}));
+    ex(&mut a, "component.create", json!({"ids": [f["id"]]}));
+    ex(&mut a, "collab.publish", json!({"server": url, "name": "Kit"}));
+    pump(&mut [&mut a], "the kit", |s| live(s[0]) && s[0].live().published.is_some());
+    let kit = a.live().published.clone().unwrap().file;
+    ex(&mut a, "library.publishToServer", json!({}));
+
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let project =
+        ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Marca", "access": "edit"}))["projects"][0]["project"].clone();
+    ex(&mut a, "project.moveFile", json!({"server": url, "file": kit, "org": org, "project": project}));
+    let set = ex(&mut a, "org.setDesignSystem", json!({"server": url, "org": org, "library": kit, "review": {"preset": "strict", "grid": 8}}));
+    assert_eq!(
+        (set["library"]["name"].as_str(), set["review"]["preset"].as_str(), set["editable"].as_bool()),
+        (Some("Kit"), Some("strict"), Some(true))
+    );
+
+    // A new file follows it when asked: the library on, the rules applied; asking again changes nothing.
+    ex(&mut a, "file.new", json!({}));
+    let applied = ex(&mut a, "org.applyDesignSystem", json!({"server": url, "org": org}));
+    assert_eq!((applied["library"]["added"].as_bool(), applied["review"].as_bool()), (Some(true), Some(true)), "{applied}");
+    let doc = a.doc().unwrap();
+    assert_eq!(doc.design_review.preset, figcraft_doc::DesignPreset::Strict);
+    let path = doc.libraries.enabled[0].path.clone();
+    assert!(path.contains("org=") && !path.contains("token="), "the document keeps no token: {path}");
+    let lib = doc.libraries.enabled[0].id.clone();
+    assert!(ex(&mut a, "library.place", json!({"library": lib, "component": "Button", "x": 0, "y": 0}))["id"].is_u64());
+    let again = ex(&mut a, "org.applyDesignSystem", json!({"server": url, "org": org}));
+    assert_eq!((again["library"]["added"].as_bool(), again["review"].as_bool()), (Some(false), Some(false)), "{again}");
+
+    // A file of the project opened from there follows it as it arrives.
+    ex(&mut a, "file.new", json!({}));
+    ex(&mut a, "shape.rectangle", json!({"x": 10, "y": 10, "width": 40, "height": 30}));
+    ex(&mut a, "collab.publish", json!({"server": url, "name": "Pantalla"}));
+    pump(&mut [&mut a], "the screen", |s| live(s[0]) && s[0].live().published.as_ref().is_some_and(|p| p.file != kit));
+    let screen = a.live().published.clone().unwrap().file;
+    ex(&mut a, "project.moveFile", json!({"server": url, "file": screen, "org": org, "project": project}));
+    ex(&mut a, "file.close", json!({"force": true}));
+    ex(&mut a, "project.open", json!({"server": url, "file": screen, "org": org}));
+    pump(&mut [&mut a], "the screen opened from the project", |s| s[0].doc().is_ok_and(|d| d.name == "Pantalla" && !d.libraries.enabled.is_empty()));
+    assert_eq!(a.doc().unwrap().design_review.preset, figcraft_doc::DesignPreset::Strict);
+}

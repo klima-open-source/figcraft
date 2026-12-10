@@ -554,7 +554,7 @@ fn draw(ui: &mut egui::Ui, t: &Tokens, state: &mut OrgsUi, waiting: bool, me: &s
                                     egui::Label::new(RichText::new(f["name"].as_str().unwrap_or_default()).font(regular(11.0))).truncate(),
                                 );
                                 if crate::widgets::button(ui, tr("Open"), false, !waiting).clicked() {
-                                    acts.project_run = Some(("project.open", json!({"file": file.clone()})));
+                                    acts.project_run = Some(("project.open", json!({"file": file.clone(), "org": state.selected.clone()})));
                                 }
                                 if crate::widgets::button(ui, tr("Share…"), false, true).clicked() {
                                     acts.share_file = Some(file);

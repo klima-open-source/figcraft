@@ -23,7 +23,7 @@ use super::{ORGS, Store, now, token, write_json};
 pub const MAX_SERVER_ORGS: usize = 10_000;
 
 /// An organization as kept.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Org {
     pub id: String,
     pub name: String,
@@ -35,6 +35,9 @@ pub(super) struct Org {
     /// Its groups ([`super::groups`]).
     #[serde(default)]
     pub groups: Vec<super::groups::Group>,
+    /// Its design system ([`super::design`]).
+    #[serde(default, skip_serializing_if = "super::design::Design::is_empty")]
+    pub design: super::design::Design,
 }
 
 /// Someone in an organization (or invited to it).
@@ -173,7 +176,8 @@ impl Store {
         let t = now();
         let owner =
             Member { id: me.id.clone(), email: me.email.to_lowercase(), name: me.name.clone(), role: Role::Owner, added: t, by: me.id.clone() };
-        let org = Org { id: id.clone(), name, created: t, members: vec![owner], projects: Vec::new(), groups: Vec::new() };
+        let org =
+            Org { id: id.clone(), name, created: t, members: vec![owner], projects: Vec::new(), groups: Vec::new(), design: Default::default() };
         match self.change_orgs(|orgs| {
             orgs.push(org);
             Ok(())
@@ -384,7 +388,8 @@ impl Store {
         let id = token::file_id()?;
         let t = now();
         let member = Member { id: String::new(), email: owner, name: String::new(), role: Role::Owner, added: t, by: me.id.clone() };
-        let org = Org { id: id.clone(), name, created: t, members: vec![member], projects: Vec::new(), groups: Vec::new() };
+        let org =
+            Org { id: id.clone(), name, created: t, members: vec![member], projects: Vec::new(), groups: Vec::new(), design: Default::default() };
         self.change_orgs(|orgs| {
             orgs.push(org);
             Ok(())
