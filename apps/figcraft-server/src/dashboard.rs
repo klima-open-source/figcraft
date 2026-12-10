@@ -1169,7 +1169,7 @@ fn security_headers(settings: &Settings) -> String {
     let issuer = origin_of(&settings.issuer).unwrap_or_default();
     format!(
         "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self' {issuer}; frame-ancestors 'none'; base-uri 'none'\r\n\
-Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
+Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: same-origin\r\n"
     )
 }
 
