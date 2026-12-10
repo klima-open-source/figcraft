@@ -98,6 +98,7 @@ pub use sharing::branches;
 pub use sharing::collab;
 pub use sharing::invite_links;
 pub use sharing::live;
+pub use sharing::offline;
 pub use sharing::online;
 pub use sharing::orgs;
 pub use sharing::people;
