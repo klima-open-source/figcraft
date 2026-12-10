@@ -637,15 +637,20 @@ pub enum Admin {
     /// its projects with a team library published under it (`None`: no official library), and
     /// `review` the review rules its files follow ([`AdminReply::OrgDesign`]).
     SetOrgDesignSystem { org: String, library: Option<String>, review: figcraft_doc::DesignReview },
-    /// An organization's frontends, the code bases its designs are implemented in
-    /// ([`AdminReply::Frontends`]; its members).
-    Frontends { org: String },
-    /// Add a frontend to an organization (`frontend.id` empty) or change the one of its id (its
-    /// owners and admins): [`AdminReply::Frontends`].
-    SaveFrontend { org: String, frontend: Frontend },
-    /// Remove an organization's frontend `frontend` (its id; owners and admins):
-    /// [`AdminReply::Frontends`].
-    DeleteFrontend { org: String, frontend: String },
+    /// An organization's skills: instructions its members' agents follow, uploaded as `.skill`
+    /// packages ([`AdminReply::OrgSkills`]; its members).
+    OrgSkills { org: String },
+    /// One of an organization's skills with every file it carries (`skill`: its id or name;
+    /// [`AdminReply::OrgSkill`]; its members).
+    OrgSkill { org: String, skill: String },
+    /// Add a skill to an organization from a `.skill` package (a zip with a `SKILL.md`) or a
+    /// `SKILL.md`, `data` being the file's bytes in base64 and `file` its name; one of the same
+    /// name is replaced (its owners and admins): [`AdminReply::OrgSkills`]. The server reads and
+    /// checks the package itself.
+    UploadSkill { org: String, file: String, data: String },
+    /// Remove an organization's skill `skill` (its id or name; owners and admins):
+    /// [`AdminReply::OrgSkills`].
+    DeleteSkill { org: String, skill: String },
 }
 
 /// Something done in an organization ([`Admin::Audit`]).
@@ -845,37 +850,60 @@ pub struct OrgLibrary {
     pub version: u64,
 }
 
-/// Most frontends an organization keeps; the most characters a frontend's skill holds, and the
-/// most bytes its component mappings take.
-pub const MAX_FRONTENDS: usize = 16;
-pub const MAX_FRONTEND_SKILL: usize = 20_000;
-pub const MAX_FRONTEND_MAPPINGS: usize = 256 * 1024;
+/// Most skills an organization keeps, and the largest `.skill` file it takes (2 MiB).
+pub const MAX_ORG_SKILLS: usize = 32;
+pub const MAX_SKILL_UPLOAD: usize = 2 << 20;
 
-/// A code base an organization implements its designs in ([`Admin::Frontends`]).
+/// One of an organization's skills, as its list shows it ([`Admin::OrgSkills`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Frontend {
-    /// Its id (the server gives one to a new frontend).
+pub struct SkillInfo {
+    /// Its id (the server gives one to a new skill).
     pub id: String,
+    /// The name and description its `SKILL.md` gives.
     pub name: String,
-    /// What it is built with, e.g. "Nuxt 3 + Tailwind".
-    pub stack: String,
-    /// Where its code is (an https://, ssh:// or git@ address; empty: not said).
-    pub repo: String,
-    /// How an agent implements a design there (Markdown).
-    pub skill: String,
-    /// Its component mappings: a connect file as `codeConnect.export` writes it (JSON text;
-    /// empty: none).
-    pub mappings: String,
+    pub description: String,
+    /// Its instructions: the `SKILL.md` after its header (Markdown).
+    #[serde(default)]
+    pub instructions: String,
+    /// The other files it carries, by path in the package.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// It carries component mappings (a `figcraft.connect.json`).
+    #[serde(default)]
+    pub mappings: bool,
+    /// Files of the package it didn't keep (not text), by path.
+    #[serde(default)]
+    pub skipped: Vec<String>,
+    /// Who uploaded it (their email address) and when (seconds since 1970).
+    pub by: String,
+    pub uploaded: u64,
 }
 
-/// An organization's frontends ([`Admin::Frontends`]).
+/// An organization's skills ([`Admin::OrgSkills`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OrgFrontends {
+pub struct OrgSkills {
     pub org: String,
     /// By name.
-    pub frontends: Vec<Frontend>,
+    pub skills: Vec<SkillInfo>,
     /// Whether the asker may change them (the organization's owners and admins).
     pub editable: bool,
+}
+
+/// A file a skill carries besides its `SKILL.md`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillFile {
+    pub path: String,
+    pub text: String,
+}
+
+/// One of an organization's skills with every file it carries ([`Admin::OrgSkill`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPackage {
+    pub org: String,
+    pub info: SkillInfo,
+    pub files: Vec<SkillFile>,
+    /// Its component mappings, as a `figcraft.connect.json` holds them (empty: none).
+    pub mappings: String,
 }
 
 /// The most files an [`AdminReply::Team`] lists (the most recently changed ones).
@@ -1028,9 +1056,11 @@ pub enum AdminReply {
     /// An organization's design system (the answer to [`Admin::OrgDesignSystem`] and
     /// [`Admin::SetOrgDesignSystem`]).
     OrgDesign(Box<OrgDesign>),
-    /// An organization's frontends (the answer to [`Admin::Frontends`], [`Admin::SaveFrontend`]
-    /// and [`Admin::DeleteFrontend`]).
-    Frontends(Box<OrgFrontends>),
+    /// An organization's skills (the answer to [`Admin::OrgSkills`], [`Admin::UploadSkill`] and
+    /// [`Admin::DeleteSkill`]).
+    OrgSkills(Box<OrgSkills>),
+    /// One skill with its files (the answer to [`Admin::OrgSkill`]).
+    OrgSkill(Box<SkillPackage>),
 }
 
 /// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).

@@ -38,9 +38,9 @@ pub(super) struct Org {
     /// Its design system ([`super::design`]).
     #[serde(default, skip_serializing_if = "super::design::Design::is_empty")]
     pub design: super::design::Design,
-    /// Its frontends ([`super::frontends`]).
+    /// Its skills ([`super::skills`]); their contents are in files of their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub frontends: Vec<figcraft_collab::message::Frontend>,
+    pub skills: Vec<super::skills::Kept>,
 }
 
 /// Someone in an organization (or invited to it).
@@ -187,7 +187,7 @@ impl Store {
             projects: Vec::new(),
             groups: Vec::new(),
             design: Default::default(),
-            frontends: Vec::new(),
+            skills: Vec::new(),
         };
         match self.change_orgs(|orgs| {
             orgs.push(org);
@@ -348,6 +348,7 @@ impl Store {
             Ok(())
         }) {
             Ok(()) => {
+                self.drop_org_skills(org);
                 log::info!("event=org_deleted org={org} account={}", me.id);
                 AdminReply::Done
             }
@@ -407,7 +408,7 @@ impl Store {
             projects: Vec::new(),
             groups: Vec::new(),
             design: Default::default(),
-            frontends: Vec::new(),
+            skills: Vec::new(),
         };
         self.change_orgs(|orgs| {
             orgs.push(org);

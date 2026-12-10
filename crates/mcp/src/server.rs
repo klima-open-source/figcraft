@@ -315,18 +315,18 @@ impl Server {
             "prompts/get" => {
                 let name = params.get("name").and_then(Value::as_str).ok_or((INVALID_PARAMS, "missing prompt `name` (a string)".to_string()))?;
                 let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-                // A frontend of the file's organization: its mappings come into the file and its
-                // skill into the prompt.
-                let frontend = args.get("frontend").and_then(Value::as_str).map(str::trim).filter(|f| !f.is_empty());
-                let extra = match (name, frontend) {
-                    ("implement_design", Some(f)) => {
+                // A skill of the file's organization: its mappings come into the file and its
+                // instructions into the prompt.
+                let skill = args.get("skill").and_then(Value::as_str).map(str::trim).filter(|f| !f.is_empty());
+                let extra = match (name, skill) {
+                    ("implement_design", Some(k)) => {
                         let used = crate::backend::Backend::call(
                             &mut self.as_agent(),
                             "engine.execute",
-                            json!({"command": "org.useFrontend", "params": {"frontend": f}}),
+                            json!({"command": "org.useSkill", "params": {"skill": k}}),
                         )
-                        .map_err(|e| (INVALID_PARAMS, format!("frontend `{f}`: {e}")))?;
-                        Some(used["skill"].as_str().unwrap_or_default().to_string())
+                        .map_err(|e| (INVALID_PARAMS, format!("skill `{k}`: {e}")))?;
+                        Some(used["text"].as_str().unwrap_or_default().to_string())
                     }
                     _ => None,
                 };

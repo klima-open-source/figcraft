@@ -59,7 +59,6 @@ mod audit;
 mod backend;
 mod design;
 mod files;
-mod frontends;
 mod groups;
 mod journal;
 mod library;
@@ -67,6 +66,7 @@ mod links;
 mod orgs;
 mod projects;
 mod sharing;
+mod skills;
 pub(crate) mod team;
 
 pub use library::library_name;
