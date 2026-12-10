@@ -2338,8 +2338,7 @@ only: a host stops hosting it, a guest leaves it.
   the key included.
 - `collab.serverFiles {server, key?}` lists every file a server keeps, asked with its key (`key`, or
   `?key=…` in `server`) → `{files: [{file, name, created, updated, people, bytes}]}`; each `file`
-  goes to `collab.manageFile` with the same server and key. Home ▸ Online ▸ Files on a server… is
-  the same in the app.
+  goes to `collab.manageFile` with the same server and key. The app has no window for it.
 - Accounts ([server.md](server.md#accounts)): on a server that takes them, `account.signIn
   {server?}` (default: the server in Preferences) opens the identity provider's sign-in page in
   the browser and waits for the person (up to 5 minutes) → `{signedIn: true, account: {server,

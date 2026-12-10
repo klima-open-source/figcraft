@@ -8,8 +8,7 @@
 //!
 //! Below them, the team list of the server in Preferences, when its operator keeps one: the files
 //! shared from it now by anyone. A row joins its file; its menu copies the file's link (no secret
-//! in it) for the app, or for the server's browser build. Files on a server… lists every file of a
-//! server you run, with its key ([`crate::home::server_files`]).
+//! in it) for the app, or for the server's browser build.
 
 use egui::{Align2, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use figcraft_engine::live::utc_date;
@@ -19,7 +18,6 @@ use serde_json::{Value, json};
 
 use crate::FigApp;
 use crate::a11y::{self, Tip};
-use crate::home::server_files::{self, ServerFiles};
 use crate::home::{FileRow, file_row};
 use crate::i18n::{tr, trf};
 use crate::icons::{self, Icon};
@@ -42,8 +40,6 @@ pub struct OnlineUi {
     /// Rename… was chosen for this file (server, id) and the name being typed.
     pub rename: Option<(String, String, String)>,
     focus_rename: bool,
-    /// The Files on a server window (open when `Some`).
-    pub server_files: Option<ServerFiles>,
 }
 
 /// What a row says after the file's name.
@@ -110,9 +106,6 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, main: Rect, t: &Tokens) {
             tr("The files you shared or published online from this computer. They stay on their server until you remove them."),
             t.text_secondary,
         );
-        if widgets::button(ui, tr("Files on a server…"), false, true).on_hover_text(tr("Every file on a server you run, with its key")).clicked() {
-            server_files::open(app);
-        }
         status(app, ui, t);
         if let Some(session) = app.ui.live.home_join {
             crate::live::join_status(app, ui, t, session);
@@ -360,7 +353,6 @@ pub fn dialog_keys(app: &mut FigApp, ctx: &egui::Context) {
 /// The confirmation of Remove from server…, and Rename on the server….
 pub fn dialogs(app: &mut FigApp, ctx: &egui::Context) {
     dialog_keys(app, ctx);
-    server_files::dialog(app, ctx);
     let t = Tokens::get(ctx);
     if let Some((server, file, name)) = app.ui.online.remove.take() {
         let (mut open, mut cancel, mut go) = (true, false, false);
@@ -381,10 +373,8 @@ pub fn dialogs(app: &mut FigApp, ctx: &egui::Context) {
         });
         if go {
             let said = trf("{name} was removed from the server", &[("name", &name)]);
-            let gone = file.clone();
             let done: crate::Done = Box::new(move |app, _, _| {
                 app.toast(said);
-                server_files::removed(app, &gone);
             });
             manage(app, ctx, (&server, &file), "remove", json!({}), done);
         } else if open && !cancel {
@@ -443,7 +433,6 @@ pub fn inspect(app: &FigApp) -> Value {
         "problems": app.session.live.servers.len(),
         "confirmRemove": app.ui.online.remove.as_ref().map(|r| &r.2),
         "rename": app.ui.online.rename.as_ref().map(|r| &r.2),
-        "serverFiles": server_files::inspect(app),
     })
 }
 

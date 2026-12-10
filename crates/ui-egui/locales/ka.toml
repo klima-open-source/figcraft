@@ -2373,17 +2373,11 @@ status = "draft — reviewed by a native speaker, awaiting a maintainer's approv
 "instances whose component was past the layer limit were imported as frames" = "ინსტანსები, რომელთა კომპონენტი შრეების ზღვარს მიღმა იყო, ჩარჩოებად იმპორტირდა"
 "{key} is the shortcut of {commands}." = "{key} is the shortcut of {commands}."
 "Vectorize" = "ვექტორიზაცია"
-"Every file on a server you run, with its key" = "თქვენი სერვერის ყველა ფაილი, მისი გასაღებით"
-"Files on a server" = "ფაილები სერვერზე"
-"Files on a server…" = "ფაილები სერვერზე…"
 "Last saved to the server {when}" = "ბოლოს სერვერზე შეინახა {when}"
-"No files on this server" = "ამ სერვერზე ფაილები არ არის"
 "Preparing the upload…" = "ატვირთვის მომზადება…"
-"Show files" = "ფაილების ჩვენება"
 "Uploading {sent} of {total} ({percent}%)" = "ატვირთვა: {sent} / {total} ({percent}%)"
 "Waiting for the server to confirm {n} changes…" = { one = "სერვერის დადასტურების მოლოდინი, ცვლილება: {n}…", other = "სერვერის დადასტურების მოლოდინი, ცვლილება: {n}…" }
 "Waiting for the server to confirm…" = "სერვერის დადასტურების მოლოდინი…"
-"With the key of a server you run, see every file on it, those published with the key included. Stop sharing keeps a file on the server; Remove from server deletes it for everyone." = "თქვენი სერვერის გასაღებით ნახეთ მასზე არსებული ყველა ფაილი, მათ შორის გასაღებით გამოქვეყნებულებიც. „გაზიარების შეწყვეტა“ ფაილს სერვერზე ტოვებს; „სერვერიდან წაშლა“ მას ყველასთვის შლის."
 "{n} changes not saved to the server yet" = { one = "სერვერზე ჯერ შეუნახავი ცვლილება: {n}", other = "სერვერზე ჯერ შეუნახავი ცვლილება: {n}" }
 
 [commands]
