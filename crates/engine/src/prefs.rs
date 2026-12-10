@@ -247,6 +247,17 @@ fn read_agents<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Ag
 /// Recently run actions kept for the Actions palette (newest first).
 pub const MAX_RECENT_ACTIONS: usize = 5;
 
+impl Prefs {
+    /// Preferences saved by Kligma 0.20.1 or older name FigCraft's public server as the default;
+    /// everyone shares through Kligma's own server now, so that one moves to [`live::DEFAULT_SERVER`].
+    /// A server the person chose, or online sharing turned off, stays as it is.
+    pub fn upgrade_server(&mut self) {
+        if self.publish_server.trim() == live::UPSTREAM_SERVER && !live::DEFAULT_SERVER.is_empty() {
+            self.publish_server = live::DEFAULT_SERVER.to_string();
+        }
+    }
+}
+
 impl Default for Prefs {
     fn default() -> Self {
         Self {

@@ -13,8 +13,12 @@ use super::{
 /// online sharing stays off until the user enters a server in Preferences.
 pub const DEFAULT_SERVER: &str = match option_env!("FIGCRAFT_DEFAULT_SERVER") {
     Some(server) => server,
-    None => "wss://collab.craftapps.dev/",
+    None => "wss://kligma.unergy.io/",
 };
+
+/// The public server FigCraft ships with, which Kligma 0.20.1 and older saved as their default:
+/// preferences that still name it move to [`DEFAULT_SERVER`] ([`crate::Prefs::upgrade_server`]).
+pub const UPSTREAM_SERVER: &str = "wss://collab.craftapps.dev/";
 
 /// Most selected ids one presence update carries (the rest aren't shown to others).
 pub const MAX_SELECTION: usize = 10_000;
