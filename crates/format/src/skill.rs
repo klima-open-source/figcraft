@@ -51,6 +51,55 @@ pub struct Skill {
     pub skipped: Vec<String>,
 }
 
+/// Whether a file at `rel` (a path inside the skill's folder) is kept as text by its name: the
+/// `SKILL.md`, or an extension an agent reads. Its bytes must also be UTF-8 without NUL
+/// ([`kept_as_text`]).
+pub fn text_by_name(rel: &str) -> bool {
+    let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    rel == SKILL_MD || TEXT.contains(&ext.as_str())
+}
+
+/// Whether the file at `rel` with `bytes` is kept in a package: text by name, UTF-8, no NUL.
+pub fn kept_as_text(rel: &str, bytes: &[u8]) -> bool {
+    text_by_name(rel) && std::str::from_utf8(bytes).is_ok_and(|t| rel == SKILL_MD || !t.contains('\0'))
+}
+
+/// A `.skill` package of `files` (paths inside the skill's folder, `/`-separated, the `SKILL.md`
+/// among them), in one top folder named `top`: what [`read`] takes. Refused when it holds more
+/// than a package may ([`MAX_FILES`], [`MAX_EXPANDED_BYTES`], [`MAX_PACKAGE_BYTES`]) or isn't a
+/// skill (no `SKILL.md`, no name or description).
+pub fn pack(top: &str, files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    use std::io::Write as _;
+    let top: String = top.chars().filter(|c| !matches!(c, '/' | '\\') && !c.is_control()).collect();
+    let top = if top.trim().is_empty() || top == "." || top == ".." { "skill".to_string() } else { top };
+    if files.len() > MAX_FILES {
+        return Err(format!("the skill's folder holds {} files; a skill holds at most {MAX_FILES}", files.len()));
+    }
+    let expanded: u64 = files.iter().map(|(_, b)| b.len() as u64).sum();
+    if expanded > MAX_EXPANDED_BYTES {
+        return Err(format!("the skill's files take {} KiB; a skill takes at most {} KiB", expanded >> 10, MAX_EXPANDED_BYTES >> 10));
+    }
+    if files.iter().any(|(p, _)| p.split('/').any(|c| c.is_empty() || c == "." || c == "..")) {
+        return Err("a file of the skill names a path outside its folder".into());
+    }
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (path, bytes) in files {
+            z.start_file(format!("{top}/{path}"), opts).map_err(|e| e.to_string())?;
+            z.write_all(bytes).map_err(|e| e.to_string())?;
+        }
+        z.finish().map_err(|e| e.to_string())?;
+    }
+    let bytes = buf.into_inner();
+    if bytes.len() > MAX_PACKAGE_BYTES {
+        return Err(format!("the skill packs to {} KiB; a skill takes at most {} KiB", bytes.len() >> 10, MAX_PACKAGE_BYTES >> 10));
+    }
+    read(&bytes)?;
+    Ok(bytes)
+}
+
 /// The skill in `bytes`: a `.skill` package (zip) or a lone `SKILL.md`.
 pub fn read(bytes: &[u8]) -> Result<Skill, String> {
     if bytes.len() > MAX_PACKAGE_BYTES {
@@ -97,9 +146,7 @@ fn read_zip(bytes: &[u8]) -> Result<Skill, String> {
     let mut found = false;
     for (i, path) in entries {
         let rel = &path[root.len()..];
-        let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-        let is_text = rel == SKILL_MD || TEXT.contains(&ext.as_str());
-        if !is_text {
+        if !text_by_name(rel) {
             skill.skipped.push(rel.to_string());
             continue;
         }

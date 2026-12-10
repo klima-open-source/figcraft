@@ -77,3 +77,18 @@ fn packages_that_could_harm_or_mislead_are_refused() {
     assert!(bytes.len() < crate::skill::MAX_PACKAGE_BYTES);
     assert!(read(&bytes).is_err());
 }
+
+/// A folder's files packed in one top folder read back as the same skill, nested references
+/// included; a folder with too many files, or without a SKILL.md, isn't packed.
+#[test]
+fn a_packed_folder_reads_back_and_limits_hold() {
+    let files = vec![("SKILL.md".to_string(), SKILL.as_bytes().to_vec()), ("references/api/tokens.md".to_string(), b"# Tokens".to_vec())];
+    let s = read(&crate::skill::pack("nuxt", &files).unwrap()).unwrap();
+    assert_eq!(s.name, "Nuxt frontend");
+    assert_eq!(s.files, [("references/api/tokens.md".to_string(), "# Tokens".to_string())]);
+
+    let many: Vec<(String, Vec<u8>)> = (0..=MAX_FILES).map(|i| (format!("r/{i}.md"), b"x".to_vec())).chain(files.clone()).collect();
+    assert!(crate::skill::pack("nuxt", &many).unwrap_err().contains("at most"));
+    assert!(crate::skill::pack("nuxt", &files[1..]).is_err(), "no SKILL.md");
+    assert!(crate::skill::pack("nuxt", &[("../x.md".to_string(), b"x".to_vec())]).is_err(), "a path outside the folder");
+}

@@ -2412,7 +2412,12 @@ only: a host stops hosting it, a guest leaves it.
   (owners and admins) → as `org.skills`; `org.useSkill {skill}` brings its mappings into the file in
   front → `{…, text, linked, warnings}`; `org.skillBook` → `{skills: [{name, description, body}]}`.
   The `implement_design` prompt takes `skill`: its mappings come into the file and its instructions
-  follow the workflow.
+  follow the workflow. Skills kept as folders, as Claude Code keeps them: `org.scanSkills {path}`
+  (a skill's folder or a folder of them; the app defaults to `~/.claude/skills`, agents give it,
+  inside their read roots) → `{path, missing, skills: [{name, description, path, files, bytes,
+  leftOut, error}]}`; `org.importSkills {path, skills?}` packs each one found (or those named) as a
+  `.skill` package and uploads it → as `org.skills`, with `results: [{name, path, status:
+  uploaded|replaced|failed, reason?, leftOut?}]`.
 - `collab.report {reason}` (at most 500 characters) reports the file you joined on a server to its
   operator → `{sent}`; the session's message says when the server kept it, or why not (ten an hour
   per address). Servers older than this version don't take reports (`hosting` is null).

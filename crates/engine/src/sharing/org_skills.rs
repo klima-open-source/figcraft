@@ -109,6 +109,79 @@ fn upload(s: &mut Session, p: &Value) -> Result<Value> {
     list(CMD, as_me(s, CMD, &p, Admin::UploadSkill { org, file, data })?).map(|(server, d)| list_json(&server, &d))
 }
 
+fn found_json(f: &crate::skill_folder::Found) -> Value {
+    json!({
+        "name": f.name,
+        "description": f.description,
+        "path": f.dir.to_string_lossy(),
+        "files": f.files,
+        "bytes": f.bytes,
+        "leftOut": f.left_out,
+        "error": f.error,
+    })
+}
+
+/// The folder `p` names, else (from the app only) Claude Code's skills folder.
+fn skills_folder(cmd: &str, p: &Value) -> Result<std::path::PathBuf> {
+    match string(p, "path").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(path) => Ok(std::path::PathBuf::from(path)),
+        None if crate::file_access::automated() => Err(bad(cmd, "give `path`: the skill's folder, or a folder of skills")),
+        None => crate::skill_folder::default_dir().ok_or_else(|| bad(cmd, "there's no home folder to look in: give `path`")),
+    }
+}
+
+fn scan_skills(_s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "org.scanSkills";
+    let path = skills_folder(CMD, p)?;
+    if crate::file_access::is_gone(&path) {
+        return Ok(json!({"path": path.to_string_lossy(), "missing": true, "skills": []}));
+    }
+    let found = crate::skill_folder::scan(&path)?;
+    Ok(json!({"path": path.to_string_lossy(), "missing": false, "skills": found.iter().map(found_json).collect::<Vec<_>>()}))
+}
+
+fn import_skills(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "org.importSkills";
+    let path = skills_folder(CMD, p)?;
+    let wanted: Option<Vec<String>> =
+        p.get("skills").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(|x| x.trim().to_lowercase())).collect());
+    let picked = |f: &crate::skill_folder::Found| {
+        let folder = f.dir.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let at = f.dir.to_string_lossy().to_lowercase();
+        wanted.as_ref().is_none_or(|w| w.iter().any(|x| *x == f.name.to_lowercase() || *x == folder || *x == at))
+    };
+    let found: Vec<_> = crate::skill_folder::scan(&path)?.into_iter().filter(|f| picked(f)).collect();
+    if found.is_empty() {
+        return Err(bad(CMD, format!("there's no skill to import in {} (a folder with a SKILL.md, or a folder of them)", path.display())));
+    }
+    let (org, p) = org_of(s, CMD, p)?;
+    let (server, mut have) = list(CMD, as_me(s, CMD, &p, Admin::OrgSkills { org: org.clone() })?)?;
+    let mut results = Vec::new();
+    for f in &found {
+        let name = f.name.clone();
+        let outcome = (|| -> Result<(String, OrgSkills)> {
+            if let Some(e) = &f.error {
+                return Err(bad(CMD, e.clone()));
+            }
+            let (bytes, _) = crate::skill_folder::pack(&f.dir).map_err(|e| bad(CMD, e))?;
+            let file = format!("{}.skill", f.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "skill".into()));
+            let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            list(CMD, as_me(s, CMD, &p, Admin::UploadSkill { org: org.clone(), file, data })?)
+        })();
+        match outcome {
+            Ok((_, after)) => {
+                let replaced = have.skills.iter().any(|k| k.name.eq_ignore_ascii_case(&name));
+                results.push(json!({"name": name, "path": f.dir.to_string_lossy(), "status": if replaced { "replaced" } else { "uploaded" }, "leftOut": f.left_out}));
+                have = after;
+            }
+            Err(e) => results.push(json!({"name": if name.is_empty() { f.dir.to_string_lossy().into_owned() } else { name }, "path": f.dir.to_string_lossy(), "status": "failed", "reason": e.to_string()})),
+        }
+    }
+    let mut out = list_json(&server, &have);
+    out["results"] = json!(results);
+    Ok(out)
+}
+
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "org.deleteSkill";
     let skill = req_string(CMD, p, "skill")?;
@@ -190,6 +263,20 @@ pub fn specs() -> Vec<CommandSpec> {
             "{path (a .skill package: a zip with a SKILL.md at its root or in its one folder, or a SKILL.md), org? (default: the file's), server?} → as org.skills. Owners and admins; one of the same name is replaced; at most 32, each at most 2 MiB",
             false,
             upload
+        ),
+        spec!(
+            "org.scanSkills",
+            "Find skill folders",
+            "{path? (a skill's folder, or a folder of them; default in the app: Claude Code's ~/.claude/skills; agents give it)} → {path, missing (no such folder), skills: [{name, description, path, files (text files packed), bytes, leftOut (not text, or links to folders), error (why it can't be imported, or null)}]}: skills kept as folders with a SKILL.md, as Claude Code keeps them",
+            false,
+            scan_skills
+        ),
+        spec!(
+            "org.importSkills",
+            "Import skill folders",
+            "{path (as org.scanSkills; default in the app: ~/.claude/skills), skills? (names, folder names or paths: default every one found), org? (default: the file's), server?} → as org.skills, with results: [{name, path, status: uploaded|replaced|failed, reason?, leftOut?}]. Packs each folder as a .skill package (hidden files, node_modules and links leading outside refused or left out) and uploads it; owners and admins",
+            false,
+            import_skills
         ),
         spec!("org.deleteSkill", "Delete skill", "{skill (its id or name), org?, server?} → as org.skills. Owners and admins", false, delete),
         spec!(

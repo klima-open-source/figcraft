@@ -457,6 +457,11 @@ a design in one of its frontends, how it writes copy…). Its owners and admins 
 **`.skill` file**, a zip with a `SKILL.md` at its root or in its one folder beside the files it
 refers to (references, scripts, templates), or as a lone `SKILL.md`; they remove them too
 (`org.uploadSkill`, `org.deleteSkill`; Home ▸ Organization ▸ **Skills**). Its members read them.
+**Import from Claude Code…** in the same tab lists the skills kept as folders in `~/.claude/skills`
+(or a folder chosen), and packs and uploads the ones ticked (`org.scanSkills`,
+`org.importSkills`): every text file in the folder goes with it; hidden files, `node_modules` and
+files that aren't text stay behind (named), and a folder with a link leading outside it, or more
+than a skill takes, isn't imported, with why.
 
 The `SKILL.md` opens with a header giving its `name` and `description` between `---` lines; the rest
 is the instructions. A `figcraft.connect.json` beside it is the skill's **component mappings**.
