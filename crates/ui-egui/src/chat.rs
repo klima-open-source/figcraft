@@ -297,6 +297,10 @@ pub struct Chat {
     /// The skills: built in and the person's own (`agent-skills/` beside `agents.json`).
     pub(crate) skills: Vec<figcraft_agent::skills::Skill>,
     skills_dir: Option<PathBuf>,
+    /// The frontends of the active file's organization as skills ("Implement for …"), and the
+    /// file and organization they were asked for (`org.frontendSkills`).
+    pub(crate) org_skills: Vec<figcraft_agent::skills::Skill>,
+    org_skills_for: Option<(u64, String)>,
     /// The Skills screen is showing, and the skill being edited there.
     pub skills_open: bool,
     skill_edit: Option<SkillDraft>,
@@ -403,6 +407,12 @@ impl Chat {
     /// Read the skills again (built in and the person's own) and hand them to the agent.
     pub(crate) fn reload_skills(&mut self) {
         self.skills = figcraft_agent::skills::load(self.skills_dir.as_deref());
+        // The organization's frontends follow; one of yours with the same name comes first.
+        for s in &self.org_skills {
+            if !self.skills.iter().any(|k| k.name.eq_ignore_ascii_case(&s.name)) {
+                self.skills.push(s.clone());
+            }
+        }
         self.share_skills();
     }
 
@@ -2798,10 +2808,60 @@ pub fn panel(app: &mut FigApp, ui: &mut Ui) {
 
 /// Each frame before the panel draws: the agent's events, the queue, the selection, what an @ or
 /// a / matches, dropped and pasted images, and a worker that ended.
+/// The skills of the active file's organization: its frontends, asked for once per file and
+/// organization (quietly: a server that can't be reached leaves them out), gone for a file that
+/// wasn't opened from an organization.
+fn org_skills(app: &mut FigApp, ctx: &egui::Context) {
+    let uid = app.session.ds().ok().map(|d| d.uid);
+    let now = uid.zip(app.session.doc_org()).map(|(uid, (_, org))| (uid, org));
+    if now == app.chat.org_skills_for {
+        return;
+    }
+    app.chat.org_skills_for.clone_from(&now);
+    if now.is_none() {
+        if !app.chat.org_skills.is_empty() {
+            app.chat.org_skills.clear();
+            app.chat.reload_skills();
+        }
+        return;
+    }
+    app.run_background_quiet(
+        ctx,
+        "org.frontendSkills",
+        serde_json::json!({}),
+        Box::new(move |app, _, v| {
+            if app.chat.org_skills_for != now {
+                return;
+            }
+            app.chat.org_skills = org_skills_of(&v);
+            app.chat.reload_skills();
+        }),
+    );
+}
+
+/// `org.frontendSkills`'s answer as skills (read-only, like the built-in ones).
+pub(crate) fn org_skills_of(v: &serde_json::Value) -> Vec<figcraft_agent::skills::Skill> {
+    v["skills"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some(figcraft_agent::skills::Skill {
+                name: s["name"].as_str()?.to_string(),
+                description: s["description"].as_str().unwrap_or_default().to_string(),
+                body: s["body"].as_str().unwrap_or_default().to_string(),
+                builtin: true,
+                file: None,
+            })
+        })
+        .collect()
+}
+
 fn prepare(app: &mut FigApp, ui: &mut Ui, ctx: &egui::Context) {
     let path = app.services.agent_config_path();
     app.chat.ensure_loaded(path);
     app.chat.sync_document(document_key(app));
+    org_skills(app, ctx);
     app.chat.pump();
     let was_running = app.chat.running;
     let events: Vec<ChatEvent> = app.chat.worker.as_ref().map(|w| w.events.try_iter().collect()).unwrap_or_default();

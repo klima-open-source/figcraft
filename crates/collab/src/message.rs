@@ -627,6 +627,15 @@ pub enum Admin {
     /// its projects with a team library published under it (`None`: no official library), and
     /// `review` the review rules its files follow ([`AdminReply::OrgDesign`]).
     SetOrgDesignSystem { org: String, library: Option<String>, review: figcraft_doc::DesignReview },
+    /// An organization's frontends, the code bases its designs are implemented in
+    /// ([`AdminReply::Frontends`]; its members).
+    Frontends { org: String },
+    /// Add a frontend to an organization (`frontend.id` empty) or change the one of its id (its
+    /// owners and admins): [`AdminReply::Frontends`].
+    SaveFrontend { org: String, frontend: Frontend },
+    /// Remove an organization's frontend `frontend` (its id; owners and admins):
+    /// [`AdminReply::Frontends`].
+    DeleteFrontend { org: String, frontend: String },
 }
 
 /// Something done in an organization ([`Admin::Audit`]).
@@ -826,6 +835,39 @@ pub struct OrgLibrary {
     pub version: u64,
 }
 
+/// Most frontends an organization keeps; the most characters a frontend's skill holds, and the
+/// most bytes its component mappings take.
+pub const MAX_FRONTENDS: usize = 16;
+pub const MAX_FRONTEND_SKILL: usize = 20_000;
+pub const MAX_FRONTEND_MAPPINGS: usize = 256 * 1024;
+
+/// A code base an organization implements its designs in ([`Admin::Frontends`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Frontend {
+    /// Its id (the server gives one to a new frontend).
+    pub id: String,
+    pub name: String,
+    /// What it is built with, e.g. "Nuxt 3 + Tailwind".
+    pub stack: String,
+    /// Where its code is (an https://, ssh:// or git@ address; empty: not said).
+    pub repo: String,
+    /// How an agent implements a design there (Markdown).
+    pub skill: String,
+    /// Its component mappings: a connect file as `codeConnect.export` writes it (JSON text;
+    /// empty: none).
+    pub mappings: String,
+}
+
+/// An organization's frontends ([`Admin::Frontends`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgFrontends {
+    pub org: String,
+    /// By name.
+    pub frontends: Vec<Frontend>,
+    /// Whether the asker may change them (the organization's owners and admins).
+    pub editable: bool,
+}
+
 /// The most files an [`AdminReply::Team`] lists (the most recently changed ones).
 pub const MAX_TEAM: usize = 500;
 
@@ -976,6 +1018,9 @@ pub enum AdminReply {
     /// An organization's design system (the answer to [`Admin::OrgDesignSystem`] and
     /// [`Admin::SetOrgDesignSystem`]).
     OrgDesign(Box<OrgDesign>),
+    /// An organization's frontends (the answer to [`Admin::Frontends`], [`Admin::SaveFrontend`]
+    /// and [`Admin::DeleteFrontend`]).
+    Frontends(Box<OrgFrontends>),
 }
 
 /// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).

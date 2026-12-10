@@ -59,6 +59,7 @@ mod audit;
 mod backend;
 mod design;
 mod files;
+mod frontends;
 mod groups;
 mod journal;
 mod library;

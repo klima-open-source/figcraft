@@ -216,6 +216,9 @@ impl Store {
             Admin::ShareWithGroup { file, org, group, access } => return self.share_with_group(me, file, org, group, *access),
             Admin::OrgDesignSystem { org } => return self.org_design(me, org).into(),
             Admin::SetOrgDesignSystem { org, library, review } => return self.set_org_design(me, org, library.as_deref(), review).into(),
+            Admin::Frontends { org } => return self.frontends(me, org).into(),
+            Admin::SaveFrontend { org, frontend } => return self.save_frontend(me, org, frontend).into(),
+            Admin::DeleteFrontend { org, frontend } => return self.delete_frontend(me, org, frontend).into(),
             Admin::Team => return self.team(open).into(),
             Admin::Owned { files } => return self.owned(files).into(),
             Admin::Links { file }

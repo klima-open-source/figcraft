@@ -8,6 +8,7 @@ pub mod live;
 pub mod offline;
 pub mod online;
 pub mod org_design;
+pub mod org_frontends;
 pub mod orgs;
 pub mod people;
 pub mod projects;

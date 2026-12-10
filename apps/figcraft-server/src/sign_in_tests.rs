@@ -273,3 +273,48 @@ fn files_of_an_organization_follow_its_design_system() {
     pump(&mut [&mut a], "the screen opened from the project", |s| s[0].doc().is_ok_and(|d| d.name == "Pantalla" && !d.libraries.enabled.is_empty()));
     assert_eq!(a.doc().unwrap().design_review.preset, figcraft_doc::DesignPreset::Strict);
 }
+
+/// An organization's frontends, end to end: its owner saves one with a skill and component
+/// mappings; in a file opened from the organization's project the agent gets it as a skill, and
+/// using it links the file's component to its code. A file from nowhere has no such skills.
+#[test]
+fn a_file_of_an_organization_offers_its_frontends_as_skills() {
+    let (issuer, idp) = provider();
+    let dir = TempDir::new("org-frontends-app");
+    let server = crate::start_with(&config(dir.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = Session::new();
+    a.live.install(Box::new(NetLink::new(Arc::new(|| {})).with_guest_config(quick).with_browser(browser(idp))));
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let project = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "App", "access": "edit"}))["projects"][0]["project"].clone();
+    let mappings = json!({"version": 1, "links": [{"component": "Button", "language": "vue", "name": "UiButton", "importPath": "@/components/ui", "template": "<UiButton />"}]});
+    let saved = ex(
+        &mut a,
+        "org.saveFrontend",
+        json!({"server": url, "org": org, "name": "Web", "stack": "Nuxt 3", "skill": "Put pages under `pages/`.", "mappings": mappings}),
+    );
+    assert_eq!(saved["frontends"][0]["links"], 1);
+
+    // A file of the project with a Button, opened from there.
+    let f = ex(&mut a, "frame.create", json!({"x": 0, "y": 0, "width": 100, "height": 40, "name": "Button"}));
+    ex(&mut a, "component.create", json!({"ids": [f["id"]]}));
+    ex(&mut a, "collab.publish", json!({"server": url, "name": "Pantalla"}));
+    pump(&mut [&mut a], "the screen", |s| live(s[0]) && s[0].live().published.is_some());
+    let screen = a.live().published.clone().unwrap().file;
+    ex(&mut a, "project.moveFile", json!({"server": url, "file": screen, "org": org, "project": project}));
+    ex(&mut a, "file.close", json!({"force": true}));
+    ex(&mut a, "project.open", json!({"server": url, "file": screen, "org": org}));
+    pump(&mut [&mut a], "the screen opened from the project", |s| s[0].doc().is_ok_and(|d| d.name == "Pantalla") && s[0].doc_org().is_some());
+
+    let skills = ex(&mut a, "org.frontendSkills", json!({}));
+    assert_eq!(skills["skills"][0]["name"], "Implement for Web");
+    let body = skills["skills"][0]["body"].as_str().unwrap();
+    assert!(body.contains("Nuxt 3") && body.contains("Put pages under `pages/`."), "{body}");
+    let used = ex(&mut a, "org.useFrontend", json!({"frontend": "web"}));
+    assert_eq!(used["linked"], 1, "{used}");
+
+    // A file opened from nowhere: no organization, no frontends.
+    ex(&mut a, "file.new", json!({}));
+    assert!(a.execute("org.frontendSkills", &json!({})).is_err());
+}
