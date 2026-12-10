@@ -71,6 +71,21 @@ fn list(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
+/// Who makes organizations on the server: you in the app (`create`), or its administrators in
+/// their dashboard (`dashboard`, for one of them). A server older than the question doesn't
+/// answer it: `create` is then null, and making one is tried as before.
+fn policy(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "org.policy";
+    let server = crate::account::server_param(CMD, s, p)?;
+    let token = s.account_access(CMD, &server)?;
+    Ok(match crate::account::ask(s, &server, &token, Some(Admin::OrgPolicy)) {
+        Ok((_, Some(AdminReply::OrgPolicy { create, dashboard }))) => {
+            json!({"server": server, "create": create, "dashboard": if dashboard.is_empty() { Value::Null } else { json!(dashboard) }})
+        }
+        _ => json!({"server": server, "create": null, "dashboard": null}),
+    })
+}
+
 fn create(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "org.create";
     let name = req_string(CMD, p, "name")?;
@@ -200,6 +215,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "{server? (default: the server in Preferences)} → {server, orgs: [{org (its id), name, role: owner|admin|member|guest, members, created}]}: the organizations you are in on the server (signed in: account.signIn); invitations to your email address count as yours from now on",
             false,
             list
+        ),
+        spec!(
+            "org.policy",
+            "Who makes organizations",
+            "{server?} → {server, create: true|false|null (null: a server older than the question; try org.create), dashboard: the admin dashboard's address (for the server's administrators) or null}: whether you may make an organization in the app, or the server's administrators make them in its admin dashboard",
+            false,
+            policy
         ),
         spec!(
             "org.create",

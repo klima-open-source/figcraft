@@ -205,7 +205,7 @@ pub(crate) fn block(app: &mut FigApp, ui: &mut Ui, t: &Tokens, r: Rect) {
         app.run("account.setPhoto", json!({"clear": true}));
     }
     if orgs {
-        crate::dialogs::orgs_ui::open_orgs(app, &ctx, &server);
+        crate::home::org_admin::go_to(app, &ctx);
     }
     if sign_out {
         app.run_background(&ctx, "account.signOut", json!({"server": server}), Box::new(|app, _, _| app.toast(tr("Signed out"))));

@@ -356,6 +356,15 @@ impl Store {
         }
     }
 
+    /// Who may make organizations in the app, for `me`: anyone when the server has no
+    /// administrators, else only they; and the dashboard's address for an administrator.
+    pub(super) fn org_policy(&self, me: &Account) -> AdminReply {
+        let admin = self.is_superadmin(me);
+        let create = self.cfg.superadmins.is_empty() || admin;
+        let dashboard = if admin { self.cfg.dashboard.clone() } else { String::new() };
+        AdminReply::OrgPolicy { create, dashboard }
+    }
+
     /// Whether `me` is one of the server's administrators (`superadmins`).
     pub(super) fn is_superadmin(&self, me: &Account) -> bool {
         let email = me.email.trim().to_lowercase();

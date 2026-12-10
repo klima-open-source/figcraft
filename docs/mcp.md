@@ -2364,6 +2364,9 @@ only: a host stops hosting it, a guest leaves it.
   {org, email}` → the organization `{org, name, role (yours), members, created, server, people:
   [{id, email, name, role, pending, added}]}`; `org.leave {org}` and `org.delete {org}` → `{server,
   done}`. Owners and admins manage people; only owners make or change owners and delete.
+  `org.policy` → `{server, create: true|false|null, dashboard}`: whether you may make an
+  organization in the app (false: the server's administrators make them, in the admin dashboard
+  whose address `dashboard` gives to one of them; null: a server too old to say).
 - Projects ([server.md](server.md#projects)), each with `server?`: `project.list {org}`,
   `project.create {org, name, access? (edit|comment|view|none; default edit)}`, `project.update
   {org, project, name?, access?}` and `project.delete {org, project}` → `{server, projects:

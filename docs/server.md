@@ -502,7 +502,10 @@ mail_app_url = "https://example.com/kligma"  # optional: where to get the app
 ### Admin dashboard
 
 With `superadmins` set, organizations are made by the server's administrators, not by whoever signs
-in: the app's **New organization** is refused for everyone else, with the reason. The
+in: the app asks the server first (`org.policy`), so Home ▸ Organization offers no **New
+organization…** to anyone else and says that the administrators make them; to an administrator it
+offers **Open admin dashboard** instead (the server tells them `admin_url`). A server without
+`superadmins` lets anyone make one in the app. The
 administrators make them in the admin dashboard, a web page the server serves on `admin_listen`
 behind your reverse proxy, at `admin_url`:
 

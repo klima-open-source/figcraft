@@ -658,6 +658,9 @@ pub enum Admin {
     /// Remove an organization's skill `skill` (its id or name; owners and admins):
     /// [`AdminReply::OrgSkills`].
     DeleteSkill { org: String, skill: String },
+    /// Who may make organizations here, for the one asking ([`AdminReply::OrgPolicy`]). A server
+    /// older than this request doesn't answer it; the app then offers making one as before.
+    OrgPolicy,
 }
 
 /// Something done in an organization ([`Admin::Audit`]).
@@ -1095,6 +1098,13 @@ pub enum AdminReply {
     OrgSkills(Box<OrgSkills>),
     /// One skill with its files (the answer to [`Admin::OrgSkill`]).
     OrgSkill(Box<SkillPackage>),
+    /// The answer to [`Admin::OrgPolicy`]: whether the one asking may make an organization in the
+    /// app (`create`; false when the server's administrators make them), and, for one of those
+    /// administrators, the address of the server's admin dashboard (`dashboard`; empty otherwise).
+    OrgPolicy {
+        create: bool,
+        dashboard: String,
+    },
 }
 
 /// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).

@@ -282,6 +282,7 @@ impl Store {
             Admin::OrgSkill { org, skill } => return self.org_skill(me, org, skill).into(),
             Admin::UploadSkill { org, data, .. } => return self.upload_skill(me, org, data).into(),
             Admin::DeleteSkill { org, skill } => return self.delete_skill(me, org, skill).into(),
+            Admin::OrgPolicy => return self.org_policy(me).into(),
             Admin::Team => return self.team(open).into(),
             Admin::Owned { files } => return self.owned(files).into(),
             Admin::Links { file }

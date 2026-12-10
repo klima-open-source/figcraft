@@ -317,7 +317,8 @@ impl Backend for Store {
             | Admin::OrgSkills { .. }
             | Admin::OrgSkill { .. }
             | Admin::UploadSkill { .. }
-            | Admin::DeleteSkill { .. } => failed("organizations are their members': sign in to manage one".into()),
+            | Admin::DeleteSkill { .. }
+            | Admin::OrgPolicy => failed("organizations are their members': sign in to manage one".into()),
             // The hub removes people itself (it knows who is connected); it never asks the store.
             Admin::RemovePeer { .. } => failed("removing someone from a file is done by the server's hub".into()),
             Admin::Remove { file } => {
