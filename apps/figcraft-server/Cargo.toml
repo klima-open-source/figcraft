@@ -19,6 +19,8 @@ workspace = true
 [dependencies]
 figcraft-collab = { workspace = true }
 figcraft-collab-net = { workspace = true }
+# An organization's design review rules (the shape a file keeps them in).
+figcraft-doc = { workspace = true }
 # Checking a team library before keeping it (read as files using it read it).
 figcraft-format = { workspace = true }
 # Checking plugin bundles before the plugin directory keeps them (never run here).
@@ -47,5 +49,4 @@ rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 zip = { workspace = true }
 wat = { workspace = true }
 figcraft-engine = { workspace = true }
-figcraft-doc = { workspace = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

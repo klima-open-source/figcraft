@@ -2364,6 +2364,13 @@ only: a host stops hosting it, a guest leaves it.
   `sharing.removeGroup {file, group}` → as `sharing.info` (people rows for groups have `group` set);
   `sharing.transfer {file, email}` → `{server, file, owner}`; `org.audit {org}` → `{server, entries:
   [{at, by, action, file, detail}]}` (owners and admins).
+- An organization's design system ([server.md](server.md#design-system)), each with `server?`:
+  `org.designSystem {org}` → `{server, org, library: {file, name, version, link} or null, review:
+  {preset, grid, radii, brand, disabled}, editable, choices: [{file, name, version}]}`;
+  `org.setDesignSystem {org, library? (file id or null), review? (as design.configure)}` (owners and
+  admins) → the same; `org.applyDesignSystem {org}` turns the library on in the file in front and
+  applies the rules when it has none → `{server, org, library: {file, name, added} or null, review,
+  ownReview}`. `project.open {file, org}` applies it when the file arrives.
 - `collab.report {reason}` (at most 500 characters) reports the file you joined on a server to its
   operator → `{sent}`; the session's message says when the server kept it, or why not (ten an hour
   per address). Servers older than this version don't take reports (`hosting` is null).

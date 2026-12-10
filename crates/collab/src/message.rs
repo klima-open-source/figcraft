@@ -619,6 +619,14 @@ pub enum Admin {
     CreateOrgFor { name: String, owner: String },
     /// Make `email` an owner of `org`, invited if they aren't in it ([`AdminReply::AllOrgs`]).
     SetOrgOwner { org: String, email: String },
+    /// Not only the administrators' again: an organization's design system, its official library
+    /// and review rules ([`AdminReply::OrgDesign`]; its members). Servers older than this request
+    /// can't read it.
+    OrgDesignSystem { org: String },
+    /// Set an organization's design system (its owners and admins): `library` is a file of one of
+    /// its projects with a team library published under it (`None`: no official library), and
+    /// `review` the review rules its files follow ([`AdminReply::OrgDesign`]).
+    SetOrgDesignSystem { org: String, library: Option<String>, review: figcraft_doc::DesignReview },
 }
 
 /// Something done in an organization ([`Admin::Audit`]).
@@ -791,6 +799,33 @@ pub struct OrgDetail {
     pub members: Vec<OrgMember>,
 }
 
+/// An organization's design system ([`Admin::OrgDesignSystem`]): the library and review rules the
+/// files in its projects follow.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OrgDesign {
+    pub org: String,
+    /// Its official library: a file of one of its projects with a team library under it.
+    pub library: Option<OrgLibrary>,
+    /// The review rules its files follow (`design.configure`).
+    pub review: figcraft_doc::DesignReview,
+    /// Whether the asker may change it (the organization's owners and admins).
+    pub editable: bool,
+    /// The files of its projects with a team library under them, which may be the official one
+    /// (for those who may change it; empty for the others), by name.
+    pub choices: Vec<OrgLibrary>,
+}
+
+/// An organization's official library ([`OrgDesign`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgLibrary {
+    /// The file it is published under.
+    pub file: String,
+    /// The file's name.
+    pub name: String,
+    /// The library's latest version on the server (0: none published any more).
+    pub version: u64,
+}
+
 /// The most files an [`AdminReply::Team`] lists (the most recently changed ones).
 pub const MAX_TEAM: usize = 500;
 
@@ -938,6 +973,9 @@ pub enum AdminReply {
     Groups(Vec<GroupInfo>),
     /// Every organization on the server, by name (the answer to the administrators' requests).
     AllOrgs(Vec<OrgSummary>),
+    /// An organization's design system (the answer to [`Admin::OrgDesignSystem`] and
+    /// [`Admin::SetOrgDesignSystem`]).
+    OrgDesign(Box<OrgDesign>),
 }
 
 /// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).

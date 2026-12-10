@@ -369,6 +369,30 @@ at the company.
   refuses the account connection (the app says it doesn't take accounts), and an older app never
   opens one. No data migration; without the two settings nothing changes.
 
+### Design system
+
+An organization keeps a design system: its **official library** (a file of one of its projects
+with a [team library](#team-libraries) published under it) and the **review rules** its files
+follow (the settings `design.configure` keeps: strictness, spacing grid, corner radii, brand
+colours, rules turned off). Its owners and admins set it (`org.setDesignSystem`; Home ▸
+Organization ▸ **Design system**); its members read it (`org.designSystem`).
+
+- **Applied by the app.** A file opened from one of the organization's projects
+  (`project.open` with `org`; Home ▸ Projects, the Organizations window) turns the library on
+  (`library.add`) and takes the review rules (`design.configure`) when it has none of its own,
+  each its own undo step; the status line says what was done. `org.applyDesignSystem` (**Apply to
+  the open file**) does the same for the file in front.
+- **No token in the document.** The file keeps the library as
+  `figcraft://join?server=…&file=…&org=…`: whoever opens it reaches the library with their own
+  account (the server gives them a personal link, as for any of the project's files), so it works
+  for every member the project lets see it, and for nobody else. Such a library is checked for
+  updates when asked (`library.updates`, `library.list`), not in the background.
+- **Checks.** The official library must be a file of one of the organization's projects with a
+  library published under it; review rules keep a file's limits (32 radii, 32 brand colours, 64
+  rules turned off, a grid of 1–64 px). Changes go to `audit.jsonl` (`setOrgDesignSystem`).
+- **Upgrade note.** A server older than this version doesn't keep design systems (the app says so);
+  `orgs.json` gains a `design` entry only for organizations that set one.
+
 ### Invitation mails
 
 With `mail_smtp` and `mail_from` set, the server mails people when they are invited to an

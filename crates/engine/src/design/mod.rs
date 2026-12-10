@@ -289,7 +289,19 @@ fn modes_arg(cmd: &str, p: &Value, doc: &Document) -> Result<BTreeMap<Collection
 
 /// `design.configure`: change the file's design system and rules in one undo step.
 fn configure_cmd(s: &mut Session, p: &Value) -> Result<Value> {
-    let mut config = if params::boolean(p, "reset").unwrap_or(false) { DesignReview::default() } else { s.doc()?.design_review.clone() };
+    let base = if params::boolean(p, "reset").unwrap_or(false) { DesignReview::default() } else { s.doc()?.design_review.clone() };
+    let config = review_from(base, p)?;
+    if s.doc()?.design_review == config {
+        return Ok(settings_json(&config));
+    }
+    let doc = s.doc_mut()?;
+    doc.design_review = config;
+    Ok(settings_json(&doc.design_review))
+}
+
+/// `base` with the settings `p` gives (`preset`, `grid`, `radii`, `brand`, `disabled`, as
+/// `design.configure` takes them), checked the same way.
+pub(crate) fn review_from(mut config: DesignReview, p: &Value) -> Result<DesignReview> {
     if let Some(preset) = preset_arg("design.configure", p)? {
         config.preset = preset;
     }
@@ -343,15 +355,11 @@ fn configure_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         }
         config.disabled = ids.into_iter().collect();
     }
-    if s.doc()?.design_review == config {
-        return Ok(settings_json(&config));
-    }
-    let doc = s.doc_mut()?;
-    doc.design_review = config;
-    Ok(settings_json(&doc.design_review))
+    Ok(config)
 }
 
-fn settings_json(config: &DesignReview) -> Value {
+/// Review settings as `design.configure` answers them (and takes them back).
+pub(crate) fn settings_json(config: &DesignReview) -> Value {
     let brand: Vec<String> = config
         .brand
         .iter()

@@ -111,10 +111,14 @@ fn move_file(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Join file `file` on `server` with the link the server gave for it, marked as an organization
 /// file so its offline copy is kept ([`crate::offline`]).
-fn join_org_file(s: &mut Session, cmd: &str, server: &str, file: &str, link: &NewLink) -> Result<Value> {
+fn join_org_file(s: &mut Session, cmd: &str, server: &str, file: &str, org: Option<&str>, link: &NewLink) -> Result<Value> {
     let invite = format!("figcraft://join?server={server}&file={file}&token={}", link.token);
     let id = crate::live::start_join(s, cmd, &invite, None, None, None)?;
     s.live.mark_org_file(id, OrgFile { server: server.to_string(), file: file.to_string() });
+    // Once it arrives, it follows its organization's design system.
+    if let Some(org) = org {
+        s.org_design_pending.push((id, server.to_string(), org.to_string()));
+    }
     let mut out = s.live.get(id).map_or(Value::Null, |l| s.summary(l));
     out["access"] = json!(link.link.access.id());
     out["offline"] = json!(false);
@@ -127,7 +131,10 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let server = crate::account::server_param(CMD, s, p)?;
     let token = s.account_access(CMD, &server)?;
     match crate::account::ask(s, &server, &token, Some(Admin::OpenProjectFile { file: file.clone() })) {
-        Ok((_, Some(AdminReply::Link(link)))) => join_org_file(s, CMD, &server, &file, &link),
+        Ok((_, Some(AdminReply::Link(link)))) => {
+            let org = string(p, "org").map(|o| o.trim().to_string()).filter(|o| !o.is_empty());
+            join_org_file(s, CMD, &server, &file, org.as_deref(), &link)
+        }
         Ok((_, Some(AdminReply::Failed { reason }))) => Err(EngineError::Other(reason)),
         Ok((_, None)) => Err(EngineError::Other(format!("{server} didn't answer"))),
         Ok(_) => Err(bad(CMD, format!("{server} doesn't keep projects (update the server)"))),
@@ -211,7 +218,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "project.open",
             "Open project file",
-            "{file, server?} → the new session (as `collab.join`) with access: edit|comment|view, what you may do there by your role, and offline: false. When the server can't be reached and this computer keeps an offline copy of the file, the copy opens instead, not connected: {session, offline: true, file, server, name, saved (when it was last in step with the server, seconds since 1970)}; `collab.reconnect` syncs it",
+            "{file, org? (the organization whose project holds it: once the file arrives it follows the organization's design system, as `org.applyDesignSystem`), server?} → the new session (as `collab.join`) with access: edit|comment|view, what you may do there by your role, and offline: false. When the server can't be reached and this computer keeps an offline copy of the file, the copy opens instead, not connected: {session, offline: true, file, server, name, saved (when it was last in step with the server, seconds since 1970)}; `collab.reconnect` syncs it",
             false,
             open
         ),

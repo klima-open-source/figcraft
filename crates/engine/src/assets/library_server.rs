@@ -231,7 +231,8 @@ impl Session {
     /// ([`crate::background`]). Callers outside the background wait for the server (at most the
     /// connect timeout when it can't be reached).
     pub(crate) fn library_exchange(&mut self, link: &str, req: LibraryReq) -> Result<(LibraryReply, Option<LibraryReq>)> {
-        let (reply, sent) = self.net(NetRequest::Library { link: link.to_string(), req })?;
+        let link = self.library_net_link(link)?;
+        let (reply, sent) = self.net(NetRequest::Library { link, req })?;
         let sent = match sent {
             Some(NetRequest::Library { req, .. }) => Some(req),
             _ => None,
@@ -283,7 +284,8 @@ impl Session {
             let id = d.libraries.enabled.iter().find(|l| l.path == path).map(|l| l.id.clone()).unwrap_or_default();
             usage(d, &id)
         });
-        let reply = match self.net(NetRequest::Library { link: path.to_string(), req: LibraryReq::Fetch { have, usage } }) {
+        let link = self.library_net_link(path)?;
+        let reply = match self.net(NetRequest::Library { link, req: LibraryReq::Fetch { have, usage } }) {
             Ok((NetReply::Library(r), _)) => r,
             Ok(_) => Err("the server answered something else".into()),
             Err(EngineError::Waiting) => return Err(EngineError::Waiting),
@@ -320,7 +322,9 @@ impl Session {
             .libraries
             .enabled
             .iter()
-            .filter(|l| is_server_link(&l.path) && self.library_allowed(&l.path))
+            // An organization's library is asked in the foreground, where your account answers for
+            // it (`library.updates`, `library.list`).
+            .filter(|l| is_server_link(&l.path) && self.library_allowed(&l.path) && !crate::org_design::is_org_link(&l.path))
             .flat_map(|l| {
                 let have = match self.libraries.cached(&l.path) {
                     Some(Ok(lib)) => Some(lib.manifest.version),
@@ -364,7 +368,13 @@ impl Session {
             .libraries
             .enabled
             .iter()
-            .filter(|l| l.id == library && is_server_link(&l.path) && self.library_allowed(&l.path) && newer(&l.path))
+            .filter(|l| {
+                l.id == library
+                    && is_server_link(&l.path)
+                    && self.library_allowed(&l.path)
+                    && !crate::org_design::is_org_link(&l.path)
+                    && newer(&l.path)
+            })
             .map(|l| {
                 let have = match self.libraries.cached(&l.path) {
                     Some(Ok(lib)) => Some(lib.manifest.version),

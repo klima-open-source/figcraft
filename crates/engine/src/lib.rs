@@ -100,6 +100,7 @@ pub use sharing::invite_links;
 pub use sharing::live;
 pub use sharing::offline;
 pub use sharing::online;
+pub use sharing::org_design;
 pub use sharing::orgs;
 pub use sharing::people;
 pub use sharing::projects;
@@ -174,6 +175,9 @@ pub struct Session {
     pub last_command: Option<(String, Value)>,
     /// Status / toast message for the UI.
     pub message: Option<String>,
+    /// Files joined from an organization's project, waiting to follow its design system: the live
+    /// session, its server and the organization ([`crate::org_design`]).
+    pub(crate) org_design_pending: Vec<(live::SessionId, String, String)>,
     /// Library files read for the open documents.
     pub libraries: library::Cache,
     /// Plugin modules loaded in this session and the last plugin run.

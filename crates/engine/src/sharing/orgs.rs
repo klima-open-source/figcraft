@@ -43,7 +43,7 @@ fn role_param(cmd: &str, p: &Value, default: Option<Role>) -> Result<Role> {
 }
 
 /// Send `req` as you on the server `p` names (or the one in Preferences): the server and its answer.
-fn as_me(s: &mut Session, cmd: &str, p: &Value, req: Admin) -> Result<(String, AdminReply)> {
+pub(crate) fn as_me(s: &mut Session, cmd: &str, p: &Value, req: Admin) -> Result<(String, AdminReply)> {
     let server = crate::account::server_param(cmd, s, p)?;
     let token = s.account_access(cmd, &server)?;
     match crate::account::ask(s, &server, &token, Some(req))?.1 {

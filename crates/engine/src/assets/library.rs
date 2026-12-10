@@ -610,6 +610,9 @@ impl Entry {
 #[derive(Clone, Debug, Default)]
 pub struct Cache {
     entries: HashMap<String, Entry>,
+    /// An organization's library link (no token: `…&org=…`) and the personal link the server
+    /// gave you for it this session ([`crate::org_design`]). Kept in memory only.
+    pub(crate) org_links: HashMap<String, String>,
 }
 
 impl Cache {

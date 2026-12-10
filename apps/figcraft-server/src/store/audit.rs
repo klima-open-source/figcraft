@@ -73,6 +73,9 @@ impl Store {
             Admin::SetGroupMembers { org, group, emails } => ("setGroupMembers", org.clone(), String::new(), format!("{group} {}", emails.join(","))),
             Admin::DeleteGroup { org, group } => ("deleteGroup", org.clone(), String::new(), group.clone()),
             Admin::ShareWithGroup { file, org, group, access: a } => ("shareWithGroup", org.clone(), file.clone(), format!("{group} {}", access(*a))),
+            Admin::SetOrgDesignSystem { org, library, review } => {
+                ("setOrgDesignSystem", org.clone(), library.clone().unwrap_or_default(), format!("{} grid {}", review.preset.id(), review.grid()))
+            }
             _ => return None,
         })
     }

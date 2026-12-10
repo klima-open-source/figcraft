@@ -107,14 +107,16 @@ pub enum OrgTab {
     #[default]
     People,
     Groups,
+    DesignSystem,
     Activity,
     Settings,
 }
 
 impl OrgTab {
-    const ALL: [(OrgTab, &'static str); 4] = [
+    const ALL: [(OrgTab, &'static str); 5] = [
         (OrgTab::People, tr_noop("People")),
         (OrgTab::Groups, tr_noop("Groups")),
+        (OrgTab::DesignSystem, tr_noop("Design system")),
         (OrgTab::Activity, tr_noop("Activity")),
         (OrgTab::Settings, tr_noop("Settings")),
     ];
@@ -149,6 +151,73 @@ pub struct OrgPage {
     previews_org: String,
     /// The name typed for a new file in the open folder.
     pub new_file: String,
+    /// Design system: the organization asked about, its answer (`org.designSystem`) and the form.
+    design_for: Option<String>,
+    pub(crate) design: Option<Value>,
+    pub(crate) design_form: DesignForm,
+}
+
+impl OrgPage {
+    /// The Design system tab as the server answered `design` for `org` (tests: no server to ask).
+    #[cfg(test)]
+    pub(crate) fn prime_design(&mut self, org: &str, design: Value) {
+        self.design_for = Some(org.to_string());
+        self.design_form = DesignForm::from(&design);
+        self.design = Some(design);
+    }
+}
+
+/// The Design system tab's form, filled from the server's answer.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct DesignForm {
+    /// The official library's file, or none.
+    pub library: Option<String>,
+    pub preset: String,
+    pub grid: String,
+    /// Comma-separated radii in pixels, and brand colours as `#RRGGBB`.
+    pub radii: String,
+    pub brand: String,
+}
+
+impl DesignForm {
+    /// The form for `design` (an `org.designSystem` answer).
+    pub(crate) fn from(design: &Value) -> Self {
+        let review = &design["review"];
+        let join = |v: &Value| {
+            v.as_array()
+                .into_iter()
+                .flatten()
+                .map(|x| x.as_f64().map_or_else(|| x.as_str().unwrap_or_default().to_string(), |n| n.to_string()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        DesignForm {
+            library: design["library"]["file"].as_str().map(str::to_string),
+            preset: review["preset"].as_str().unwrap_or("recommended").to_string(),
+            grid: review["grid"].as_f64().map(|g| g.to_string()).unwrap_or_default(),
+            radii: join(&review["radii"]),
+            brand: join(&review["brand"]),
+        }
+    }
+
+    /// The `review` parameter of `org.setDesignSystem`, or why the form can't be saved. The rules
+    /// the organization turned off (`disabled`) are kept as they are.
+    pub(crate) fn review(&self, design: &Value) -> Result<Value, String> {
+        let grid = match self.grid.trim() {
+            "" => None,
+            g => Some(g.parse::<f64>().map_err(|_| tr("The spacing grid is a number of pixels.").to_string())?),
+        };
+        let mut radii = Vec::new();
+        for r in self.radii.split(',').map(str::trim).filter(|r| !r.is_empty()) {
+            radii.push(r.parse::<f64>().map_err(|_| tr("Corner radii are numbers of pixels, separated by commas.").to_string())?);
+        }
+        let brand: Vec<&str> = self.brand.split(',').map(str::trim).filter(|b| !b.is_empty()).collect();
+        let mut v = json!({"preset": self.preset, "radii": radii, "brand": brand, "disabled": design["review"]["disabled"].as_array().cloned().unwrap_or_default()});
+        if let Some(g) = grid {
+            v["grid"] = json!(g);
+        }
+        Ok(v)
+    }
 }
 
 /// How the Projects folders are ordered.
@@ -169,6 +238,9 @@ enum Act {
     Audit(String),
     /// Ask for a project's files, for its folder's tiles.
     Preview(String),
+    /// An `org.*DesignSystem` command; its answer fills the Design system tab (applying says what
+    /// it did instead).
+    Design(&'static str, Value),
 }
 
 /// Row heights and the widest the page grows.
@@ -247,6 +319,28 @@ fn apply(app: &mut FigApp, ctx: &egui::Context, server: &str, acts: Vec<Act>) {
             Act::Project(cmd, params) => orgs_ui::project_change(app, ctx, cmd, params),
             Act::Group(cmd, params) => orgs_ui::group_change(app, ctx, cmd, params),
             Act::Audit(org) => orgs_ui::load_audit(app, ctx, &org),
+            Act::Design(cmd, mut params) => {
+                params["server"] = json!(server);
+                app.run_background(
+                    ctx,
+                    cmd,
+                    params,
+                    Box::new(move |app, _, v| {
+                        if cmd == "org.applyDesignSystem" {
+                            app.toast(applied_note(&v));
+                            return;
+                        }
+                        let page = &mut app.ui.home_view.org_page;
+                        if page.design_for.as_deref() == v["org"].as_str() {
+                            page.design_form = DesignForm::from(&v);
+                            page.design = Some(v);
+                        }
+                        if cmd == "org.setDesignSystem" {
+                            app.toast(tr("Design system saved"));
+                        }
+                    }),
+                );
+            }
             Act::Preview(project) => {
                 let org = app.ui.orgs.as_ref().and_then(|o| o.selected.clone()).unwrap_or_default();
                 let pid = project.clone();
@@ -392,6 +486,7 @@ fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage
     match page.tab {
         OrgTab::People => people_tab(ui, t, page, &org, &people, mine, me, waiting, acts),
         OrgTab::Groups => groups_tab(ui, t, state, &org, &people, mine, waiting, acts),
+        OrgTab::DesignSystem => design_tab(ui, t, page, &org, waiting, acts),
         OrgTab::Activity => activity_tab(ui, t, state, page, &org, &people, acts),
         OrgTab::Settings => settings_tab(ui, t, page, &org, detail.as_ref(), mine, waiting, acts),
     }
@@ -1021,7 +1116,7 @@ fn folder_view(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, p: &Value
                 let at = f["updated"].as_u64().or_else(|| f["created"].as_u64()).unwrap_or_default();
                 ui.painter().text(pos2(r.min.x + 12.0, r.max.y - 24.0), egui::Align2::LEFT_TOP, updated(at), regular(11.0), t.text_secondary);
                 if resp.clicked() && !waiting {
-                    acts.push(Act::Project("project.open", json!({"file": file})));
+                    acts.push(Act::Project("project.open", json!({"file": file, "org": org})));
                 }
             }
         });
@@ -1102,6 +1197,155 @@ fn activity_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut
             ui.label(RichText::new(crate::canvas::comments::ago(at)).font(regular(11.0)).color(t.text_secondary)).on_hover_text(date(at));
         });
     }
+}
+
+/// What `org.applyDesignSystem` did, for a toast.
+fn applied_note(v: &Value) -> String {
+    let added = v["library"]["added"].as_bool().unwrap_or(false);
+    let review = v["review"].as_bool().unwrap_or(false);
+    let name = v["library"]["name"].as_str().unwrap_or_default();
+    match (added, review) {
+        (true, true) => trf("Turned on {name} and the review rules in this file", &[("name", &name)]),
+        (true, false) => trf("Turned on {name} in this file", &[("name", &name)]),
+        (false, true) => tr("Applied the review rules to this file").to_string(),
+        (false, false) => tr("This file follows the design system already").to_string(),
+    }
+}
+
+/// The review presets, as `design.configure` names them, and their labels.
+const PRESETS: [(&str, &str); 3] =
+    [("recommended", tr_noop("Recommended")), ("strict", tr_noop("Strict")), ("accessibility", tr_noop("Accessibility"))];
+
+/// The Design system tab: the official library and the review rules the organization's files
+/// follow. Owners and admins change them; files opened from the organization's projects turn the
+/// library on and take the rules when they have none of their own.
+fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: bool, acts: &mut Vec<Act>) {
+    if page.design_for.as_deref() != Some(org) {
+        page.design_for = Some(org.to_string());
+        page.design = None;
+        acts.push(Act::Design("org.designSystem", json!({"org": org})));
+    }
+    let Some(design) = page.design.clone() else {
+        widgets::label(ui, tr("Asking the server…"), t.text_secondary);
+        return;
+    };
+    let editable = design["editable"].as_bool().unwrap_or(false);
+    widgets::label(
+        ui,
+        tr("Files opened from the organization's projects turn this library on, and take these review rules when they have none of their own."),
+        t.text_secondary,
+    );
+    ui.add_space(16.0);
+
+    // The official library.
+    ui.label(RichText::new(tr("Official library")).font(semibold(12.0)).color(t.text));
+    ui.add_space(6.0);
+    let choices: Vec<(String, String)> = design["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| (c["file"].as_str().unwrap_or_default().to_string(), c["name"].as_str().unwrap_or_default().to_string()))
+        .collect();
+    let current_name = design["library"]["name"].as_str().unwrap_or_default().to_string();
+    let shown = match &page.design_form.library {
+        None => tr("None").to_string(),
+        Some(f) => choices.iter().find(|(id, _)| id == f).map_or_else(|| current_name.clone(), |(_, n)| n.clone()),
+    };
+    if editable {
+        ui.horizontal(|ui| {
+            let resp = widgets::dropdown(ui, &shown, 240.0, None);
+            a11y::combo(&resp, tr("Official library"), &shown, a11y::menu_open(&resp));
+            crate::right::menu_popup(&resp).show(|ui| {
+                if crate::right::menu_item(ui, tr("None"), "") {
+                    page.design_form.library = None;
+                    ui.close();
+                }
+                for (id, name) in &choices {
+                    if crate::right::menu_item(ui, name, "") {
+                        page.design_form.library = Some(id.clone());
+                        ui.close();
+                    }
+                }
+            });
+        });
+        if choices.is_empty() {
+            ui.add_space(4.0);
+            widgets::label(
+                ui,
+                tr("Publish a file's library to the server and move the file into one of the projects to offer it here."),
+                t.text_secondary,
+            );
+        }
+    } else {
+        widgets::label(ui, &shown, t.text);
+    }
+    ui.add_space(20.0);
+
+    // The review rules.
+    ui.label(RichText::new(tr("Review rules")).font(semibold(12.0)).color(t.text));
+    ui.add_space(6.0);
+    let preset_label =
+        PRESETS.iter().find(|(id, _)| *id == page.design_form.preset).map_or_else(|| page.design_form.preset.clone(), |(_, l)| tr(l).to_string());
+    if editable {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Strictness")).font(regular(12.0)).color(t.text_secondary));
+            let resp = widgets::dropdown(ui, &preset_label, 160.0, None);
+            a11y::combo(&resp, tr("Strictness"), &preset_label, a11y::menu_open(&resp));
+            crate::right::menu_popup(&resp).show(|ui| {
+                for (id, label) in PRESETS {
+                    if crate::right::menu_item(ui, tr(label), "") {
+                        page.design_form.preset = id.to_string();
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.add_space(8.0);
+        let fields: [(&str, &str, &mut String); 3] = [
+            ("org_design_grid", tr_noop("Spacing grid (px)"), &mut page.design_form.grid),
+            ("org_design_radii", tr_noop("Corner radii (px, comma-separated)"), &mut page.design_form.radii),
+            ("org_design_brand", tr_noop("Brand colours (#RRGGBB, comma-separated)"), &mut page.design_form.brand),
+        ];
+        for (id, label, text) in fields {
+            ui.horizontal(|ui| {
+                ui.add_sized([240.0, 24.0], egui::Label::new(RichText::new(tr(label)).font(regular(12.0)).color(t.text_secondary)));
+                let resp = widgets::text_input(ui, Id::unique(id), text, 280.0, "");
+                a11y::text(&resp, tr(label), text);
+            });
+            ui.add_space(6.0);
+        }
+    } else {
+        let summary = trf(
+            "{preset} · grid {grid} px · radii {radii} · brand {brand}",
+            &[
+                ("preset", &preset_label),
+                ("grid", &page.design_form.grid),
+                ("radii", &if page.design_form.radii.is_empty() { "—".to_string() } else { page.design_form.radii.clone() }),
+                ("brand", &if page.design_form.brand.is_empty() { "—".to_string() } else { page.design_form.brand.clone() }),
+            ],
+        );
+        widgets::label(ui, &summary, t.text);
+        ui.add_space(6.0);
+        widgets::label(ui, tr("Only the organization's owners and admins change it."), t.text_secondary);
+    }
+    ui.add_space(16.0);
+    ui.horizontal(|ui| {
+        if editable {
+            let review = page.design_form.review(&design);
+            let changed = page.design_form != DesignForm::from(&design);
+            if widgets::button(ui, tr("Save"), true, changed && review.is_ok() && !waiting).clicked()
+                && let Ok(review) = &review
+            {
+                acts.push(Act::Design("org.setDesignSystem", json!({"org": org, "library": page.design_form.library, "review": review})));
+            }
+            if let Err(why) = review {
+                widgets::label(ui, &why, t.danger);
+            }
+        }
+        if widgets::button(ui, tr("Apply to the open file"), false, !waiting).clicked() {
+            acts.push(Act::Design("org.applyDesignSystem", json!({"org": org})));
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
