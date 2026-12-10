@@ -14,6 +14,10 @@ use crate::http;
 /// An access token's lifetime when it doesn't say (seconds): renewed after a minute, at worst.
 const UNKNOWN_LIFETIME: u64 = 120;
 
+/// How [`sign_in`]'s error starts when the service refused the email address and password (rather
+/// than not answering).
+pub const WRONG: &str = "that email address and password don't match an account";
+
 #[derive(Deserialize)]
 struct Answer {
     #[serde(default)]
@@ -85,7 +89,7 @@ pub fn sign_in(service: &str, login: &str, password: &str) -> Result<Tokens, Str
     match r.status {
         200..=299 => tokens(&r, ""),
         // A wrong password and an unknown address get the same answer, as the service gives them.
-        400 | 401 | 403 => Err("that email address and password don't match an account: check them, or choose your password first".into()),
+        400 | 401 | 403 => Err(format!("{WRONG}: check them, or choose your password first")),
         429 => Err("too many sign-in attempts: wait a few minutes and try again".into()),
         s => Err(format!("the sign-in service answered {s}: try again later")),
     }

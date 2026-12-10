@@ -1504,3 +1504,24 @@ fn the_sidebar_shows_sign_in_and_then_who_you_are() {
         .any(|(_, n)| n.label() == Some("Ada, signed in to 127.0.0.1:9"));
     assert!(menu, "your account is a menu button named with your name and server");
 }
+
+/// A server that signs people in only with a password gets only the password form: no button to
+/// sign in in the browser. One that has an identity provider too gets both.
+#[test]
+fn the_sign_in_window_offers_only_what_the_server_signs_in_with() {
+    use crate::dialogs::sign_in::SignInUi;
+    let mut u = first_run();
+    let choose = "https://auth.example.test/accounts/password/reset/";
+    let password_only = json!({"provider": false, "password": true, "passwordService": "https://auth.example.test", "choosePassword": choose});
+    u.app.ui.sign_in = Some(SignInUi::answered("ws://127.0.0.1:9/", password_only));
+    // A window lays itself out on its first frame and shows on the next.
+    u.frame(vec![]);
+    let s = shapes(&mut u);
+    assert!(has_text(&s, "Password") && has_text(&s, "First time? Choose your password"), "the password form: {:?}", texts(&s));
+    assert!(!texts(&s).iter().any(|(t, _, _)| t.starts_with("Continue in the browser")), "no browser sign-in");
+    let both = json!({"provider": true, "issuer": "https://auth.example.test", "password": true, "choosePassword": choose});
+    u.app.ui.sign_in = Some(SignInUi::answered("ws://127.0.0.1:9/", both));
+    u.frame(vec![]);
+    let s = shapes(&mut u);
+    assert!(texts(&s).iter().any(|(t, _, _)| t.starts_with("Continue in the browser")), "with a provider, the browser too");
+}

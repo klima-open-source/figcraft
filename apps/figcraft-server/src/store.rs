@@ -441,6 +441,9 @@ pub struct Store {
     accounts: Option<crate::accounts::Verifier>,
     /// Checks password sign-ins with the sign-in service, when the server takes them.
     password: Option<crate::password::PasswordVerifier>,
+    /// Whether the app is told to sign in with the identity provider (`accounts_sign_in`); its
+    /// tokens are checked either way when it is set.
+    provider_advertised: bool,
     /// Makes accounts at the sign-in service for people invited from outside, when set up.
     provisioner: Option<crate::provision::Provisioner>,
     /// Mails people invited or shared a file with, when the operator gave a mail server.
@@ -583,6 +586,7 @@ impl Store {
             free: None,
             accounts: None,
             password: None,
+            provider_advertised: true,
             provisioner: None,
             mailer: None,
             orgs: Vec::new(),

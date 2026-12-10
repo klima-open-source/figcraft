@@ -58,7 +58,7 @@ pub(crate) fn token_from(issuer: &str, sub: &str, claims: Value) -> String {
     format!("{signed}.{}", URL_SAFE_NO_PAD.encode(sig))
 }
 
-fn open_account(addr: std::net::SocketAddr, token: &str) -> (Raw, ServerMsg) {
+pub(crate) fn open_account(addr: std::net::SocketAddr, token: &str) -> (Raw, ServerMsg) {
     let mut raw = Raw::connect(addr);
     raw.send(&ClientMsg::OpenAccount(OpenAccount {
         protocol: PROTOCOL,

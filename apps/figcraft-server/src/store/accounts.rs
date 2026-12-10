@@ -12,7 +12,7 @@ use crate::accounts::Verifier;
 use crate::mail::Notice;
 
 /// What an account connection is told on a server without accounts.
-pub const NO_ACCOUNTS: &str = "this server doesn't take accounts (its operator can turn them on with accounts_issuer)";
+pub const NO_ACCOUNTS: &str = "this server doesn't take accounts (its operator can turn them on with accounts_password_base or accounts_issuer)";
 
 impl Store {
     /// Check sign-ins with `verifier`: the server takes accounts from now on.
@@ -28,6 +28,12 @@ impl Store {
     /// Take sign-ins with an email address and a password too, checked with `verifier`.
     pub fn set_password(&mut self, verifier: crate::password::PasswordVerifier) {
         self.password = Some(verifier);
+    }
+
+    /// Tell the app to sign in with the identity provider (`true`, the default) or only with an
+    /// email address and a password (`accounts_sign_in = "password"`).
+    pub fn set_provider_sign_in(&mut self, advertised: bool) {
+        self.provider_advertised = advertised;
     }
 
     /// Make accounts at the sign-in service for people invited from outside, with `provisioner`.
@@ -107,7 +113,10 @@ impl Store {
         if self.accounts.is_none() && self.password.is_none() {
             return Err(NO_ACCOUNTS.into());
         }
-        let (issuer, resource) = self.accounts.as_ref().map(|v| (v.config().issuer.clone(), v.config().resource.clone())).unwrap_or_default();
+        let (issuer, resource) = match &self.accounts {
+            Some(v) if self.provider_advertised => (v.config().issuer.clone(), v.config().resource.clone()),
+            _ => Default::default(),
+        };
         let password = self.password.as_ref().map(|p| p.config().base.clone()).unwrap_or_default();
         if token.trim().is_empty() {
             return Ok(Accounts { issuer, resource, me: None, password });

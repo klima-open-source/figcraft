@@ -80,6 +80,7 @@ fn dashboard(server: &crate::Running, dir: &TempDir) -> Dashboard {
         url: "http://127.0.0.1/admin/".into(),
         issuer: "https://auth.example.test".into(),
         resource: "https://kligma.example.test/".into(),
+        password: None,
         hub,
         limits: figcraft_collab_net::NetLimits::default(),
         data: dir.path().to_path_buf(),

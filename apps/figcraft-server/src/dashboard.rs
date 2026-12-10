@@ -2,8 +2,11 @@
 //! server (totals, every organization with its people, projects, files, design system, skills and
 //! activity, and everyone in any organization), make an organization for its owner, give one
 //! another owner and delete one. Its text is Spanish, for Unergy's administrators. It listens on
-//! `admin_listen`, behind the reverse proxy that serves `admin_url`, and signs people in with the
-//! server's identity provider (OAuth with PKCE, as a public client registered once).
+//! `admin_listen`, behind the reverse proxy that serves `admin_url`. People sign in on its own form
+//! with their email address (or user name) and password at the sign-in service
+//! (`accounts_password_base`): the dashboard asks the service for a token and never keeps the
+//! password. Without a sign-in service it signs people in with the server's identity provider
+//! instead (OAuth with PKCE, as a public client registered once).
 //!
 //! The page is server-rendered HTML with no script. It holds no power of its own: every change is
 //! asked of the server's own hub on an account connection with the person's access token, so the
@@ -14,9 +17,9 @@
 //! whole within a few seconds and capped in size, one connection at a time per thread, at most
 //! [`MAX_CONNECTIONS`] at once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,11 +27,19 @@ use std::time::{Duration, Instant};
 
 use figcraft_collab::message::{Access, Admin, AdminAccount, AdminOrgDetail, AdminOrgRow, AdminOverview, AdminReply, AuditEntry, Role, SkillInfo};
 use figcraft_collab_net::invite::Endpoint;
-use figcraft_collab_net::{NetLimits, http, manage, oauth};
+use figcraft_collab_net::{NetLimits, http, manage, oauth, password};
 use serde::{Deserialize, Serialize};
 
 /// The session cookie: only over https, never read by a page, never sent from another site.
 pub const COOKIE: &str = "__Host-kligma_admin";
+/// The sign-in form's cookie: the same one-use token as the form's hidden field.
+pub const LOGIN_COOKIE: &str = "__Host-kligma_login";
+/// Failed sign-ins from one address, or for one account, within [`FAILURE_WINDOW`] before the form
+/// waits.
+pub const MAX_FAILURES: usize = 5;
+const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
+/// Addresses and accounts with recent failures kept at most.
+const MAX_FAILURE_KEYS: usize = 4096;
 /// The longest a session lasts, whatever the token says.
 const MAX_SESSION: Duration = Duration::from_secs(8 * 3600);
 /// How long a sign-in may take at the provider, and how many may be under way at once.
@@ -50,8 +61,12 @@ const CLIENT_FILE: &str = "dashboard-client.json";
 pub struct Settings {
     /// Its public address, ending in `/` (`admin_url`).
     pub url: String,
+    /// The identity provider and resource (empty when people sign in with a password).
     pub issuer: String,
     pub resource: String,
+    /// The sign-in service for email addresses and passwords (`accounts_password_base`): when
+    /// set, the dashboard's own form signs people in there.
+    pub password: Option<String>,
     /// The server's own hub, on this machine.
     pub hub: Endpoint,
     pub limits: NetLimits,
@@ -71,6 +86,8 @@ pub struct Request {
     pub cookies: Vec<(String, String)>,
     /// The `Origin` header, when sent.
     pub origin: Option<String>,
+    /// Who sent it: the connection's address, or the address the proxy on this machine names.
+    pub client: Option<IpAddr>,
 }
 
 impl Request {
@@ -84,6 +101,12 @@ impl Request {
 
     fn cookie(&self, name: &str) -> Option<&str> {
         self.cookies.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+
+    /// Every value sent for cookie `name`: a browser can hold two of one name (one set over
+    /// https with `__Host-`, one over plain http without it) and send both.
+    fn cookies_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.cookies.iter().filter(move |(k, _)| k == name).map(|(_, v)| v.as_str())
     }
 }
 
@@ -104,8 +127,12 @@ impl Response {
         Response { status: 303, headers: vec![("Location".into(), to.to_string())], body: String::new() }
     }
 
-    fn with_cookie(mut self, value: &str, max_age: u64) -> Response {
-        self.headers.push(("Set-Cookie".into(), format!("{COOKIE}={value}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Strict")));
+    fn with_cookie(self, value: &str, max_age: u64) -> Response {
+        self.with_named_cookie(COOKIE, value, max_age)
+    }
+
+    fn with_named_cookie(mut self, name: &str, value: &str, max_age: u64) -> Response {
+        self.headers.push(("Set-Cookie".into(), format!("{name}={value}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Strict")));
         self
     }
 }
@@ -126,8 +153,11 @@ struct Session {
 #[derive(Default)]
 struct State {
     sessions: HashMap<String, Session>,
-    /// Sign-ins under way at the provider: their state, and the verifier and start.
+    /// Sign-ins under way at the provider: their state, and the verifier and start. With a
+    /// password, the sign-in forms shown: their one-use token, and when.
     pending: HashMap<String, (String, Instant)>,
+    /// When sign-ins failed lately, per address (`ip:…`) and per account (`who:…`).
+    failures: HashMap<String, VecDeque<Instant>>,
 }
 
 /// The client id kept for a provider and a redirect.
@@ -166,7 +196,16 @@ impl Dashboard {
                     }
                     let (me, open) = (self.clone(), open.clone());
                     let spawned = std::thread::Builder::new().name("dashboard-request".into()).spawn(move || {
-                        if let Some(req) = read_request(&mut sock) {
+                        if let Some(mut req) = read_request(&mut sock) {
+                            if !secure(&me.settings) {
+                                // Over plain http (a loopback admin_url) the cookies were set without
+                                // the `__Host-` prefix: read them under the names the dashboard uses.
+                                for (name, _) in &mut req.cookies {
+                                    if [COOKIE, LOGIN_COOKIE].iter().any(|c| c.strip_prefix("__Host-") == Some(name.as_str())) {
+                                        *name = format!("__Host-{name}");
+                                    }
+                                }
+                            }
                             let res = me.handle(&req);
                             write_response(&mut sock, &res, &me.settings);
                         }
@@ -197,15 +236,21 @@ impl Dashboard {
             return Response::redirect(&base);
         }
         let Some(route) = req.path.strip_prefix(&base) else { return Response::page(404, self.message("No encontrado", "Aquí no hay nada.")) };
-        let sid = req.cookie(COOKIE).map(str::to_string);
+        // The session of the first sid this dashboard knows, of those the browser sent.
+        let sid = {
+            let st = self.lock();
+            req.cookies_named(COOKIE).find(|s| st.sessions.contains_key(*s)).or_else(|| req.cookie(COOKIE)).map(str::to_string)
+        };
         let parts: Vec<&str> = route.split('/').collect();
         match (req.method.as_str(), parts.as_slice()) {
+            ("GET", ["login"]) if self.settings.password.is_some() => self.sign_in(200, None),
             ("GET", ["login"]) => self.login(),
-            ("GET", ["callback"]) => self.callback(req),
+            ("GET", ["callback"]) if self.settings.password.is_none() => self.callback(req),
+            ("POST", ["login"]) if self.settings.password.is_some() => self.password_sign_in(req),
             ("GET", page) => {
-                let Some(sid) = sid.as_deref() else { return Response::page(200, self.sign_in_page(None)) };
-                let Some((email, csrf, notice)) = self.session(sid) else { return Response::page(200, self.sign_in_page(None)) };
-                let Some(token) = self.token(sid) else { return Response::page(200, self.sign_in_page(None)) };
+                let Some(sid) = sid.as_deref() else { return self.sign_in(200, None) };
+                let Some((email, csrf, notice)) = self.session(sid) else { return self.sign_in(200, None) };
+                let Some(token) = self.token(sid) else { return self.sign_in(200, None) };
                 let me = Me { email: &email, csrf: &csrf, notice };
                 match page {
                     [""] => self.overview(&token, me),
@@ -326,6 +371,128 @@ impl Dashboard {
             log::warn!("dashboard: couldn't keep its client id in {} ({e}); it registers again next time", path.display());
         }
         Ok(client_id)
+    }
+
+    /// The sign-in page, as a response (`problem`: why the last try didn't work). With a password
+    /// it holds the form, with a one-use token in a field and in a cookie.
+    fn sign_in(&self, status: u16, problem: Option<&str>) -> Response {
+        if self.settings.password.is_none() {
+            return Response::page(status, self.sign_in_page(problem));
+        }
+        let Ok(nonce) = random(24) else { return Response::page(500, self.message("Algo falló", "Inténtalo de nuevo.")) };
+        {
+            let mut st = self.lock();
+            let now = Instant::now();
+            st.pending.retain(|_, (_, at)| now.duration_since(*at) < PENDING_WAIT);
+            if st.pending.len() >= MAX_PENDING {
+                let oldest = st.pending.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone());
+                if let Some(k) = oldest {
+                    st.pending.remove(&k);
+                }
+            }
+            st.pending.insert(nonce.clone(), (String::new(), now));
+        }
+        Response::page(status, self.password_page(problem, &nonce)).with_named_cookie(LOGIN_COOKIE, &nonce, PENDING_WAIT.as_secs())
+    }
+
+    /// Whether any of `keys` failed too often lately (and forget failures out of the window).
+    fn held_back(&self, keys: &[String]) -> bool {
+        let mut st = self.lock();
+        let now = Instant::now();
+        st.failures.retain(|_, times| {
+            while times.front().is_some_and(|t| now.duration_since(*t) >= FAILURE_WINDOW) {
+                times.pop_front();
+            }
+            !times.is_empty()
+        });
+        keys.iter().any(|k| st.failures.get(k).is_some_and(|t| t.len() >= MAX_FAILURES))
+    }
+
+    fn failed_sign_in(&self, keys: &[String]) {
+        let mut st = self.lock();
+        let now = Instant::now();
+        for k in keys {
+            if !st.failures.contains_key(k) && st.failures.len() >= MAX_FAILURE_KEYS {
+                continue;
+            }
+            st.failures.entry(k.clone()).or_default().push_back(now);
+        }
+    }
+
+    /// The sign-in form sent: ask the sign-in service for a token with the email address (or user
+    /// name) and password, and sign in an administrator with it. The password is used for that
+    /// one request and kept nowhere.
+    fn password_sign_in(&self, req: &Request) -> Response {
+        let Some(service) = self.settings.password.clone() else { return Response::page(404, self.message("No encontrado", "Aquí no hay nada.")) };
+        let sent = req.field("csrf");
+        let one_use = self.lock().pending.remove(sent).filter(|(_, at)| at.elapsed() < PENDING_WAIT).is_some();
+        let (origin_ok, cookie_ok) = (self.same_origin(req), req.cookies_named(LOGIN_COOKIE).any(|c| same(c.as_bytes(), sent.as_bytes())));
+        if !origin_ok || !one_use || !cookie_ok {
+            log::info!(
+                "event=dashboard_form_refused origin_ok={origin_ok} one_use={one_use} cookie_ok={cookie_ok} cookie_sent={} origin={:?}",
+                req.cookie(LOGIN_COOKIE).is_some(),
+                req.origin.as_deref().unwrap_or("-")
+            );
+            return self.sign_in(403, Some("Este formulario venció. Inténtalo de nuevo."));
+        }
+        let login = req.field("login").trim().to_lowercase();
+        let secret = req.field("password");
+        if login.is_empty() || secret.is_empty() {
+            return self.sign_in(400, Some("Escribe tu correo (o usuario) y tu contraseña."));
+        }
+        let mut keys = vec![format!("who:{login}")];
+        if let Some(ip) = req.client {
+            keys.push(format!("ip:{ip}"));
+        }
+        if self.held_back(&keys) {
+            return self.sign_in(429, Some("Demasiados intentos fallidos. Espera unos minutos e inténtalo de nuevo."));
+        }
+        let tokens = match password::sign_in(&service, &login, secret) {
+            Ok(t) => t,
+            Err(e) if e.starts_with(password::WRONG) => {
+                self.failed_sign_in(&keys);
+                log::info!("event=dashboard_sign_in_failed ip={}", req.client.map_or_else(|| "?".to_string(), |ip| ip.to_string()));
+                return self.sign_in(401, Some("Correo o contraseña incorrectos."));
+            }
+            Err(e) => {
+                log::warn!("dashboard: the sign-in service couldn't be asked: {e}");
+                return self.sign_in(502, Some("No se puede llegar al servicio de inicio de sesión ahora. Inténtalo en un momento."));
+            }
+        };
+        match self.sign_in_with_token(&tokens.access, tokens.expires_in) {
+            Ok(sid) => {
+                let life = if tokens.expires_in == 0 { 3600 } else { tokens.expires_in };
+                Response::redirect(&self.base()).with_cookie(&sid, life.clamp(60, MAX_SESSION.as_secs())).with_named_cookie(LOGIN_COOKIE, "", 0)
+            }
+            Err(e) if e == NOT_ADMIN => {
+                Response::page(403, self.message("No eres administrador", NOT_ADMIN_TEXT)).with_named_cookie(LOGIN_COOKIE, "", 0)
+            }
+            Err(e) => {
+                log::warn!("dashboard: a sign-in wasn't taken: {e}");
+                self.sign_in(502, Some("El servidor no aceptó el inicio de sesión. Inténtalo de nuevo."))
+            }
+        }
+    }
+
+    /// The sign-in form (password sign-ins): email address or user name, password, the one-use
+    /// token, and where to choose a password.
+    fn password_page(&self, problem: Option<&str>, nonce: &str) -> String {
+        let problem = problem.map_or(String::new(), |p| format!("<p class=\"notice failed\" role=alert>{}</p>", esc(p)));
+        let base = esc(&self.base());
+        let choose = self.settings.password.as_deref().map_or(String::new(), |s| {
+            format!(
+                "<p class=muted>¿Primera vez o la olvidaste? <a href=\"{}\" rel=noreferrer>Elige tu contraseña</a>.</p>",
+                esc(&format!("{}/accounts/password/reset/", s.trim_end_matches('/')))
+            )
+        });
+        layout(
+            "Iniciar sesión",
+            &format!(
+                "<main class=narrow>{LOGO_BLOCK}<section class=card><h1>Administración de Kligma</h1><p class=muted>Inicia sesión con tu cuenta de Unergy para ver todo el servidor, crear organizaciones y elegir sus dueños. Solo entran los administradores de este servidor.</p>{problem}<form method=post action=\"{base}login\" class=signin><input type=hidden name=csrf value=\"{nonce}\"><label for=login>Correo o usuario</label><input id=login name=login type=text autocomplete=username autocapitalize=none spellcheck=false required autofocus><label for=password>Contraseña</label><input id=password name=password type=password autocomplete=current-password required><button class=\"button primary\" type=submit>Iniciar sesión</button></form>{choose}</section></main>",
+                nonce = esc(nonce)
+            ),
+        )
+        .replace("{logo}", oauth::LOGO)
     }
 
     fn login(&self) -> Response {
@@ -959,6 +1126,7 @@ const STYLE: &str = concat!(
     "h1{font-size:20px;margin:0 0 6px;letter-spacing:-.01em}h2{font-size:17px;margin:0 0 12px}h3{font-size:14px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}.muted{color:var(--muted)}p{margin:0 0 12px}",
     ".tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.tile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:2px;align-content:start}.tile .label{font-size:13px;color:var(--muted);font-weight:600}.tile strong{font-size:26px;letter-spacing:-.02em}.tile .muted{font-size:13px}",
     "label{display:grid;gap:6px;font-weight:600;font-size:14px}input[type=email],input:not([type]){font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 11px;min-width:0}",
+    ".signin{display:grid;gap:8px;text-align:left;margin-top:8px}.signin label{margin-top:6px}.signin input[type=text],.signin input[type=password]{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}.signin button{margin-top:10px}",
     ".grid{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}@media (max-width:640px){.grid{grid-template-columns:1fr}.sections{flex-basis:100%}}",
     "button,.button{font:inherit;font-weight:600;border-radius:8px;padding:9px 14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block}",
     ".primary{background:var(--violet);border-color:var(--violet);color:var(--violet-ink)}.danger{color:var(--failed);border-color:var(--failed)}",
@@ -1017,8 +1185,13 @@ fn security_headers(settings: &Settings) -> String {
     let issuer = origin_of(&settings.issuer).unwrap_or_default();
     format!(
         "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self' {issuer}; frame-ancestors 'none'; base-uri 'none'\r\n\
-Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
+Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: same-origin\r\n"
     )
+}
+
+/// Whether the dashboard is served over https (a plain http `admin_url` is only allowed on loopback).
+fn secure(settings: &Settings) -> bool {
+    !settings.url.trim().starts_with("http://")
 }
 
 fn write_response(sock: &mut TcpStream, res: &Response, settings: &Settings) {
@@ -1035,7 +1208,12 @@ fn write_response(sock: &mut TcpStream, res: &Response, settings: &Settings) {
     let mut head = format!("HTTP/1.1 {} {reason}\r\n{}", res.status, security_headers(settings));
     for (k, v) in &res.headers {
         // Values are the dashboard's own: none holds a line break, but never let one through.
-        let v: String = v.chars().filter(|c| !c.is_control()).collect();
+        let mut v: String = v.chars().filter(|c| !c.is_control()).collect();
+        if k == "Set-Cookie" && !secure(settings) {
+            // Browsers don't keep a `Secure` (or `__Host-`) cookie from a plain http page, so a
+            // dashboard on this machine without TLS (loopback admin_url) sets plain ones.
+            v = v.trim_start_matches("__Host-").replace("; Secure", "");
+        }
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n", res.body.len()));
@@ -1067,6 +1245,7 @@ fn read_request(sock: &mut TcpStream) -> Option<Request> {
     let mut length = 0usize;
     let mut cookies = Vec::new();
     let mut origin = None;
+    let mut forwarded: Option<String> = None;
     for line in lines {
         let Some((k, v)) = line.split_once(':') else { continue };
         let v = v.trim();
@@ -1074,6 +1253,7 @@ fn read_request(sock: &mut TcpStream) -> Option<Request> {
             "content-length" => length = v.parse().ok()?,
             "cookie" => cookies.extend(v.split(';').filter_map(|c| c.trim().split_once('=')).map(|(k, v)| (k.to_string(), v.to_string()))),
             "origin" => origin = Some(v.to_string()),
+            "x-forwarded-for" => forwarded = Some(v.to_string()),
             _ => {}
         }
     }
@@ -1092,7 +1272,14 @@ fn read_request(sock: &mut TcpStream) -> Option<Request> {
     }
     body.truncate(length);
     let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
-    Some(Request { method, path: http::decode(path), query: pairs(query), form: pairs(&String::from_utf8_lossy(&body)), cookies, origin })
+    // Behind the proxy on this machine the connection is the proxy's: the address it adds last is
+    // the client's. From anywhere else the header is the client's own word, so it isn't taken.
+    let peer = sock.peer_addr().ok().map(|a| a.ip());
+    let client = match (peer, forwarded) {
+        (Some(p), Some(f)) if p.is_loopback() => f.rsplit(',').next().and_then(|a| a.trim().parse().ok()).or(Some(p)),
+        (p, _) => p,
+    };
+    Some(Request { method, path: http::decode(path), query: pairs(query), form: pairs(&String::from_utf8_lossy(&body)), cookies, origin, client })
 }
 
 /// The pairs of a query or a form body (`+` is a space).
