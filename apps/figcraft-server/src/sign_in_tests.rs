@@ -274,13 +274,15 @@ fn files_of_an_organization_follow_its_design_system() {
     assert_eq!(a.doc().unwrap().design_review.preset, figcraft_doc::DesignPreset::Strict);
 }
 
-/// An organization's frontends, end to end: its owner saves one with a skill and component
-/// mappings; in a file opened from the organization's project the agent gets it as a skill, and
-/// using it links the file's component to its code. A file from nowhere has no such skills.
+/// An organization's skills, end to end: its owner uploads a `.skill` package with a reference
+/// and component mappings; in a file opened from the organization's project the agent gets it as
+/// a skill, reads its reference, and using it links the file's component to its code. A file
+/// from nowhere has no such skills.
 #[test]
-fn a_file_of_an_organization_offers_its_frontends_as_skills() {
+fn a_file_of_an_organization_offers_its_skills() {
+    use std::io::Write as _;
     let (issuer, idp) = provider();
-    let dir = TempDir::new("org-frontends-app");
+    let dir = TempDir::new("org-skills-app");
     let server = crate::start_with(&config(dir.path()), Some(verifier_for(&issuer))).unwrap();
     let url = format!("ws://{}/", server.addr());
     let mut a = Session::new();
@@ -289,12 +291,22 @@ fn a_file_of_an_organization_offers_its_frontends_as_skills() {
     let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
     let project = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "App", "access": "edit"}))["projects"][0]["project"].clone();
     let mappings = json!({"version": 1, "links": [{"component": "Button", "language": "vue", "name": "UiButton", "importPath": "@/components/ui", "template": "<UiButton />"}]});
-    let saved = ex(
-        &mut a,
-        "org.saveFrontend",
-        json!({"server": url, "org": org, "name": "Web", "stack": "Nuxt 3", "skill": "Put pages under `pages/`.", "mappings": mappings}),
-    );
-    assert_eq!(saved["frontends"][0]["links"], 1);
+    let package = dir.path().join("web.skill");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&package).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, text) in [
+            ("web/SKILL.md", "---\nname: Web\ndescription: Implement a design in the Nuxt app.\n---\nPut pages under `pages/`.\n".to_string()),
+            ("web/references/tokens.md", "Colours come from `tokens.css`.".to_string()),
+            ("web/figcraft.connect.json", mappings.to_string()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(text.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let uploaded = ex(&mut a, "org.uploadSkill", json!({"server": url, "org": org, "path": package.to_string_lossy()}));
+    assert_eq!(uploaded["skills"][0]["mappings"], true, "{uploaded}");
 
     // A file of the project with a Button, opened from there.
     let f = ex(&mut a, "frame.create", json!({"x": 0, "y": 0, "width": 100, "height": 40, "name": "Button"}));
@@ -307,14 +319,15 @@ fn a_file_of_an_organization_offers_its_frontends_as_skills() {
     ex(&mut a, "project.open", json!({"server": url, "file": screen, "org": org}));
     pump(&mut [&mut a], "the screen opened from the project", |s| s[0].doc().is_ok_and(|d| d.name == "Pantalla") && s[0].doc_org().is_some());
 
-    let skills = ex(&mut a, "org.frontendSkills", json!({}));
-    assert_eq!(skills["skills"][0]["name"], "Implement for Web");
-    let body = skills["skills"][0]["body"].as_str().unwrap();
-    assert!(body.contains("Nuxt 3") && body.contains("Put pages under `pages/`."), "{body}");
-    let used = ex(&mut a, "org.useFrontend", json!({"frontend": "web"}));
+    let book = ex(&mut a, "org.skillBook", json!({}));
+    assert_eq!(book["skills"][0]["name"], "Web");
+    let body = book["skills"][0]["body"].as_str().unwrap();
+    assert!(body.contains("Put pages under `pages/`.") && body.contains("references/tokens.md"), "{body}");
+    assert_eq!(ex(&mut a, "org.skillFile", json!({"skill": "web", "path": "references/tokens.md"}))["text"], "Colours come from `tokens.css`.");
+    let used = ex(&mut a, "org.useSkill", json!({"skill": "web"}));
     assert_eq!(used["linked"], 1, "{used}");
 
-    // A file opened from nowhere: no organization, no frontends.
+    // A file opened from nowhere: no organization, no skills.
     ex(&mut a, "file.new", json!({}));
-    assert!(a.execute("org.frontendSkills", &json!({})).is_err());
+    assert!(a.execute("org.skillBook", &json!({})).is_err());
 }

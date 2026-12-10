@@ -36,6 +36,7 @@ pub mod rest;
 #[cfg_attr(target_arch = "wasm32", path = "sketch_web.rs")]
 pub mod sketch;
 mod sketch_api;
+pub mod skill;
 #[cfg(not(target_arch = "wasm32"))]
 mod streaming_save;
 pub mod thumbnail;
@@ -1300,6 +1301,8 @@ mod large_tests;
 mod lazy_image_tests;
 #[cfg(test)]
 mod raw_gate_tests;
+#[cfg(test)]
+mod skill_tests;
 #[cfg(test)]
 mod staging_tests;
 #[cfg(test)]

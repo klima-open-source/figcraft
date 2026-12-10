@@ -76,8 +76,8 @@ impl Store {
             Admin::SetOrgDesignSystem { org, library, review } => {
                 ("setOrgDesignSystem", org.clone(), library.clone().unwrap_or_default(), format!("{} grid {}", review.preset.id(), review.grid()))
             }
-            Admin::SaveFrontend { org, frontend } => ("saveFrontend", org.clone(), String::new(), frontend.name.clone()),
-            Admin::DeleteFrontend { org, frontend } => ("deleteFrontend", org.clone(), String::new(), frontend.clone()),
+            Admin::UploadSkill { org, file, .. } => ("uploadSkill", org.clone(), String::new(), file.clone()),
+            Admin::DeleteSkill { org, skill } => ("deleteSkill", org.clone(), String::new(), skill.clone()),
             _ => return None,
         })
     }

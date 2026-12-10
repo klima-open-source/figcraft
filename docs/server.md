@@ -435,26 +435,30 @@ Organization ▸ **Design system**); its members read it (`org.designSystem`).
 - **Upgrade note.** A server older than this version doesn't keep design systems (the app says so);
   `orgs.json` gains a `design` entry only for organizations that set one.
 
-### Frontends
+### Skills
 
-An organization keeps its **frontends**: the code bases its designs are implemented in (a web app,
-a mobile app…). Each has a name, its stack (`Nuxt 3 + Tailwind`), its repository, a **skill** (how
-an agent implements a design there, in Markdown) and its **component mappings** (a
-`figcraft.connect.json`). Its owners and admins keep them (`org.saveFrontend`,
-`org.deleteFrontend`; Home ▸ Organization ▸ **Frontends**); its members read and use them.
+An organization keeps its **skills**: the instructions its members' agents follow (how to implement
+a design in one of its frontends, how it writes copy…). Its owners and admins upload them as a
+**`.skill` file**, a zip with a `SKILL.md` at its root or in its one folder beside the files it
+refers to (references, scripts, templates), or as a lone `SKILL.md`; they remove them too
+(`org.uploadSkill`, `org.deleteSkill`; Home ▸ Organization ▸ **Skills**). Its members read them.
+
+The `SKILL.md` opens with a header giving its `name` and `description` between `---` lines; the rest
+is the instructions. A `figcraft.connect.json` beside it is the skill's **component mappings**.
 
 - **In the app's agent.** In a file opened from one of the organization's projects, the agent's
-  skills include each frontend as **Implement for <name>** (`org.frontendSkills`): its stack,
-  repository and skill.
-- **For outside agents (MCP).** The `implement_design` prompt takes `frontend`: the frontend's
-  mappings come into the file (`codeConnect.import`, one undo step) and its skill follows the
-  workflow. `org.useFrontend` does the same from the command line or the console (**Use … in the
-  open file**).
-- **Caps.** 16 frontends per organization, a skill of 20,000 characters, mappings of 256 KiB in the
-  connect-file shape (each link with component, language, name and template; the templates are
-  checked against the design when imported). Names are unique in the organization; a repository is
-  an `https://`, `ssh://` or `git@` address. Changes go to `audit.jsonl` (`saveFrontend`,
-  `deleteFrontend`).
+  skills include the organization's (`org.skillBook`): their instructions, with the files they carry
+  read on demand (`org.skillFile`).
+- **For outside agents (MCP).** The `implement_design` prompt takes `skill`: its mappings come into
+  the file (`codeConnect.import`, one undo step) and its instructions follow the workflow. Agents
+  read every skill with `org.skills`, `org.skill` and `org.skillFile`; `org.useSkill` brings a
+  skill's mappings into the open file (**Use … in the open file** in the console).
+- **What the server keeps.** It reads each package itself: at most 2 MiB, expanding to at most
+  8 MiB, 200 files, no paths outside the package and no links; only text files are kept (the others
+  are listed as left out); a name of 100 characters, a description of 1,024 and instructions of
+  100,000. 32 skills per organization; one with the same name is replaced. The list is in
+  `orgs.json`, each skill's contents in `org-skills/<org>/<skill>.json` (gone with the
+  organization). Changes go to `audit.jsonl` (`uploadSkill`, `deleteSkill`).
 
 ### Invitation mails
 
