@@ -1302,10 +1302,11 @@ fn the_design_system_tab_names_its_choices_and_refuses_bad_radii() {
     assert!(has_text(&s, "Corner radii are numbers of pixels, separated by commas."));
 }
 
-/// The Frontends tab lists the organization's frontends with a named button to use each one in
-/// the open file; only those who may change them get Edit and Delete.
+/// The Skills tab lists the organization's skills with a named button to read each one (and to
+/// use its component mappings when it has them); only those who may change them get Delete and
+/// Upload.
 #[test]
-fn the_frontends_tab_offers_each_frontend_and_edits_only_for_admins() {
+fn the_skills_tab_lists_each_skill_and_changes_only_for_admins() {
     let mut u = first_run();
     let server = "ws://127.0.0.1:9/".to_string();
     u.app.session.prefs.publish_server = server.clone();
@@ -1331,22 +1332,24 @@ fn the_frontends_tab_offers_each_frontend_and_edits_only_for_admins() {
     u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", true);
     u.app.ui.home_view.section = Section::Organization;
     let list = |editable: bool| {
-        json!({"org": "o1", "editable": editable, "frontends": [
-            {"frontend": "f1", "name": "Web", "stack": "Nuxt 3", "repo": "", "skill": "", "mappings": "", "links": 2},
+        json!({"org": "o1", "editable": editable, "skills": [
+            {"skill": "k1", "name": "Web", "description": "Implement in the Nuxt app", "files": ["references/tokens.md"], "mappings": true, "by": "ada@example.com"},
+            {"skill": "k2", "name": "Copy", "description": "How we write", "files": [], "mappings": false, "by": "ada@example.com"},
         ]})
     };
-    u.app.ui.home_view.org_page.tab = crate::home::org_admin::OrgTab::Frontends;
-    u.app.ui.home_view.org_page.prime_frontends("o1", list(true));
+    u.app.ui.home_view.org_page.tab = crate::home::org_admin::OrgTab::Skills;
+    u.app.ui.home_view.org_page.prime_skills("o1", list(true));
     u.ctx.enable_accesskit();
     let s = settle(&mut u);
-    assert!(has_text(&s, "Web") && has_text(&s, "Nuxt 3 · 2 component mappings"));
+    assert!(has_text(&s, "Web") && has_text(&s, "Implement in the Nuxt app · 1 files · component mappings · ada@example.com"));
     let named = |u: &mut Ui, label: &str| {
         u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().any(|(_, n)| n.label() == Some(label))
     };
-    assert!(named(&mut u, "Use Web in the open file") && named(&mut u, "Edit Web") && named(&mut u, "Delete Web"));
-    u.app.ui.home_view.org_page.prime_frontends("o1", list(false));
+    assert!(named(&mut u, "Read Web") && named(&mut u, "Use Web in the open file") && named(&mut u, "Delete Web") && named(&mut u, "Upload .skill…"));
+    assert!(!named(&mut u, "Use Copy in the open file"), "a skill without mappings has nothing to use");
+    u.app.ui.home_view.org_page.prime_skills("o1", list(false));
     settle(&mut u);
-    assert!(named(&mut u, "Use Web in the open file") && !named(&mut u, "Edit Web"), "members use them, not change them");
+    assert!(named(&mut u, "Read Web") && !named(&mut u, "Delete Web") && !named(&mut u, "Upload .skill…"), "members read them, not change them");
 }
 
 /// Home ▸ Projects shows the organization's projects as folders, each a button named after its

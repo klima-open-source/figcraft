@@ -128,8 +128,8 @@ pub const PROMPTS: &[PromptDef] = &[
                 required: false,
             },
             PromptArg {
-                name: "frontend",
-                description: "One of the organization's frontends (its name, as org.frontends lists them): its skill is followed and its component mappings brought into the file",
+                name: "skill",
+                description: "One of the organization's skills (its name, as run_command org.skills lists them): its instructions are followed and its component mappings brought into the file",
                 required: false,
             },
         ],
@@ -166,9 +166,16 @@ pub fn get(name: &str, args: &Value) -> Result<Value, String> {
     get_with(name, args, None)
 }
 
-/// [`get`], with `extra` (the instructions of the frontend the prompt was asked for) added after
-/// the workflow.
+/// [`get`], with `extra` (the instructions of the organization's skill the prompt was asked for)
+/// added after the workflow.
+#[cfg(test)]
 pub fn get_with(name: &str, args: &Value, extra: Option<&str>) -> Result<Value, String> {
+    get_with_standards(name, args, extra, None)
+}
+
+/// [`get_with`], with `standards` (the design system of the file's organization, which every prompt
+/// follows) added last.
+pub fn get_with_standards(name: &str, args: &Value, extra: Option<&str>, standards: Option<&str>) -> Result<Value, String> {
     let p = PROMPTS
         .iter()
         .find(|p| p.name == name)
@@ -216,10 +223,12 @@ pub fn get_with(name: &str, args: &Value, extra: Option<&str>) -> Result<Value, 
     }
     text.push_str(rest);
     if let Some(extra) = extra.filter(|e| !e.trim().is_empty()) {
-        text.push_str(
-            "\n\nThe frontend you implement for (the organization's instructions; they come before the general steps above where they differ):\n\n",
-        );
+        text.push_str("\n\nThe organization's skill for this work (its instructions come before the general steps above where they differ):\n\n");
         text.push_str(extra.trim());
+    }
+    if let Some(standards) = standards.filter(|s| !s.trim().is_empty()) {
+        text.push_str("\n\nThe organization's design system (always follow it; it comes before the steps above where they differ):\n\n");
+        text.push_str(standards.trim());
     }
     Ok(json!({"description": p.description, "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}))
 }
@@ -228,14 +237,14 @@ pub fn get_with(name: &str, args: &Value, extra: Option<&str>) -> Result<Value, 
 mod tests {
     use super::*;
 
-    /// A frontend's instructions come after the workflow, and its name alone adds nothing.
+    /// A skill's instructions come after the workflow, and its name alone adds nothing.
     #[test]
-    fn a_frontends_skill_follows_the_implementation_workflow() {
+    fn an_organizations_skill_follows_the_implementation_workflow() {
         let text = |extra: Option<&str>| {
-            get_with("implement_design", &json!({"frontend": "Web"}), extra).unwrap()["messages"][0]["content"]["text"].as_str().unwrap().to_string()
+            get_with("implement_design", &json!({"skill": "Web"}), extra).unwrap()["messages"][0]["content"]["text"].as_str().unwrap().to_string()
         };
         let plain = text(None);
-        assert!(!plain.contains("The frontend you implement for"), "{plain}");
+        assert!(!plain.contains("The organization's skill for this work"), "{plain}");
         let with = text(Some("Use `components/ui`."));
         assert!(with.starts_with(&plain) && with.ends_with("Use `components/ui`."), "{with}");
     }

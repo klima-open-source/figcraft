@@ -55,7 +55,13 @@ Design review: design.audit {scope} reports spacing, radii, type, colour, contra
 with severities; design.fix repairs the fixable ones as one undo step; design.rules lists the rules and \
 presets; design.configure {preset, grid, radii, brand, disabled} sets the file's design system, and \
 design.assert {failOn, minScore} is a read-only CI gate. \
-Resources: figcraft://document, figcraft://node/{id}, figcraft://command/{id}, figcraft://comments. \
+Organization standards: in a file of an organization, always follow its design system. design_context returns it \
+as `standards` (also figcraft://design-system): its documentation, guidelines, official library's components, \
+styles and variables, and review rules. Build with that library (library.import then instance.create, \
+library.applyStyle, library.bindVariable) instead of raw values, and fix the `standards` findings that \
+create_node, set_properties and batch return after each change. \
+Resources: figcraft://document, figcraft://node/{id}, figcraft://command/{id}, figcraft://comments, \
+figcraft://design-system. \
 A layer link the user copied (Copy link to selection, Cmd/Ctrl+L: figcraft://node/{id}) works wherever a layer id \
 goes, and as that layer's resource. \
 prompts/list has workflows, including fix_comments, design_review and implement_design (build the selected design in a codebase).";
@@ -315,22 +321,28 @@ impl Server {
             "prompts/get" => {
                 let name = params.get("name").and_then(Value::as_str).ok_or((INVALID_PARAMS, "missing prompt `name` (a string)".to_string()))?;
                 let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-                // A frontend of the file's organization: its mappings come into the file and its
-                // skill into the prompt.
-                let frontend = args.get("frontend").and_then(Value::as_str).map(str::trim).filter(|f| !f.is_empty());
-                let extra = match (name, frontend) {
-                    ("implement_design", Some(f)) => {
+                // A skill of the file's organization: its mappings come into the file and its
+                // instructions into the prompt.
+                let skill = args.get("skill").and_then(Value::as_str).map(str::trim).filter(|f| !f.is_empty());
+                let extra = match (name, skill) {
+                    ("implement_design", Some(k)) => {
                         let used = crate::backend::Backend::call(
                             &mut self.as_agent(),
                             "engine.execute",
-                            json!({"command": "org.useFrontend", "params": {"frontend": f}}),
+                            json!({"command": "org.useSkill", "params": {"skill": k}}),
                         )
-                        .map_err(|e| (INVALID_PARAMS, format!("frontend `{f}`: {e}")))?;
-                        Some(used["skill"].as_str().unwrap_or_default().to_string())
+                        .map_err(|e| (INVALID_PARAMS, format!("skill `{k}`: {e}")))?;
+                        Some(used["text"].as_str().unwrap_or_default().to_string())
                     }
                     _ => None,
                 };
-                prompts::get_with(name, &args, extra.as_deref()).map_err(|e| (INVALID_PARAMS, e))
+                // A file of an organization: its design system goes with every prompt, always.
+                let standards =
+                    crate::backend::Backend::call(&mut self.as_agent(), "engine.execute", json!({"command": "org.standards", "params": {}}))
+                        .ok()
+                        .map(|v| figcraft_engine::org_design::standards_text(&v))
+                        .filter(|t| !t.is_empty());
+                prompts::get_with_standards(name, &args, extra.as_deref(), standards.as_deref()).map_err(|e| (INVALID_PARAMS, e))
             }
             "logging/setLevel" => Ok(json!({})),
             other => Err((METHOD_NOT_FOUND, format!("method not found: {other}"))),

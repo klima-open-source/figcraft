@@ -101,7 +101,7 @@ pub use sharing::live;
 pub use sharing::offline;
 pub use sharing::online;
 pub use sharing::org_design;
-pub use sharing::org_frontends;
+pub use sharing::org_skills;
 pub use sharing::orgs;
 pub use sharing::people;
 pub use sharing::projects;
@@ -180,8 +180,11 @@ pub struct Session {
     /// session, its server and the organization ([`crate::org_design`]).
     pub(crate) org_design_pending: Vec<(live::SessionId, String, String)>,
     /// The organization each open document was opened from, and its server, by document uid
-    /// ([`crate::org_frontends`]).
+    /// ([`crate::org_skills`]).
     pub(crate) doc_orgs: std::collections::HashMap<u64, (String, String)>,
+    /// Organizations' design systems as last asked for, by server and organization, and when:
+    /// agents read them on every call ([`crate::org_design`]).
+    pub(crate) org_designs: std::collections::HashMap<(String, String), (web_time::Instant, figcraft_collab::message::OrgDesign)>,
     /// Library files read for the open documents.
     pub libraries: library::Cache,
     /// Plugin modules loaded in this session and the last plugin run.

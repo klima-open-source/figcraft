@@ -1,9 +1,10 @@
 //! An organization's design system: its official library (a file of one of its projects with a
-//! team library published under it) and the review rules its files follow (`design.configure`).
+//! team library published under it), the review rules its files follow (`design.configure`), where
+//! it is documented and the guidelines the rules can't say.
 //! Its members read it, so the app turns the library on and applies the rules in the files they
 //! open from its projects; its owners and admins change it.
 
-use figcraft_collab::message::{Account, AdminReply, OrgDesign, OrgLibrary, Role};
+use figcraft_collab::message::{Account, AdminReply, MAX_ORG_DOCS_LABEL, MAX_ORG_DOCS_URL, MAX_ORG_GUIDELINES, OrgDesign, OrgDocs, OrgLibrary, Role};
 use figcraft_doc::DesignReview;
 use serde::{Deserialize, Serialize};
 
@@ -17,12 +18,38 @@ pub(super) struct Design {
     pub library: Option<String>,
     #[serde(default, skip_serializing_if = "DesignReview::is_default")]
     pub review: DesignReview,
+    #[serde(default, skip_serializing_if = "OrgDocs::is_empty")]
+    pub docs: OrgDocs,
 }
 
 impl Design {
     pub(super) fn is_empty(&self) -> bool {
-        self.library.is_none() && self.review.is_default()
+        self.library.is_none() && self.review.is_default() && self.docs.is_empty()
     }
+}
+
+/// `docs` as kept: an `https://` address without spaces, a one-line label and the guidelines, each
+/// within its cap.
+fn clean_docs(docs: &OrgDocs) -> Result<OrgDocs, String> {
+    let url = docs.url.trim().to_string();
+    if !url.is_empty() {
+        let host = url.strip_prefix("https://").map(|r| r.split(['/', '?', '#']).next().unwrap_or_default()).unwrap_or_default();
+        if host.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err("the documentation is an https:// address".into());
+        }
+        if url.chars().count() > MAX_ORG_DOCS_URL {
+            return Err(format!("the documentation's address is at most {MAX_ORG_DOCS_URL} characters"));
+        }
+    }
+    let label: String = docs.label.trim().chars().filter(|c| !c.is_control()).collect();
+    if label.chars().count() > MAX_ORG_DOCS_LABEL {
+        return Err(format!("the documentation's label is at most {MAX_ORG_DOCS_LABEL} characters"));
+    }
+    let guidelines = docs.guidelines.trim().to_string();
+    if guidelines.chars().count() > MAX_ORG_GUIDELINES {
+        return Err(format!("the guidelines hold at most {MAX_ORG_GUIDELINES} characters"));
+    }
+    Ok(OrgDocs { url, label: if docs.url.trim().is_empty() { String::new() } else { label }, guidelines })
 }
 
 fn failed(reason: impl Into<String>) -> AdminReply {
@@ -73,12 +100,19 @@ impl Store {
             Vec::new()
         };
         choices.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.file.cmp(&b.file)));
-        AdminReply::OrgDesign(Box::new(OrgDesign { org: org.to_string(), library, review: o.design.review.clone(), editable, choices }))
+        AdminReply::OrgDesign(Box::new(OrgDesign {
+            org: org.to_string(),
+            library,
+            review: o.design.review.clone(),
+            editable,
+            choices,
+            docs: o.design.docs.clone(),
+        }))
     }
 
     /// Set `org`'s design system (its owners and admins): `library` must be a file of one of its
     /// projects with a team library published under it.
-    pub(super) fn set_org_design(&mut self, me: &Account, org: &str, library: Option<&str>, review: &DesignReview) -> AdminReply {
+    pub(super) fn set_org_design(&mut self, me: &Account, org: &str, docs: &OrgDocs, library: Option<&str>, review: &DesignReview) -> AdminReply {
         match self.role_in(me, org) {
             Ok(Role::Owner | Role::Admin) => {}
             Ok(_) => return failed("only the organization's owners and admins change its design system"),
@@ -87,6 +121,10 @@ impl Store {
         if let Err(e) = check_review(review) {
             return failed(e);
         }
+        let docs = match clean_docs(docs) {
+            Ok(d) => d,
+            Err(e) => return failed(e),
+        };
         let library = library.map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
         if let Some(file) = &library {
             let Some(entry) = self.files.get(file) else { return failed("that library's file isn't on the server (it may have been removed)") };
@@ -97,7 +135,7 @@ impl Store {
                 return failed(format!("\"{}\" has no team library published: publish its library to the server first", entry.meta.name));
             }
         }
-        let design = Design { library, review: review.clone() };
+        let design = Design { library, review: review.clone(), docs };
         let done = self.change_orgs(|orgs| {
             let o = orgs.iter_mut().find(|o| o.id == org).ok_or("there's no such organization here")?;
             o.design = design;

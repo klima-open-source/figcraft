@@ -527,8 +527,13 @@ fn design_context(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolRes
     let mut params = a.clone();
     params.remove("maxBytes");
     params.remove("document");
+    // A file of an organization: its design system comes with the design, always.
+    let standards = org_standards(b);
     loop {
-        let value = exec(b, "inspect.designContext", Value::Object(params.clone()))?;
+        let mut value = exec(b, "inspect.designContext", Value::Object(params.clone()))?;
+        if let (Some(st), Some(o)) = (&standards, value.as_object_mut()) {
+            o.insert("standards".into(), st.clone());
+        }
         if wire_size(&value) <= budget {
             return Ok(ToolResult::json(&value));
         }
@@ -859,7 +864,67 @@ fn batch(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, Stri
     if let Some(mode) = a.get("onError") {
         params["onError"] = mode.clone();
     }
-    exec(b, "command.batch", params).map(|v| ToolResult::json(&v))
+    let mut out = exec(b, "command.batch", params)?;
+    let mut ids = Vec::new();
+    layer_ids(&out, &mut ids);
+    for step in &steps {
+        layer_ids(&step["params"], &mut ids);
+    }
+    if let Some(found) = standards_findings(b, &ids)
+        && let Some(o) = out.as_object_mut()
+    {
+        o.insert("standards".into(), found);
+    }
+    Ok(ToolResult::json(&out))
+}
+
+/// The organization's standards for the file in front, when it belongs to one (`org.standards`).
+fn org_standards(b: &mut dyn Backend) -> Option<Value> {
+    exec(b, "org.standards", json!({})).ok().filter(|v| !v["org"].is_null())
+}
+
+/// The most layers checked, and findings reported, after one change.
+const MAX_CHECKED: usize = 200;
+const MAX_FINDINGS: usize = 30;
+
+/// After a change in a file of an organization: the design review of the changed layers against
+/// its rules, so the agent fixes what breaks its design system before going on. Nothing for a file
+/// of no organization; never an error (the change is made either way).
+fn standards_findings(b: &mut dyn Backend, ids: &[u64]) -> Option<Value> {
+    if ids.is_empty() {
+        return None;
+    }
+    org_standards(b)?;
+    let ids: Vec<u64> = ids.iter().copied().take(MAX_CHECKED).collect();
+    // The organization's own checks (palette, radii, text styles), then its review rules.
+    let own = exec(b, "org.check", json!({"ids": ids})).ok();
+    let audit = exec(b, "design.audit", json!({"ids": ids})).ok();
+    let findings: Vec<Value> = [own, audit].iter().flatten().filter_map(|r| r["findings"].as_array()).flatten().take(MAX_FINDINGS).cloned().collect();
+    let note = if findings.is_empty() {
+        "The changed layers keep to the organization's review rules."
+    } else {
+        "The changed layers break the organization's design system: fix each finding with its official library's components, styles and variables (design_context's `standards`)."
+    };
+    Some(json!({"findings": findings, "note": note}))
+}
+
+/// Every layer id in `v`: numbers under `id` and in `ids` (as command results and params name them).
+fn layer_ids(v: &Value, out: &mut Vec<u64>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                match (k.as_str(), x) {
+                    ("id", Value::Number(n)) => out.extend(n.as_u64()),
+                    ("ids", Value::Array(a)) => out.extend(a.iter().filter_map(Value::as_u64)),
+                    _ => layer_ids(x, out),
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| layer_ids(x, out)),
+        _ => {}
+    }
+    out.sort_unstable();
+    out.dedup();
 }
 
 fn create_node(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, String> {
@@ -890,6 +955,11 @@ fn create_node(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult
         if let Some(v) = r.get(k) {
             out[k] = v.clone();
         }
+    }
+    let mut ids = Vec::new();
+    layer_ids(&r, &mut ids);
+    if let Some(found) = standards_findings(b, &ids) {
+        out["standards"] = found;
     }
     Ok(ToolResult::json(&out))
 }
@@ -925,6 +995,9 @@ fn set_properties(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolRes
     let mut out = json!({"ok": true, "nodes": nodes});
     if let Some(w) = warnings {
         out["warnings"] = w;
+    }
+    if let Some(found) = standards_findings(b, &ids) {
+        out["standards"] = found;
     }
     Ok(ToolResult::json(&out))
 }
