@@ -187,8 +187,16 @@ pub struct OrgPage {
     design_for: Option<String>,
     pub(crate) design: Option<Value>,
     pub(crate) design_form: DesignForm,
-    /// The project a Kligma file uploaded as the design system goes into.
-    pub(crate) design_project: Option<String>,
+    /// The Library window (open when `Some`).
+    pub(crate) library_window: Option<LibraryWindow>,
+    /// A radius and a brand colour typed before being added, and why the last one couldn't be.
+    pub(crate) new_radius: String,
+    pub(crate) new_brand: String,
+    pub(crate) radius_error: Option<String>,
+    pub(crate) brand_error: Option<String>,
+    /// The organization and name of the file open now, when it was opened from an organization's
+    /// project (the design system can be applied to it).
+    pub(crate) open_file: Option<(String, String)>,
     /// Skills: the organization asked about, its answer (`org.skills`) and the skill being read
     /// (`org.skill`).
     skills_for: Option<String>,
@@ -256,9 +264,9 @@ pub struct DesignForm {
     pub library: Option<String>,
     pub preset: String,
     pub grid: String,
-    /// Comma-separated radii in pixels, and brand colours as `#RRGGBB`.
-    pub radii: String,
-    pub brand: String,
+    /// The radii in pixels, and the brand colours as `#RRGGBB`.
+    pub radii: Vec<String>,
+    pub brand: Vec<String>,
     /// Where its documentation is, its label, and the written guidelines.
     pub docs_url: String,
     pub docs_label: String,
@@ -273,9 +281,9 @@ impl DesignForm {
             v.as_array()
                 .into_iter()
                 .flatten()
-                .map(|x| x.as_f64().map_or_else(|| x.as_str().unwrap_or_default().to_string(), |n| n.to_string()))
+                .map(|x| x.as_f64().map_or_else(|| x.as_str().unwrap_or_default().to_uppercase(), |n| n.to_string()))
+                .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
-                .join(", ")
         };
         DesignForm {
             library: design["library"]["file"].as_str().map(str::to_string),
@@ -294,13 +302,16 @@ impl DesignForm {
     pub(crate) fn review(&self, design: &Value) -> Result<Value, String> {
         let grid = match self.grid.trim() {
             "" => None,
-            g => Some(g.parse::<f64>().map_err(|_| tr("The spacing grid is a number of pixels.").to_string())?),
+            g => Some(grid_value(g).ok_or_else(|| tr("A number of pixels, like 4 or 8.").to_string())?),
         };
         let mut radii = Vec::new();
-        for r in self.radii.split(',').map(str::trim).filter(|r| !r.is_empty()) {
-            radii.push(r.parse::<f64>().map_err(|_| tr("Corner radii are numbers of pixels, separated by commas.").to_string())?);
+        for r in &self.radii {
+            radii.push(radius(r).and_then(|r| r.parse::<f64>().ok()).ok_or_else(|| tr("A number of pixels, like 8.").to_string())?);
         }
-        let brand: Vec<&str> = self.brand.split(',').map(str::trim).filter(|b| !b.is_empty()).collect();
+        let mut brand = Vec::new();
+        for b in &self.brand {
+            brand.push(brand_colour(b).ok_or_else(|| tr("A colour like #3366FF.").to_string())?);
+        }
         let mut v = json!({"preset": self.preset, "radii": radii, "brand": brand, "disabled": design["review"]["disabled"].as_array().cloned().unwrap_or_default()});
         if let Some(g) = grid {
             v["grid"] = json!(g);
@@ -375,6 +386,8 @@ fn page(app: &mut FigApp, ui: &mut Ui, t: &Tokens, title: &str, draw: Draw) {
     }
     let (waiting, me) = orgs_ui::context(app);
     app.ui.home_view.org_page.loading = app.session.waiting_for("project.files");
+    let open_name = app.session.ds().map(|d| d.doc.name.clone()).unwrap_or_default();
+    app.ui.home_view.org_page.open_file = app.session.doc_org().map(|(_, org)| (org, open_name));
     let mut acts = Vec::new();
     {
         let u = &mut app.ui;
@@ -393,7 +406,11 @@ fn page(app: &mut FigApp, ui: &mut Ui, t: &Tokens, title: &str, draw: Draw) {
 /// Whether one of the page's windows is open (Escape closes it: [`crate::dialogs::keys`]).
 pub(crate) fn window_open(u: &crate::UiState) -> bool {
     let page = &u.home_view.org_page;
-    u.orgs.as_ref().is_some_and(|o| o.share.is_some()) || page.invite.is_some() || page.new_org.is_some() || page.removing.is_some()
+    u.orgs.as_ref().is_some_and(|o| o.share.is_some())
+        || page.invite.is_some()
+        || page.new_org.is_some()
+        || page.removing.is_some()
+        || page.library_window.is_some()
 }
 
 /// Close the topmost of the page's windows; false when none is open.
@@ -404,7 +421,7 @@ pub(crate) fn close_window(u: &mut crate::UiState) -> bool {
         return true;
     }
     let page = &mut u.home_view.org_page;
-    page.removing.take().is_some() || page.new_org.take().is_some() || page.invite.take().is_some()
+    page.removing.take().is_some() || page.library_window.take().is_some() || page.new_org.take().is_some() || page.invite.take().is_some()
 }
 
 /// Send the Invite window's next address once the last one's answer is in, and note what became
@@ -499,7 +516,14 @@ fn apply(app: &mut FigApp, ctx: &egui::Context, server: &str, acts: Vec<Act>) {
                         if v["official"].as_bool().unwrap_or(false) {
                             let page = &mut app.ui.home_view.org_page;
                             if let Some(d) = v.get("designSystem").filter(|d| page.design_for.as_deref() == d["org"].as_str()) {
-                                page.design_form = DesignForm::from(d);
+                                // Changes not saved yet stay; only the library is the new one.
+                                let untouched = page.design.as_ref().is_none_or(|old| page.design_form == DesignForm::from(old));
+                                let fresh = DesignForm::from(d);
+                                if untouched {
+                                    page.design_form = fresh;
+                                } else {
+                                    page.design_form.library = fresh.library;
+                                }
                                 page.design = Some(d.clone());
                             }
                             app.toast(trf("{name} is the official library now", &[("name", &name)]));
@@ -787,7 +811,7 @@ fn draw(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut OrgPage
     match page.tab {
         OrgTab::People => people_tab(ui, t, page, &org, &people, mine, me, waiting, acts),
         OrgTab::Groups => groups_tab(ui, t, state, &org, &people, mine, waiting, acts),
-        OrgTab::DesignSystem => design_tab(ui, t, page, state.projects.as_deref().unwrap_or_default(), &org, waiting, acts),
+        OrgTab::DesignSystem => design_tab(ui, t, page, &org, waiting, acts),
         OrgTab::Skills => skills_tab(ui, t, page, &org, waiting, acts),
         OrgTab::Activity => activity_tab(ui, t, state, page, &org, &people, acts),
         OrgTab::Settings => settings_tab(ui, t, page, &org, &name, mine, waiting, acts),
@@ -883,12 +907,26 @@ fn org_switcher(ui: &mut Ui, t: &Tokens, state: &orgs_ui::OrgsUi, listed: &[&Val
     });
 }
 
-/// The windows the page opens: Invite people, New organization and removing someone.
+/// The windows the page opens: Invite people, New organization, removing someone and the
+/// design system's Component library.
 fn windows(ctx: &egui::Context, t: &Tokens, state: &orgs_ui::OrgsUi, page: &mut OrgPage, waiting: bool, acts: &mut Vec<Act>) {
     let detail = state.detail.as_ref().filter(|d| d["org"].as_str() == state.selected.as_deref());
     let mine = detail.map_or(Role::Guest, role_of);
     let org = detail.and_then(|d| d["org"].as_str()).unwrap_or_default().to_string();
     let org_name = detail.and_then(|d| d["name"].as_str()).unwrap_or_default().to_string();
+    if let (Some(mut window), Some(design)) = (page.library_window.take(), page.design.clone()) {
+        let (mut open, mut close) = (true, false);
+        let projects = state.projects.as_deref().unwrap_or_default();
+        crate::dialogs::window(tr("Component library"), ctx).open(&mut open).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            let at = LibraryAt { design: &design, projects, org: &org, waiting };
+            close = library_window(ui, t, &mut window, &mut page.design_form, &at, acts);
+        });
+        if open && !close {
+            page.library_window = Some(window);
+        }
+    }
     if let Some(form) = page.invite.as_mut() {
         let (mut open, mut close) = (true, false);
         let title = trf("Invite people to {org}", &[("org", &org_name)]);
@@ -1829,224 +1867,595 @@ fn applied_note(v: &Value) -> String {
     }
 }
 
-/// The review presets, as `design.configure` names them, and their labels.
-const PRESETS: [(&str, &str); 3] =
-    [("recommended", tr_noop("Recommended")), ("strict", tr_noop("Strict")), ("accessibility", tr_noop("Accessibility"))];
+/// The review presets, as `design.configure` names them, their labels, and what each checks.
+const PRESETS: [(&str, &str, &str); 3] = [
+    ("recommended", tr_noop("Recommended"), tr_noop("The rules that catch the usual tells of a rushed or AI-made design.")),
+    ("strict", tr_noop("Strict"), tr_noop("Recommended, plus judgment calls: too many accent colours, frames without auto layout.")),
+    (
+        "accessibility",
+        tr_noop("Accessibility"),
+        tr_noop("Only what keeps a design usable: contrast, the smallest text size, gradient text and clipped text."),
+    ),
+];
 
-/// The Design system tab: the official library and the review rules the organization's files
-/// follow. Owners and admins change them; files opened from the organization's projects turn the
-/// library on and take the rules when they have none of their own.
-fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, projects: &[Value], org: &str, waiting: bool, acts: &mut Vec<Act>) {
+/// The widest the Design system tab's column grows.
+const DESIGN_W: f32 = 720.0;
+
+/// The Library window: choosing one of the organization's files as the official library, or
+/// uploading a Kligma file into one of its projects to be it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct LibraryWindow {
+    /// Upload a file (else: choose one of the organization's).
+    pub upload: bool,
+    /// The project an uploaded file goes into.
+    pub project: Option<String>,
+}
+
+/// What the Library window works with: the design system as the server answered it, the
+/// organization's projects, the organization, and whether a command is on its way.
+#[derive(Clone, Copy)]
+struct LibraryAt<'a> {
+    design: &'a Value,
+    projects: &'a [Value],
+    org: &'a str,
+    waiting: bool,
+}
+
+/// Why a documentation address can't be kept, or None when it can (empty included).
+pub(crate) fn docs_url_problem(url: &str) -> Option<&'static str> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let host = url.strip_prefix("https://").map(|r| r.split(['/', '?', '#']).next().unwrap_or_default());
+    match host {
+        Some(h) if h.contains('.') && !h.contains(' ') => None,
+        _ => Some(tr_noop("Use a full https:// address, like https://design.example.com.")),
+    }
+}
+
+/// A brand colour as the form keeps it (`#RRGGBB`), from what was typed (`#rgb`, `rrggbb`…).
+pub(crate) fn brand_colour(typed: &str) -> Option<String> {
+    let hex = typed.trim().trim_start_matches('#');
+    let hex = match hex.len() {
+        3 => hex.chars().flat_map(|c| [c, c]).collect::<String>(),
+        6 => hex.to_string(),
+        _ => return None,
+    };
+    hex.chars().all(|c| c.is_ascii_hexdigit()).then(|| format!("#{}", hex.to_uppercase()))
+}
+
+/// A radius as the form keeps it, from what was typed (a number of pixels, 0 or more).
+pub(crate) fn radius(typed: &str) -> Option<String> {
+    let v = typed.trim().trim_end_matches("px").trim().parse::<f64>().ok().filter(|v| v.is_finite() && (0.0..=1000.0).contains(v))?;
+    Some(v.to_string())
+}
+
+/// The spacing grid typed, when it is a number of pixels.
+fn grid_value(typed: &str) -> Option<f64> {
+    typed.trim().parse::<f64>().ok().filter(|g| g.is_finite() && *g > 0.0 && *g <= 1000.0)
+}
+
+/// The colour `#RRGGBB` names, for its swatch.
+fn swatch_colour(hex: &str) -> Option<egui::Color32> {
+    let h = hex.trim_start_matches('#');
+    let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
+    Some(egui::Color32::from_rgb(byte(0)?, byte(2)?, byte(4)?))
+}
+
+/// A section of the tab: a card with its heading and what it is for.
+fn design_card(ui: &mut Ui, t: &Tokens, heading: &str, about: &str, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::NONE.fill(t.panel).stroke(Stroke::new(1.0, t.border)).corner_radius(CornerRadius::same(10)).inner_margin(20).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let h = ui.label(RichText::new(heading).font(semibold(14.0)).color(t.text));
+        a11y::label(&h, heading);
+        ui.add_space(4.0);
+        widgets::label(ui, about, t.text_secondary);
+        ui.add_space(16.0);
+        add(ui);
+    });
+    ui.add_space(16.0);
+}
+
+/// A field's label, above it.
+fn field_label(ui: &mut Ui, t: &Tokens, text: &str) {
+    ui.label(RichText::new(text).font(semibold(12.0)).color(t.text));
+    ui.add_space(4.0);
+}
+
+/// A line under a field: its error in the danger colour, else what it is for.
+fn field_note(ui: &mut Ui, t: &Tokens, error: Option<&str>, help: &str) {
+    ui.add_space(4.0);
+    match error {
+        Some(e) => widgets::label(ui, e, t.danger),
+        None if !help.is_empty() => widgets::label(ui, help, t.text_secondary),
+        None => {}
+    }
+}
+
+/// A value in a list (a radius, a brand colour), with a swatch for a colour and, when `remove`
+/// names it, a button that removes it. True when that button was clicked.
+fn chip(ui: &mut Ui, t: &Tokens, text: &str, colour: Option<egui::Color32>, remove: Option<&str>) -> bool {
+    let mut gone = false;
+    egui::Frame::NONE
+        .fill(t.field)
+        .stroke(Stroke::new(1.0, t.border))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if let Some(c) = colour {
+                    let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                    ui.painter().rect_filled(r, CornerRadius::same(3), c);
+                    ui.painter().rect_stroke(r, CornerRadius::same(3), Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
+                }
+                let shown = ui.label(RichText::new(text).font(regular(12.0)).color(t.text));
+                a11y::label(&shown, text);
+                if let Some(name) = remove {
+                    let x = ui.add(egui::Button::new(RichText::new("×").font(regular(13.0)).color(t.text_secondary)).frame(false).small());
+                    a11y::named_button(&x, name);
+                    gone = x.on_hover_text(name).clicked();
+                }
+            });
+        });
+    gone
+}
+
+/// The chips of a list, wrapping; the index whose remove button was clicked.
+fn chips(ui: &mut Ui, t: &Tokens, items: &[String], colours: bool, editable: bool, empty: &str) -> Option<usize> {
+    if items.is_empty() {
+        widgets::label(ui, empty, t.text_secondary);
+        return None;
+    }
+    let mut removed = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for (i, item) in items.iter().enumerate() {
+            let shown = if colours { item.clone() } else { trf("{n} px", &[("n", item)]) };
+            let colour = if colours { swatch_colour(item) } else { None };
+            let name = trf("Remove {value}", &[("value", &shown)]);
+            if chip(ui, t, &shown, colour, editable.then_some(name.as_str())) {
+                removed = Some(i);
+            }
+        }
+    });
+    removed
+}
+
+/// A field and its Add button that put a value in a list. Enter in the field adds the value and
+/// does nothing else. Returns the value kept, or sets `error` to why it can't be.
+struct AddRow<'a> {
+    id: &'a str,
+    label: &'a str,
+    hint: &'a str,
+    parse: fn(&str) -> Option<String>,
+    problem: &'static str,
+}
+
+fn add_row(ui: &mut Ui, row: AddRow<'_>, typed: &mut String, error: &mut Option<String>) -> Option<String> {
+    let mut out = None;
+    ui.horizontal(|ui| {
+        let resp = widgets::text_input(ui, Id::unique(row.id), typed, 160.0, row.hint);
+        a11y::text(&resp, row.label, typed);
+        if resp.changed() {
+            *error = None;
+        }
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let add = widgets::button(ui, tr("Add"), false, !typed.trim().is_empty());
+        a11y::named_button(&add, row.label);
+        if (add.clicked() || enter) && !typed.trim().is_empty() {
+            match (row.parse)(typed) {
+                Some(v) => {
+                    out = Some(v);
+                    typed.clear();
+                    *error = None;
+                }
+                None => *error = Some(tr(row.problem).to_string()),
+            }
+            if enter {
+                resp.request_focus();
+            }
+        }
+    });
+    out
+}
+
+/// The Design system tab: what the organization's files follow (its component library, its
+/// documentation and guidelines, and its review rules), in three cards. Owners and admins change
+/// it and save the changes at the bottom; everyone else reads it.
+fn design_tab(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, waiting: bool, acts: &mut Vec<Act>) {
     if page.design_for.as_deref() != Some(org) {
         page.design_for = Some(org.to_string());
         page.design = None;
+        page.library_window = None;
         acts.push(Act::Design("org.designSystem", json!({"org": org})));
     }
     let Some(design) = page.design.clone() else {
         widgets::label(ui, tr("Asking the server…"), t.text_secondary);
         return;
     };
+    let width = DESIGN_W.min(ui.available_width());
+    ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+        ui.set_width(width);
+        design_column(ui, t, page, &design, org, waiting, acts);
+    });
+}
+
+/// The Design system tab's column, at most [`DESIGN_W`] wide.
+fn design_column(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, design: &Value, org: &str, waiting: bool, acts: &mut Vec<Act>) {
     let editable = design["editable"].as_bool().unwrap_or(false);
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+
+    // What it is, and the open file it can be applied to now.
     widgets::label(
         ui,
-        tr("Files opened from the organization's projects turn this library on, and take these review rules when they have none of their own."),
+        tr(
+            "What this organization's files follow: its component library, its documentation and its review rules. Kligma's agent and agents connected over MCP always follow it in the organization's files.",
+        ),
         t.text_secondary,
     );
-    ui.add_space(16.0);
-
-    // The official library.
-    ui.label(RichText::new(tr("Official library")).font(semibold(12.0)).color(t.text));
-    ui.add_space(6.0);
-    let choices: Vec<(String, String)> = design["choices"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|c| (c["file"].as_str().unwrap_or_default().to_string(), c["name"].as_str().unwrap_or_default().to_string()))
-        .collect();
-    let current_name = design["library"]["name"].as_str().unwrap_or_default().to_string();
-    let shown = match &page.design_form.library {
-        None => tr("None").to_string(),
-        Some(f) => choices.iter().find(|(id, _)| id == f).map_or_else(|| current_name.clone(), |(_, n)| n.clone()),
-    };
-    if editable {
-        ui.horizontal(|ui| {
-            let resp = widgets::dropdown(ui, &shown, 240.0, None);
-            a11y::combo(&resp, tr("Official library"), &shown, a11y::menu_open(&resp));
-            crate::right::menu_popup(&resp).show(|ui| {
-                if crate::right::menu_item(ui, tr("None"), "") {
-                    page.design_form.library = None;
-                    ui.close();
-                }
-                for (id, name) in &choices {
-                    if crate::right::menu_item(ui, name, "") {
-                        page.design_form.library = Some(id.clone());
-                        ui.close();
-                    }
-                }
-            });
-        });
-        if choices.is_empty() {
-            ui.add_space(4.0);
-            widgets::label(
-                ui,
-                tr("Publish a file's library to the server and move the file into one of the projects to offer it here."),
-                t.text_secondary,
-            );
+    if !editable {
+        ui.add_space(4.0);
+        widgets::label(ui, tr("Only the organization's owners and admins change it."), t.text_secondary);
+    }
+    if let Some((_, name)) = page.open_file.clone().filter(|(o, _)| o == org) {
+        ui.add_space(10.0);
+        let label = trf("Apply to “{name}”", &[("name", &name)]);
+        let resp = widgets::button(ui, &label, false, !waiting)
+            .on_hover_text(tr("Turns on the organization's library and, when the file has none of its own, its review rules."));
+        if resp.clicked() {
+            acts.push(Act::Design("org.applyDesignSystem", json!({"org": org})));
         }
-        ui.add_space(8.0);
-        design_upload(ui, t, page, projects, org, waiting, acts);
-    } else {
-        widgets::label(ui, &shown, t.text);
     }
     ui.add_space(20.0);
 
-    // Where it is documented, and what the rules can't say.
-    ui.label(RichText::new(tr("Documentation and guidelines")).font(semibold(12.0)).color(t.text));
-    ui.add_space(6.0);
+    design_library(ui, t, page, design, org, waiting, acts);
+    design_docs(ui, t, page, editable);
+    design_rules(ui, t, page, editable);
     if editable {
-        let fields: [(&str, &str, &str, &mut String); 2] = [
-            ("org_design_docs_url", tr_noop("Documentation (https:// address)"), "https://…", &mut page.design_form.docs_url),
-            ("org_design_docs_label", tr_noop("Its name"), "", &mut page.design_form.docs_label),
-        ];
-        for (id, label, hint, text) in fields {
-            ui.horizontal(|ui| {
-                ui.add_sized([240.0, 24.0], egui::Label::new(RichText::new(tr(label)).font(regular(12.0)).color(t.text_secondary)));
-                let resp = widgets::text_input(ui, Id::unique(id), text, 280.0, hint);
-                a11y::text(&resp, tr(label), text);
+        design_save(ui, t, page, design, org, waiting, acts);
+    }
+}
+
+/// The Component library card: the official library and what to do with it.
+fn design_library(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, design: &Value, org: &str, waiting: bool, acts: &mut Vec<Act>) {
+    let editable = design["editable"].as_bool().unwrap_or(false);
+    let about = tr("The components, styles and variables the organization's files use. Files opened from its projects turn it on.");
+    design_card(ui, t, tr("Component library"), about, |ui| {
+        let choices = design["choices"].as_array().cloned().unwrap_or_default();
+        let Some(file) = page.design_form.library.clone() else {
+            if editable {
+                widgets::label(
+                    ui,
+                    tr(
+                        "No official library yet. Choose a file of the organization that publishes components, styles and variables, or upload a Kligma file.",
+                    ),
+                    t.text,
+                );
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, tr("Choose an organization file…"), true, !waiting).clicked() {
+                        page.library_window = Some(LibraryWindow::default());
+                    }
+                    if widgets::button(ui, tr("Upload a Kligma file…"), false, !waiting).clicked() {
+                        page.library_window = Some(LibraryWindow { upload: true, project: None });
+                    }
+                });
+            } else {
+                widgets::label(ui, tr("No official library yet."), t.text_secondary);
+            }
+            return;
+        };
+        let chosen = choices.iter().find(|c| c["file"] == json!(file));
+        let name = chosen
+            .and_then(|c| c["name"].as_str())
+            .or_else(|| (design["library"]["file"] == json!(file)).then(|| design["library"]["name"].as_str()).flatten())
+            .map_or_else(|| tr("A file of the organization").to_string(), str::to_string);
+        let sub = match chosen.and_then(|c| c["version"].as_u64()) {
+            Some(v) => trf("Official library · version {v}", &[("v", &v.to_string())]),
+            None => tr("Official library").to_string(),
+        };
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 280.0).max(160.0));
+                let n = ui.label(RichText::new(&name).font(semibold(13.0)).color(t.text));
+                a11y::label(&n, &trf("Official library: {name}", &[("name", &name)]));
+                ui.add_space(2.0);
+                widgets::label(ui, &sub, t.text_secondary);
             });
-            ui.add_space(6.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if editable {
+                    let remove = widgets::button(ui, tr("Remove"), false, !waiting)
+                        .on_hover_text(tr("No official library. It is kept when you save the changes."));
+                    if remove.clicked() {
+                        page.design_form.library = None;
+                    }
+                    if widgets::button(ui, tr("Change…"), false, !waiting).clicked() {
+                        page.library_window = Some(LibraryWindow::default());
+                    }
+                }
+                if widgets::button(ui, tr("Open"), false, !waiting).clicked() {
+                    acts.push(Act::Project("project.open", json!({"file": file, "org": org})));
+                }
+            });
+        });
+    });
+}
+
+/// The Documentation and guidelines card.
+fn design_docs(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, editable: bool) {
+    let about = tr("Where people read about the design system, and what agents should keep in mind that the rules can't check.");
+    design_card(ui, t, tr("Documentation and guidelines"), about, |ui| {
+        let f = &mut page.design_form;
+        if !editable {
+            let url = f.docs_url.clone();
+            if url.is_empty() {
+                widgets::label(ui, tr("No documentation linked."), t.text_secondary);
+            } else {
+                let label = if f.docs_label.is_empty() { url.clone() } else { f.docs_label.clone() };
+                let link = ui.hyperlink_to(label.clone(), url);
+                a11y::link(&link, &label);
+            }
+            ui.add_space(12.0);
+            field_label(ui, t, tr("Guidelines for agents"));
+            let empty = f.guidelines.trim().is_empty();
+            let text = if empty { tr("No guidelines yet.").to_string() } else { f.guidelines.clone() };
+            widgets::label(ui, &text, if empty { t.text_secondary } else { t.text });
+            return;
         }
-        ui.label(
-            RichText::new(tr("Guidelines agents follow (Markdown): tone, layout principles, what the rules can't say"))
-                .font(regular(12.0))
-                .color(t.text_secondary),
-        );
-        ui.add_space(4.0);
+        let width = (ui.available_width() - 80.0).max(200.0);
+        field_label(ui, t, tr("Documentation link"));
+        ui.horizontal(|ui| {
+            let resp = widgets::text_input(ui, Id::unique("org_design_docs_url"), &mut f.docs_url, width, "https://…");
+            a11y::text(&resp, tr("Documentation link"), &f.docs_url);
+            if docs_url_problem(&f.docs_url).is_none() && !f.docs_url.trim().is_empty() {
+                let open = ui.hyperlink_to(tr("Open"), f.docs_url.trim());
+                a11y::link(&open, tr("Open the documentation"));
+            }
+        });
+        field_note(ui, t, docs_url_problem(&f.docs_url).map(tr), tr("A web page or document anyone in the organization can open."));
+        ui.add_space(12.0);
+        field_label(ui, t, tr("Link name (optional)"));
+        let resp = widgets::text_input(ui, Id::unique("org_design_docs_label"), &mut f.docs_label, width, tr("Brand guide…"));
+        a11y::text(&resp, tr("Link name (optional)"), &f.docs_label);
+        field_note(ui, t, None, tr("Shown instead of the address."));
+        ui.add_space(12.0);
+        field_label(ui, t, tr("Guidelines for agents"));
         let resp = ui.add(
-            egui::TextEdit::multiline(&mut page.design_form.guidelines)
+            egui::TextEdit::multiline(&mut f.guidelines)
                 .id(Id::unique("org_design_guidelines"))
+                .hint_text(tr("Friendly, plain language. Generous white space: 24 px between sections. One primary button per screen…"))
                 .desired_rows(5)
                 .desired_width(f32::INFINITY)
                 .char_limit(figcraft_engine::org_design::MAX_ORG_GUIDELINES),
         );
-        a11y::text(&resp, tr("Guidelines"), &page.design_form.guidelines);
-    } else {
-        let url = page.design_form.docs_url.clone();
-        if url.is_empty() {
-            widgets::label(ui, tr("No documentation linked."), t.text_secondary);
-        } else {
-            let label = if page.design_form.docs_label.is_empty() { url.clone() } else { page.design_form.docs_label.clone() };
-            ui.hyperlink_to(label, url);
-        }
-        if !page.design_form.guidelines.is_empty() {
-            ui.add_space(4.0);
-            widgets::label(ui, &page.design_form.guidelines, t.text);
-        }
-    }
-    ui.add_space(20.0);
+        a11y::text(&resp, tr("Guidelines for agents"), &f.guidelines);
+        field_note(ui, t, None, tr("Markdown. Tone, layout principles, what to avoid: agents read it before they design or build."));
+    });
+}
 
-    // The review rules.
-    ui.label(RichText::new(tr("Review rules")).font(semibold(12.0)).color(t.text));
-    ui.add_space(6.0);
-    let preset_label =
-        PRESETS.iter().find(|(id, _)| *id == page.design_form.preset).map_or_else(|| page.design_form.preset.clone(), |(_, l)| tr(l).to_string());
-    if editable {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Strictness")).font(regular(12.0)).color(t.text_secondary));
-            let resp = widgets::dropdown(ui, &preset_label, 160.0, None);
-            a11y::combo(&resp, tr("Strictness"), &preset_label, a11y::menu_open(&resp));
-            crate::right::menu_popup(&resp).show(|ui| {
-                for (id, label) in PRESETS {
-                    if crate::right::menu_item(ui, tr(label), "") {
-                        page.design_form.preset = id.to_string();
-                        ui.close();
-                    }
+/// The Review rules card: how strict the review is, the spacing grid, the corner radii and the
+/// brand colours.
+fn design_rules(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, editable: bool) {
+    let about = tr("What the design review checks in the organization's files, and what agents are warned about while they work.");
+    design_card(ui, t, tr("Review rules"), about, |ui| {
+        let at = PRESETS.iter().position(|(id, ..)| *id == page.design_form.preset).unwrap_or(0);
+        field_label(ui, t, tr("Review level"));
+        if editable {
+            let labels: Vec<&str> = PRESETS.iter().map(|(_, l, _)| tr(l)).collect();
+            ui.allocate_ui(vec2(ui.available_width().min(420.0), 28.0), |ui| {
+                if let Some(i) = widgets::segmented_text(ui, &labels, at) {
+                    page.design_form.preset = PRESETS[i].0.to_string();
                 }
             });
-        });
-        ui.add_space(8.0);
-        let fields: [(&str, &str, &mut String); 3] = [
-            ("org_design_grid", tr_noop("Spacing grid (px)"), &mut page.design_form.grid),
-            ("org_design_radii", tr_noop("Corner radii (px, comma-separated)"), &mut page.design_form.radii),
-            ("org_design_brand", tr_noop("Brand colours (#RRGGBB, comma-separated)"), &mut page.design_form.brand),
-        ];
-        for (id, label, text) in fields {
-            ui.horizontal(|ui| {
-                ui.add_sized([240.0, 24.0], egui::Label::new(RichText::new(tr(label)).font(regular(12.0)).color(t.text_secondary)));
-                let resp = widgets::text_input(ui, Id::unique(id), text, 280.0, "");
-                a11y::text(&resp, tr(label), text);
-            });
-            ui.add_space(6.0);
+        } else {
+            widgets::label(ui, tr(PRESETS[at].1), t.text);
         }
-    } else {
-        let summary = trf(
-            "{preset} · grid {grid} px · radii {radii} · brand {brand}",
-            &[
-                ("preset", &preset_label),
-                ("grid", &page.design_form.grid),
-                ("radii", &if page.design_form.radii.is_empty() { "—".to_string() } else { page.design_form.radii.clone() }),
-                ("brand", &if page.design_form.brand.is_empty() { "—".to_string() } else { page.design_form.brand.clone() }),
-            ],
-        );
-        widgets::label(ui, &summary, t.text);
-        ui.add_space(6.0);
-        widgets::label(ui, tr("Only the organization's owners and admins change it."), t.text_secondary);
-    }
-    ui.add_space(16.0);
-    ui.horizontal(|ui| {
+        field_note(ui, t, None, tr(PRESETS[at].2));
+        ui.add_space(16.0);
+
+        field_label(ui, t, tr("Spacing grid"));
+        let grid_bad = !page.design_form.grid.trim().is_empty() && grid_value(&page.design_form.grid).is_none();
         if editable {
-            let review = page.design_form.review(&design);
-            let changed = page.design_form != DesignForm::from(&design);
-            if widgets::button(ui, tr("Save"), true, changed && review.is_ok() && !waiting).clicked()
-                && let Ok(review) = &review
-            {
-                let f = &page.design_form;
-                acts.push(Act::Design(
-                    "org.setDesignSystem",
-                    json!({"org": org, "library": f.library, "review": review, "docsUrl": f.docs_url, "docsLabel": f.docs_label, "guidelines": f.guidelines}),
-                ));
-            }
-            if let Err(why) = review {
-                widgets::label(ui, &why, t.danger);
-            }
+            ui.horizontal(|ui| {
+                let resp = widgets::text_input(ui, Id::unique("org_design_grid"), &mut page.design_form.grid, 80.0, "8");
+                a11y::text(&resp, tr("Spacing grid"), &page.design_form.grid);
+                widgets::label(ui, "px", t.text_secondary);
+            });
+        } else {
+            let shown = if page.design_form.grid.is_empty() { "—".to_string() } else { trf("{n} px", &[("n", &page.design_form.grid)]) };
+            widgets::label(ui, &shown, t.text);
         }
-        if widgets::button(ui, tr("Apply to the open file"), false, !waiting).clicked() {
-            acts.push(Act::Design("org.applyDesignSystem", json!({"org": org})));
+        field_note(
+            ui,
+            t,
+            grid_bad.then(|| tr("A number of pixels, like 4 or 8.")),
+            tr("Gaps and padding should be multiples of it. Empty: any spacing."),
+        );
+        ui.add_space(16.0);
+
+        field_label(ui, t, tr("Corner radii"));
+        if let Some(i) = chips(ui, t, &page.design_form.radii, false, editable, tr("Any radius.")) {
+            page.design_form.radii.remove(i);
+        }
+        if editable {
+            ui.add_space(8.0);
+            let row = AddRow {
+                id: "org_design_radius",
+                label: tr("Add a corner radius"),
+                hint: "8",
+                parse: radius,
+                problem: tr_noop("A number of pixels, like 8."),
+            };
+            let mut error = page.radius_error.take();
+            if let Some(v) = add_row(ui, row, &mut page.new_radius, &mut error)
+                && !page.design_form.radii.contains(&v)
+            {
+                page.design_form.radii.push(v);
+                page.design_form.radii.sort_by(|a, b| a.parse::<f64>().unwrap_or(0.0).total_cmp(&b.parse::<f64>().unwrap_or(0.0)));
+            }
+            page.radius_error = error;
+        }
+        field_note(ui, t, page.radius_error.as_deref(), tr("The radii corners may use, in pixels."));
+        ui.add_space(16.0);
+
+        field_label(ui, t, tr("Brand colours"));
+        if let Some(i) = chips(ui, t, &page.design_form.brand, true, editable, tr("No brand colours yet.")) {
+            page.design_form.brand.remove(i);
+        }
+        if editable {
+            ui.add_space(8.0);
+            let row = AddRow {
+                id: "org_design_brand",
+                label: tr("Add a brand colour"),
+                hint: "#3366FF",
+                parse: brand_colour,
+                problem: tr_noop("A colour like #3366FF."),
+            };
+            let mut error = page.brand_error.take();
+            if let Some(v) = add_row(ui, row, &mut page.new_brand, &mut error)
+                && !page.design_form.brand.contains(&v)
+            {
+                page.design_form.brand.push(v);
+            }
+            page.brand_error = error;
+        }
+        field_note(ui, t, page.brand_error.as_deref(), tr("Agents are warned when they use a colour that isn't one of these (greys aside)."));
+    });
+}
+
+/// Saving and discarding the tab's changes.
+fn design_save(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, design: &Value, org: &str, waiting: bool, acts: &mut Vec<Act>) {
+    let saved = DesignForm::from(design);
+    let changed = page.design_form != saved;
+    let review = page.design_form.review(design);
+    let bad = review.is_err() || docs_url_problem(&page.design_form.docs_url).is_some();
+    ui.horizontal(|ui| {
+        let can_save = changed && !bad && !waiting;
+        let save = widgets::button(ui, tr("Save changes"), true, can_save);
+        if !can_save {
+            a11y::disabled(&save);
+        }
+        let save = if !changed {
+            save.on_disabled_hover_text(tr("Nothing to save: no changes yet."))
+        } else if bad {
+            save.on_disabled_hover_text(tr("Fix the fields marked in red first."))
+        } else {
+            save
+        };
+        if save.clicked()
+            && let Ok(review) = &review
+        {
+            let f = &page.design_form;
+            acts.push(Act::Design(
+                "org.setDesignSystem",
+                json!({"org": org, "library": f.library, "review": review, "docsUrl": f.docs_url.trim(), "docsLabel": f.docs_label.trim(), "guidelines": f.guidelines}),
+            ));
+        }
+        let discard = widgets::button(ui, tr("Discard"), false, changed && !waiting);
+        if !(changed && !waiting) {
+            a11y::disabled(&discard);
+        }
+        if discard.clicked() {
+            page.design_form = saved.clone();
+            page.radius_error = None;
+            page.brand_error = None;
+        }
+        if changed {
+            let note = ui.label(RichText::new(tr("Unsaved changes")).font(regular(11.0)).color(t.warning));
+            a11y::status(&note, tr("Unsaved changes"), "");
         }
     });
 }
 
-/// Upload a Kligma file as the design system: the project it goes into, then the file.
-fn design_upload(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, projects: &[Value], org: &str, waiting: bool, acts: &mut Vec<Act>) {
-    let named: Vec<(String, String)> =
-        projects.iter().filter_map(|p| Some((p["project"].as_str()?.to_string(), p["name"].as_str().unwrap_or_default().to_string()))).collect();
-    if named.is_empty() {
-        widgets::label(ui, tr("Make a project first to upload a Kligma file as the design system."), t.text_secondary);
-        return;
+/// The Library window: choose one of the organization's files with a library (the form takes it,
+/// saved with the rest), or upload a Kligma file into one of its projects (the official library on
+/// the server at once). True when it should close.
+fn library_window(ui: &mut Ui, t: &Tokens, window: &mut LibraryWindow, form: &mut DesignForm, at: &LibraryAt<'_>, acts: &mut Vec<Act>) -> bool {
+    let LibraryAt { design, projects, org, waiting } = *at;
+    let mut close = false;
+    let modes = [tr("Choose an organization file"), tr("Upload a Kligma file")];
+    if let Some(i) = widgets::segmented_text(ui, &modes, usize::from(window.upload)) {
+        window.upload = i == 1;
     }
-    if page.design_project.as_ref().is_none_or(|p| !named.iter().any(|(id, _)| id == p)) {
-        page.design_project = named.first().map(|(id, _)| id.clone());
-    }
-    let project = page.design_project.clone().unwrap_or_default();
-    let shown = named.iter().find(|(id, _)| *id == project).map(|(_, n)| n.clone()).unwrap_or_default();
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(tr("Or upload a Kligma file into")).font(regular(12.0)).color(t.text_secondary));
-        let resp = widgets::dropdown(ui, &shown, 180.0, None);
-        a11y::combo(&resp, tr("Project for the design system file"), &shown, a11y::menu_open(&resp));
-        crate::right::menu_popup(&resp).show(|ui| {
-            for (id, name) in &named {
-                if crate::right::menu_item(ui, name, "") {
-                    page.design_project = Some(id.clone());
-                    ui.close();
+    ui.add_space(14.0);
+    if !window.upload {
+        let choices = design["choices"].as_array().cloned().unwrap_or_default();
+        if choices.is_empty() {
+            widgets::label(
+                ui,
+                tr(
+                    "No file of the organization publishes a library yet. Publish a file's library and move the file into one of the projects, or upload a Kligma file.",
+                ),
+                t.text_secondary,
+            );
+        } else {
+            widgets::label(ui, tr("Files in the organization's projects that publish components, styles or variables:"), t.text_secondary);
+            ui.add_space(8.0);
+            for c in &choices {
+                let file = c["file"].as_str().unwrap_or_default().to_string();
+                let name = c["name"].as_str().unwrap_or_default().to_string();
+                let on = form.library.as_deref() == Some(file.as_str());
+                let label = match c["version"].as_u64() {
+                    Some(v) => trf("{name} · version {v}", &[("name", &name), ("v", &v.to_string())]),
+                    None => name.clone(),
+                };
+                let resp =
+                    ui.add_sized([ui.available_width(), 32.0], egui::Button::selectable(on, RichText::new(&label).font(regular(12.0)).color(t.text)));
+                a11y::radio(&resp, &label, on);
+                if resp.clicked() {
+                    form.library = Some(file);
+                    close = true;
                 }
+                ui.add_space(4.0);
             }
-        });
-        if widgets::button(ui, tr("Upload Kligma file…"), false, !waiting).clicked() {
-            acts.push(Act::UploadDesign(org.to_string(), project.clone()));
+            ui.add_space(4.0);
+            widgets::label(ui, tr("The choice is kept when you save the design system."), t.text_secondary);
         }
-    });
-    ui.add_space(4.0);
-    widgets::label(ui, tr("Its components, styles and variables are published as its library, and it becomes the official one."), t.text_secondary);
+    } else {
+        let named: Vec<(String, String)> =
+            projects.iter().filter_map(|p| Some((p["project"].as_str()?.to_string(), p["name"].as_str().unwrap_or_default().to_string()))).collect();
+        if named.is_empty() {
+            widgets::label(ui, tr("Make a project first: the uploaded file goes into one."), t.text_secondary);
+        } else {
+            if window.project.as_ref().is_none_or(|p| !named.iter().any(|(id, _)| id == p)) {
+                window.project = named.first().map(|(id, _)| id.clone());
+            }
+            let project = window.project.clone().unwrap_or_default();
+            let shown = named.iter().find(|(id, _)| *id == project).map(|(_, n)| n.clone()).unwrap_or_default();
+            field_label(ui, t, tr("Project it goes into"));
+            let resp = widgets::dropdown(ui, &shown, 260.0, None);
+            a11y::combo(&resp, tr("Project it goes into"), &shown, a11y::menu_open(&resp));
+            crate::right::menu_popup(&resp).show(|ui| {
+                for (id, name) in &named {
+                    if crate::right::menu_item(ui, name, "") {
+                        window.project = Some(id.clone());
+                        ui.close();
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            widgets::label(
+                ui,
+                tr(
+                    "Its components, styles and variables are published as the library, and it becomes the official one right away. A file without any stays in the project and isn't official.",
+                ),
+                t.text_secondary,
+            );
+            ui.add_space(14.0);
+            if widgets::button(ui, tr("Choose file and upload…"), true, !waiting).clicked() {
+                acts.push(Act::UploadDesign(org.to_string(), project));
+                close = true;
+            }
+        }
+    }
+    ui.add_space(14.0);
+    if widgets::button(ui, tr("Cancel"), false, true).clicked() {
+        close = true;
+    }
+    close
 }
 
 #[allow(clippy::too_many_arguments)]

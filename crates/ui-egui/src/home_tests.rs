@@ -1257,49 +1257,85 @@ fn deleting_an_organization_waits_for_its_name() {
     assert!(!off(&mut u), "the name: on");
 }
 
-/// The Design system tab: the official library and the strictness are named combo boxes, and
-/// radii that aren't numbers say why the form can't be saved instead of sending it.
+/// The Design system tab: the official library is a card with its actions, radii and brand
+/// colours are named chips, a bad documentation address says why and keeps Save changes off, and
+/// a change shows as unsaved.
 #[test]
-fn the_design_system_tab_names_its_choices_and_refuses_bad_radii() {
+fn the_design_system_tab_shows_its_parts_and_checks_what_is_typed() {
     let mut u = first_run();
-    let server = "ws://127.0.0.1:9/".to_string();
-    u.app.session.prefs.publish_server = server.clone();
-    u.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
-        server: server.clone(),
-        email: "ada@example.com".into(),
-        name: "Ada".into(),
-        ..Default::default()
-    });
-    let org = json!({"org": "o1", "name": "Studio", "role": "owner", "server": server, "people": [
+    let org = json!({"org": "o1", "name": "Studio", "role": "owner", "people": [
         {"email": "ada@example.com", "name": "Ada", "role": "owner", "added": 1},
     ]});
-    u.app.ui.orgs = Some(crate::dialogs::OrgsUi {
-        server: server.clone(),
-        account: "ada@example.com".into(),
-        orgs: Some(vec![org.clone()]),
-        selected: Some("o1".into()),
-        detail: Some(org),
-        groups: Some(vec![]),
-        projects: Some(vec![]),
-        ..Default::default()
-    });
-    u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", true);
-    u.app.ui.home_view.section = Section::Organization;
+    in_org(&mut u, org, json!({"create": false}));
     let design = json!({"org": "o1", "editable": true, "library": {"file": "f1", "name": "Kit"},
-        "choices": [{"file": "f1", "name": "Kit"}], "review": {"preset": "strict", "grid": 8, "radii": [8, 16], "brand": [], "disabled": []}});
+        "choices": [{"file": "f1", "name": "Kit", "version": 3}], "docs": null, "guidelines": "",
+        "review": {"preset": "strict", "grid": 8, "radii": [8, 16], "brand": ["#3366ff"], "disabled": []}});
     let page = &mut u.app.ui.home_view.org_page;
     page.tab = crate::home::org_admin::OrgTab::DesignSystem;
     page.prime_design("o1", design);
     u.ctx.enable_accesskit();
     let s = settle(&mut u);
-    assert!(has_text(&s, "Kit") && has_text(&s, "Strict"));
-    let nodes: Vec<_> = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
-    for label in ["Official library", "Strictness"] {
-        assert!(nodes.iter().any(|n| n.role() == Role::ComboBox && n.label().is_some_and(|l| l.starts_with(label))), "{label}");
+    assert!(has_text(&s, "Kit") && has_text(&s, "Official library · version 3"));
+    let found = nodes(&mut u);
+    let named = |label: &str| found.iter().find(|n| n.label().is_some_and(|l| l.starts_with(label))).cloned();
+    for label in ["8 px", "#3366FF", "Change…", "Open", "Remove 8 px", "Remove #3366FF", "Add a corner radius", "Add a brand colour"] {
+        assert!(named(label).is_some(), "{label}");
     }
-    u.app.ui.home_view.org_page.design_form.radii = "8, big".into();
+    assert!(named("Save changes").is_some_and(|n| n.is_disabled()), "nothing changed: Save changes is off");
+
+    u.app.ui.home_view.org_page.design_form.docs_url = "design.example.com".into();
     let s = settle(&mut u);
-    assert!(has_text(&s, "Corner radii are numbers of pixels, separated by commas."));
+    assert!(has_text(&s, "Use a full https:// address, like https://design.example.com."));
+    let found = nodes(&mut u);
+    assert!(found.iter().any(|n| n.label() == Some("Unsaved changes")), "the change shows as unsaved");
+    assert!(found.iter().any(|n| n.label() == Some("Save changes") && n.is_disabled()), "a bad address keeps it off");
+
+    u.app.ui.home_view.org_page.design_form.docs_url = "https://design.example.com".into();
+    settle(&mut u);
+    let found = nodes(&mut u);
+    assert!(found.iter().any(|n| n.label() == Some("Save changes") && !n.is_disabled()), "a good change can be saved");
+
+    // The library window lists the files that publish a library, each a choice.
+    u.app.ui.home_view.org_page.library_window = Some(crate::home::org_admin::LibraryWindow::default());
+    settle(&mut u);
+    let found = nodes(&mut u);
+    assert!(found.iter().any(|n| n.role() == Role::RadioButton && n.label().is_some_and(|l| l.starts_with("Kit · version 3"))));
+}
+
+/// A member reads the design system: no fields and no buttons that change it, and a note saying who
+/// does.
+#[test]
+fn a_member_reads_the_design_system() {
+    let mut u = first_run();
+    let org = json!({"org": "o1", "name": "Studio", "role": "member", "people": [
+        {"email": "ada@example.com", "name": "Ada", "role": "member", "added": 1},
+    ]});
+    in_org(&mut u, org, json!({"create": false}));
+    let design = json!({"org": "o1", "editable": false, "library": null, "choices": [],
+        "docs": {"url": "https://design.example.com", "label": "Brand guide"}, "guidelines": "Plain words.",
+        "review": {"preset": "recommended", "radii": [], "brand": [], "disabled": []}});
+    let page = &mut u.app.ui.home_view.org_page;
+    page.tab = crate::home::org_admin::OrgTab::DesignSystem;
+    page.prime_design("o1", design);
+    u.ctx.enable_accesskit();
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Only the organization's owners and admins change it.") && has_text(&s, "Brand guide") && has_text(&s, "Plain words."));
+    let found = nodes(&mut u);
+    for label in ["Save changes", "Choose an organization file…", "Upload a Kligma file…", "Add a corner radius", "Documentation link"] {
+        assert!(!found.iter().any(|n| n.label().is_some_and(|l| l.starts_with(label))), "a member gets no {label}");
+    }
+}
+
+/// What the design system's fields take: brand colours in any hex form become #RRGGBB, and only
+/// https addresses are kept as its documentation.
+#[test]
+fn design_system_fields_take_colours_and_https_addresses() {
+    use crate::home::org_admin::{brand_colour, docs_url_problem};
+    assert_eq!(brand_colour("3366ff").as_deref(), Some("#3366FF"));
+    assert_eq!(brand_colour("#abc").as_deref(), Some("#AABBCC"));
+    assert!(brand_colour("blue").is_none() && brand_colour("#12345").is_none());
+    assert!(docs_url_problem("").is_none() && docs_url_problem("https://design.example.com/kit").is_none());
+    assert!(docs_url_problem("http://design.example.com").is_some() && docs_url_problem("https://localhost").is_some());
 }
 
 /// The Skills tab lists the organization's skills with a named button to read each one (and to
