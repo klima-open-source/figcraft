@@ -1,13 +1,20 @@
-# figcraft-server with Docker Compose; setup in docs/server.md ("With Docker Compose"). From this
-# directory, with a TLS reverse proxy on this machine in front of port 47900:
+# figcraft-server with Docker Compose, behind an EXTERNAL reverse proxy (e.g. Nginx Proxy Manager)
+# that terminates TLS and reaches this host over the private network / VPN.
 #
-#   echo FIGCRAFT_SERVER_PUBLIC_URL=wss://figcraft.example.com/ > .env
-#   docker compose up -d --build
-#   docker compose exec figcraft-server figcraft-server --config /etc/figcraft-server/server.toml key
+# Config lives in ./server.toml (mounted below), not in env vars. It must set at least:
+#   listen        = "0.0.0.0:47900"
+#   data          = "/data"
+#   public_url    = "wss://your-domain/"
+#   trusted_proxy = "<proxy network CIDR>"   # e.g. the VPN subnet the proxy connects from
+#   open_publish  = false                    # private server (publish needs the server key)
 #
-# .env holds the settings, one FIGCRAFT_SERVER_* variable a line (docs/server.md, "Configuration");
-# upgrades read it again.
-# The image's health check asks the server for /healthz.
+# Port 47900 is published on 0.0.0.0 so the proxy can reach it across the VPN. Note: ports Docker
+# publishes bypass the host firewall (ufw); if this host has a public interface, bind the publish
+# to the private/VPN IP instead, e.g.  "10.8.0.11:47900:47900".
+#
+# First run:   docker compose up -d --build
+# Publish key: docker compose exec figcraft-server \
+#                /usr/local/bin/figcraft-server --config /etc/figcraft-server/server.toml key
 services:
   figcraft-server:
     build:
@@ -15,19 +22,11 @@ services:
       dockerfile: packaging/server/Dockerfile
     image: figcraft-server
     restart: unless-stopped
-    env_file: .env
-    environment:
-      # Where the proxy's connections come from (the containers' address range), so the limits
-      # per address count the people behind it.
-      FIGCRAFT_SERVER_TRUSTED_PROXY: ${FIGCRAFT_SERVER_TRUSTED_PROXY:-172.16.0.0/12}
-    # Loopback only: ports Docker publishes bypass the firewall, so the proxy is the way in.
     ports:
-      - "127.0.0.1:47900:47900"
-      # The admin dashboard, when FIGCRAFT_SERVER_ADMIN_LISTEN=0.0.0.0:8090 (docs/server.md,
-      # "Admin dashboard"); nothing answers here otherwise.
-      - "127.0.0.1:8090:8090"
+      - "47900:47900"
     volumes:
       - figcraft-data:/data
+      - ./server.toml:/etc/figcraft-server/server.toml:ro
 
 volumes:
   figcraft-data:
