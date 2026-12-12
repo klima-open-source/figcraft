@@ -8,9 +8,23 @@
 #   trusted_proxy = "<proxy network CIDR>"   # e.g. the VPN subnet the proxy connects from
 #   open_publish  = false                    # private server (publish needs the server key)
 #
-# Port 47900 is published on 0.0.0.0 so the proxy can reach it across the VPN. Note: ports Docker
-# publishes bypass the host firewall (ufw); if this host has a public interface, bind the publish
-# to the private/VPN IP instead, e.g.  "10.8.0.11:47900:47900".
+# Accounts (REQUIRED for sign-in, organizations and user management; without them the server only
+# shares anonymously by link). Point it at your authentication-system:
+#   accounts_password_base   = "https://auth.your-domain"   # serves /auth/login/ and /auth/user/
+#   accounts_provision_key   = "<key>"                       # makes accounts for invited people
+#   accounts_provision_roles = "kligma"
+#
+# Admin dashboard (the web UI where superadmins create organizations and manage users), served
+# through the proxy at /admin/. Inside the container it MUST bind 0.0.0.0 (not 127.0.0.1), and its
+# port (47901 here) is published below so the proxy can reach it across the VPN:
+#   superadmins  = "you@example.com"
+#   admin_listen = "0.0.0.0:47901"
+#   admin_url    = "https://your-domain/admin/"
+# Then in Nginx Proxy Manager add a custom location  /admin/  ->  http://<this host's VPN IP>:47901
+#
+# Ports 47900 (and 47901 for the dashboard) are published on 0.0.0.0 so the proxy can reach them
+# across the VPN. Note: ports Docker publishes bypass the host firewall (ufw); if this host has a
+# public interface, bind the publish to the private/VPN IP instead, e.g. "10.8.0.11:47900:47900".
 #
 # First run:   docker compose up -d --build
 # Publish key: docker compose exec figcraft-server \
@@ -24,6 +38,7 @@ services:
     restart: unless-stopped
     ports:
       - "47900:47900"
+      - "47901:47901"   # admin dashboard (admin_listen = "0.0.0.0:47901"); remove if it is off
     volumes:
       - figcraft-data:/data
       - ./server.toml:/etc/figcraft-server/server.toml:ro
