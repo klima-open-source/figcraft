@@ -346,6 +346,17 @@ and --automation-write-root`). Add both roots: around FigCraft's agent folder fo
 ([Set up](#in-the-open-figcraft-window)), or with `--headless` for a session without a window
 whatever FigCraft's settings say, as above.
 
+### A web assistant (remote)
+
+A server with the [remote MCP server](server.md#remote-mcp-server-ai-assistants-on-the-web) on
+(`mcp_listen`, `mcp_url`) takes assistants by its address, with nothing installed: add a custom
+connector with the address (`https://kligma.example.com/mcp`), sign in on the page it opens with
+your Kligma account (email address and password), and the assistant designs in the server's files
+you can open, as you. It starts with `list_files` and `open_file {file}` (or `new_file`); the tools
+that work with files on a computer aren't offered there, and each change syncs live to everyone in
+the file. Clients that take a remote server by URL in a configuration file use the same address
+(Claude Code: `claude mcp add --transport http kligma https://kligma.example.com/mcp`).
+
 ## Conventions agents must know
 
 - Coordinates are **page units** (1 unit = 1 px at 100% zoom), x right, **y down**.

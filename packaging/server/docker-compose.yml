@@ -24,6 +24,11 @@ services:
     restart: unless-stopped
     ports:
       - "47900:47900"
+      # The admin dashboard (admin_listen = "0.0.0.0:8090") and the remote MCP server
+      # (mcp_listen = "0.0.0.0:8092"), when on: publish them on the private/VPN IP only, and have
+      # the proxy send /admin/* to the first, /mcp* and /.well-known/oauth-* to the second.
+      # - "10.8.0.11:8090:8090"
+      # - "10.8.0.11:8092:8092"
     volumes:
       - figcraft-data:/data
       - ./server.toml:/etc/figcraft-server/server.toml:ro

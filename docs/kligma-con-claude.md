@@ -48,6 +48,25 @@ Activa el interruptor **solo en Klima Hub**. Si también tienes ArtCraft Launche
 interruptor apagado: los dos escriben la misma lista de apps (`ArtCraft/mcp/apps.json`) y el último
 en escribirla gana.
 
+## Desde claude.ai, sin instalar nada (conector)
+
+Quien no tenga Kligma en su computador, o use Claude en la web o en el celular, puede conectar
+Claude al servidor de Kligma. Sirve también para personas de fuera de Unergy que tengan cuenta en
+Kligma.
+
+1. En claude.ai: **Configuración → Conectores → Agregar conector personalizado**.
+2. En **URL del servidor** pega `https://kligma.unergy.io/mcp` y dale **Continuar**.
+3. Se abre la página **Conectar Kligma**: inicia sesión con tu correo y la contraseña de Kligma (la
+   misma de la app). Si es tu primera vez, usa **Elige tu contraseña**.
+4. Listo: en un chat, pídele a Claude que trabaje en Kligma. Empieza listando tus archivos
+   (`list_files`) y abriendo uno (`open_file`); los cambios se ven en vivo en la app de quien tenga el
+   archivo abierto, con Claude como un colaborador más.
+
+Claude solo puede hacer en cada archivo lo que tú puedes hacer (si solo puedes verlo, no puede
+editarlo). Para quitarle el acceso, elimina el conector en claude.ai. En el servidor no hay ventana:
+Claude revisa su trabajo con capturas (`screenshot`) y no puede abrir ni guardar archivos de tu
+computador.
+
 ## Diseñar con Claude
 
 Con Kligma abierta, pídele a Claude Code lo que quieres diseñar; trabaja en vivo en la ventana y lo
