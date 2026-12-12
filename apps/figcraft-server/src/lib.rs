@@ -19,6 +19,7 @@ pub mod disk;
 pub mod mail;
 pub mod password;
 pub mod provision;
+pub mod remote_mcp;
 pub mod store;
 
 use std::net::{SocketAddr, TcpListener};
@@ -33,6 +34,7 @@ use crate::store::Store;
 pub struct Running {
     hosting: Hosting,
     dashboard: Option<SocketAddr>,
+    remote_mcp: Option<SocketAddr>,
 }
 
 impl Running {
@@ -44,6 +46,11 @@ impl Running {
     /// Where the admin dashboard listens, when it is on.
     pub fn dashboard_addr(&self) -> Option<SocketAddr> {
         self.dashboard
+    }
+
+    /// Where the remote MCP server listens, when it is on.
+    pub fn remote_mcp_addr(&self) -> Option<SocketAddr> {
+        self.remote_mcp
     }
 
     /// Open connections.
@@ -141,15 +148,15 @@ pub fn start_full(
     if addr.ip().is_loopback() && cfg.public_url.is_none() {
         log::info!("only this machine can connect: listen on 0.0.0.0:{} (or behind a reverse proxy) to share", addr.port());
     }
+    // The dashboard and the remote MCP server ask the hub as the person signed in, over this machine.
+    let hub = match addr.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_unspecified() => SocketAddr::from(([127, 0, 0, 1], addr.port())),
+        std::net::IpAddr::V6(ip) if ip.is_unspecified() => SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, addr.port())),
+        _ => addr,
+    };
     let dashboard = match cfg.dashboard()? {
         Some((listen, url)) => {
             let accounts = cfg.accounts()?;
-            // The dashboard asks the hub as the person signed in, over this machine.
-            let hub = match addr.ip() {
-                std::net::IpAddr::V4(ip) if ip.is_unspecified() => SocketAddr::from(([127, 0, 0, 1], addr.port())),
-                std::net::IpAddr::V6(ip) if ip.is_unspecified() => SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, addr.port())),
-                _ => addr,
-            };
             let settings = dashboard::Settings {
                 url: url.clone(),
                 issuer: accounts.as_ref().map(|a| a.issuer.clone()).unwrap_or_default(),
@@ -166,7 +173,27 @@ pub fn start_full(
         }
         None => None,
     };
-    Ok(Running { hosting, dashboard })
+    let remote_mcp = match cfg.remote_mcp()? {
+        Some((listen, url)) => {
+            let settings = remote_mcp::Settings {
+                url: url.clone(),
+                password: cfg.password()?.map(|p| p.base).unwrap_or_default(),
+                hub: remote_mcp::session::Hub {
+                    endpoint: figcraft_collab_net::Endpoint { host: hub.to_string(), path: "/".into(), secure: false, cert: None },
+                    limits: cfg.net(),
+                },
+                data: cfg.data.clone(),
+                max_sessions: cfg.mcp_max_sessions,
+                proxy: cfg.proxy()?,
+            };
+            let listener = TcpListener::bind(listen).map_err(|e| format!("the remote MCP server can't listen on {listen}: {e}"))?;
+            let at = remote_mcp::RemoteMcp::new(settings).serve(listener)?;
+            log::info!("remote mcp: listening on {at} for {url}");
+            Some(at)
+        }
+        None => None,
+    };
+    Ok(Running { hosting, dashboard, remote_mcp })
 }
 
 #[cfg(test)]
@@ -223,6 +250,8 @@ mod plugin_team_library_tests;
 mod projects_tests;
 #[cfg(test)]
 mod public_tests;
+#[cfg(test)]
+mod remote_mcp_tests;
 #[cfg(test)]
 mod server_tests;
 #[cfg(test)]

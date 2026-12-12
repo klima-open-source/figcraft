@@ -585,6 +585,72 @@ admin_url = "https://kligma.example.com/admin/"
 The same requests (`allOrgs`, `createOrgFor`, `setOrgOwner`) are on account connections for any
 other tool an administrator signs in with.
 
+### Remote MCP server (AI assistants on the web)
+
+An AI assistant that takes a remote MCP server by its address (a "custom connector" in a web
+assistant) can design in the server's files as the person who connects it, without Kligma on their
+computer. The server serves it on `mcp_listen` behind your reverse proxy, at `mcp_url`, which is
+what people paste in their assistant:
+
+```toml
+accounts_password_base = "https://auth.example.com"   # needed: people sign in with their password
+mcp_listen = "127.0.0.1:8092"                         # the proxy sends /mcp and /.well-known/oauth-* here
+mcp_url = "https://kligma.example.com/mcp"
+mcp_max_sessions = 16                                 # design sessions in memory at once
+```
+
+- **Signing in.** It speaks MCP over Streamable HTTP (revision 2025-06-18) with the MCP
+  authorization spec: a request without a valid token gets 401 with `WWW-Authenticate` naming the
+  protected resource metadata (`/.well-known/oauth-protected-resource/mcp`, RFC 9728), whose
+  authorization server is this server itself (`/.well-known/oauth-authorization-server` at the
+  host's root, RFC 8414): dynamic client registration, the authorization code flow with PKCE S256
+  only, rotating refresh tokens, revocation. Its sign-in page (Spanish) takes the person's email
+  address (or user name) and password, asks the sign-in service for a token (`POST /auth/login/`)
+  and checks with the hub who it is; the password is never kept, and after 5 failures in 15 minutes
+  from one address, or for one account, the page waits. The assistant gets tokens of the server's
+  own: an access token for an hour and a refresh token that is replaced each time it is used and
+  ends after 30 days unused. The server keeps the registered assistants and, per refresh token, its
+  SHA-256 with the sign-in service's tokens, in `mcp-oauth.json` in the data directory (owner-only);
+  it renews the service's access token with its refresh token, and when the service refuses, the
+  person signs in again. Redirect addresses must be `https://`, or `http://` to the assistant's own
+  machine.
+- **What the assistant does.** Each MCP session is a design session without a window on the server,
+  for that person: Kligma's MCP tools (`run_command`, `create_node`, `screenshot`,
+  `design_context`…), with `list_files` (their organizations, projects and files, theirs and those
+  shared with them), `open_file {file}` and `new_file {org, project, name}` in place of the tools
+  that work with files on a computer (`open_file` with a path, `save_file`, `export`,
+  `export_assets`, `compare_design`, `sync_mappings`, `agent_folders`, `inspect_ui`), which aren't
+  offered. A file opens with the person's personal link (`Admin::OpenFile`), so the hub gives what
+  they may do with it and nothing more (a file they may only view refuses edits), and every change
+  syncs live to whoever has it open, as a collaborator named after the assistant.
+- **What it can't reach.** A session reads and writes no file on the server (its automation roots
+  are empty) and reaches no server but this one's own hub, over this machine. One person keeps at
+  most 4 sessions (a fifth ends their oldest); past `mcp_max_sessions` the oldest idle one ends; a
+  session ends after 30 minutes without a message (the assistant starts another). Each session
+  takes memory and CPU on the server while it works: size `mcp_max_sessions` to the machine.
+- **Through the proxy.** Send `/mcp` (and everything under it) and `/.well-known/oauth-*` to
+  `mcp_listen`, the rest as before, for example with Caddy:
+
+  ```
+  kligma.example.com {
+  	handle /admin/* {
+  		reverse_proxy 127.0.0.1:8090
+  	}
+  	handle /mcp* {
+  		reverse_proxy 127.0.0.1:8092
+  	}
+  	handle /.well-known/oauth-* {
+  		reverse_proxy 127.0.0.1:8092
+  	}
+  	handle {
+  		reverse_proxy 127.0.0.1:47900
+  	}
+  }
+  ```
+
+  With a proxy on another machine, set `trusted_proxy` to its address so the sign-in limits count
+  the people behind it.
+
 ## Joining
 
 A [join code](#sharing-with-a-join-code) is the short way in. Share links look like the desktop
@@ -785,6 +851,9 @@ are errors):
 | `superadmins` | (none) | The server's administrators, comma-separated email addresses: they make organizations and choose their owners in the [admin dashboard](#admin-dashboard), and nobody else makes one |
 | `admin_listen` | (none) | Where the admin dashboard listens (`127.0.0.1:8090`, behind the reverse proxy); needs accounts and `superadmins` |
 | `admin_url` | (none) | The dashboard's public address (`https://kligma.example.com/admin/`); the provider sends people back to `<admin_url>callback` |
+| `mcp_listen` | (none) | Where the [remote MCP server](#remote-mcp-server-ai-assistants-on-the-web) listens (`127.0.0.1:8092`, behind the reverse proxy); needs `accounts_password_base` |
+| `mcp_url` | (none) | The remote MCP server's public address (`https://kligma.example.com/mcp`), what people give their assistant |
+| `mcp_max_sessions` | 16 | Most remote MCP sessions at once (each a design session in memory) |
 
 Each key can also come from the environment, as `FIGCRAFT_SERVER_` and the key in capitals
 (`public_url` is `FIGCRAFT_SERVER_PUBLIC_URL`, `max_file_mb` is `FIGCRAFT_SERVER_MAX_FILE_MB`):

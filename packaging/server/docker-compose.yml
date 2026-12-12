@@ -22,7 +22,14 @@
 #   admin_url    = "https://your-domain/admin/"
 # Then in Nginx Proxy Manager add a custom location  /admin/  ->  http://<this host's VPN IP>:47901
 #
-# Ports 47900 (and 47901 for the dashboard) are published on 0.0.0.0 so the proxy can reach them
+# Remote MCP server (AI assistants on the web design as the person who connects them; needs the
+# accounts above), served through the proxy at /mcp. Same rule: bind 0.0.0.0 inside the container.
+#   mcp_listen = "0.0.0.0:47902"
+#   mcp_url    = "https://your-domain/mcp"
+# Then in Nginx Proxy Manager add custom locations  /mcp  and  /.well-known/oauth-  ->
+# http://<this host's VPN IP>:47902
+#
+# Ports 47900 (and 47901 for the dashboard, 47902 for the MCP server) are published on 0.0.0.0 so the proxy can reach them
 # across the VPN. Note: ports Docker publishes bypass the host firewall (ufw); if this host has a
 # public interface, bind the publish to the private/VPN IP instead, e.g. "10.8.0.11:47900:47900".
 #
@@ -39,6 +46,7 @@ services:
     ports:
       - "47900:47900"
       - "47901:47901"   # admin dashboard (admin_listen = "0.0.0.0:47901"); remove if it is off
+      - "47902:47902"   # remote MCP server (mcp_listen = "0.0.0.0:47902"); remove if it is off
     volumes:
       - figcraft-data:/data
       - ./server.toml:/etc/figcraft-server/server.toml:ro

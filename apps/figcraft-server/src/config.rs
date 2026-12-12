@@ -137,6 +137,17 @@ pub struct Config {
     /// The dashboard's public address (`https://kligma.example.com/admin/`): the identity provider
     /// sends people back to `<admin_url>callback`.
     pub admin_url: String,
+    /// Where the remote MCP server listens (`127.0.0.1:8092`, behind the reverse proxy that serves
+    /// `mcp_url`): AI assistants on the web (a custom connector) design in the files people may
+    /// open, signed in as them. Empty (the default): none.
+    pub mcp_listen: String,
+    /// The remote MCP server's public address (`https://kligma.example.com/mcp`): what people paste
+    /// in their assistant. The proxy sends it, everything under it, and `/.well-known/oauth-*` to
+    /// `mcp_listen`.
+    pub mcp_url: String,
+    /// Most remote MCP sessions at once, each a design session in memory (the oldest idle one
+    /// goes first).
+    pub mcp_max_sessions: usize,
 }
 
 /// A setting that is never shown (`{:?}` prints it hidden).
@@ -202,6 +213,9 @@ impl Default for Config {
             superadmins: String::new(),
             admin_listen: String::new(),
             admin_url: String::new(),
+            mcp_listen: String::new(),
+            mcp_url: String::new(),
+            mcp_max_sessions: 16,
         }
     }
 }
@@ -277,6 +291,9 @@ impl Config {
             superadmins,
             admin_listen,
             admin_url,
+            mcp_listen,
+            mcp_url,
+            mcp_max_sessions,
         );
         Ok(())
     }
@@ -553,6 +570,33 @@ impl Config {
         let local = matches!(parsed.host.as_str(), "localhost" | "127.0.0.1" | "[::1]" | "::1");
         if !(url.starts_with("https://") || (url.starts_with("http://") && local)) || url.contains(['?', '#']) || url.len() > 500 {
             return Err("`admin_url` must be the dashboard's https:// address without a query (http:// only on this machine), like https://kligma.example.com/admin/".into());
+        }
+        Ok(Some((addr, url)))
+    }
+
+    /// The remote MCP server's address to listen on and its public URL (no trailing slash), when
+    /// it is on.
+    pub fn remote_mcp(&self) -> Result<Option<(SocketAddr, String)>, String> {
+        let listen = self.mcp_listen.trim();
+        if listen.is_empty() {
+            return Ok(None);
+        }
+        let addr: SocketAddr = listen.parse().map_err(|_| "`mcp_listen` must be an address with a port, like 127.0.0.1:8092".to_string())?;
+        if self.password_base()?.is_none() {
+            return Err("the remote MCP server (`mcp_listen`) signs people in with their password: set `accounts_password_base`".into());
+        }
+        if self.mcp_max_sessions == 0 || self.mcp_max_sessions > 1000 {
+            return Err("`mcp_max_sessions` is between 1 and 1000".into());
+        }
+        let url = self.mcp_url.trim().trim_end_matches('/').to_string();
+        let parsed = figcraft_collab_net::http::Url::parse(&url).map_err(|e| format!("`mcp_url`: {e}"))?;
+        let local = matches!(parsed.host.as_str(), "localhost" | "127.0.0.1" | "[::1]" | "::1");
+        if !(url.starts_with("https://") || (url.starts_with("http://") && local))
+            || url.contains(['?', '#'])
+            || url.len() > 500
+            || parsed.path == "/"
+        {
+            return Err("`mcp_url` must be the MCP server's https:// address with a path and without a query (http:// only on this machine), like https://kligma.example.com/mcp".into());
         }
         Ok(Some((addr, url)))
     }
