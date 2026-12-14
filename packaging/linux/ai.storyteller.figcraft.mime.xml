@@ -4,8 +4,8 @@
      install). -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-figcraft">
-    <comment>FigCraft document</comment>
-    <comment xml:lang="ru">Документ FigCraft</comment>
+    <comment>Kligma document</comment>
+    <comment xml:lang="ru">Документ Kligma</comment>
     <icon name="ai.storyteller.figcraft"/>
     <glob pattern="*.figcraft"/>
   </mime-type>

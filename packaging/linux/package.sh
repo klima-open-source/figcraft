@@ -122,7 +122,7 @@ if [[ "$IS_NIGHTLY" = 1 ]]; then
   sed -e 's|^StartupWMClass=.*|StartupWMClass=ai.storyteller.figcraft.nightly-v1|' \
       -e "s#^Exec=figcraft\([[:space:]]\|$\)#Exec=figcraft-nightly\1#" \
       -e "s|^TryExec=figcraft$|TryExec=figcraft-nightly|" \
-      -e "s|^Name=FigCraft$|Name=FigCraft Nightly|" \
+      -e "s|^Name=Kligma$|Name=Kligma Nightly|" \
       -e '/^MimeType=/d' \
       "$STAGE/usr/share/applications/$APP_ID.desktop" >"$STAGE/usr/share/applications/$APP_ID.desktop.tmp"
   mv "$STAGE/usr/share/applications/$APP_ID.desktop.tmp" "$STAGE/usr/share/applications/$APP_ID.desktop"
@@ -138,7 +138,7 @@ mkdir -p "$STAGE/usr/share/metainfo"
 # rename them to the id they actually install (and the Flatpak's differs from the AppImage's).
 META_NIGHTLY=()
 if [[ "$IS_NIGHTLY" = 1 ]]; then
-  META_NIGHTLY=(-e "s|<name>FigCraft</name>|<name>FigCraft Nightly</name>|g"
+  META_NIGHTLY=(-e "s|<name>Kligma</name>|<name>Kligma Nightly</name>|g"
     -e 's|<binary>figcraft</binary>|<binary>figcraft-nightly</binary>|g'
     -e '/<mediatype>/d')
 fi
@@ -212,12 +212,12 @@ if has deb || has rpm; then
     sed -e "s#^Exec=figcraft\([[:space:]]\|$\)#Exec=$NFPM_BIN\1#" \
         -e "s|^TryExec=figcraft$|TryExec=$NFPM_BIN|" \
         -e "s|^Icon=$APP_ID$|Icon=$NIGHTLY_DESK_ID|" \
-        -e "s|^Name=FigCraft$|Name=FigCraft Nightly|" \
+        -e "s|^Name=Kligma$|Name=Kligma Nightly|" \
         -e '/^MimeType=/d' \
         "$NFPM_STAGE/usr/share/applications/$APP_ID.desktop" >"$NFPM_STAGE/usr/share/applications/$NIGHTLY_DESK_ID.desktop"
     rm -f "$NFPM_STAGE/usr/share/applications/$APP_ID.desktop"
     sed -e "s|<id>$APP_ID</id>|<id>$NIGHTLY_DESK_ID</id>|g" \
-        -e "s|<name>FigCraft</name>|<name>FigCraft Nightly</name>|g" \
+        -e "s|<name>Kligma</name>|<name>Kligma Nightly</name>|g" \
         -e "s|<launchable type=\"desktop-id\">$APP_ID.desktop</launchable>|<launchable type=\"desktop-id\">$NIGHTLY_DESK_ID.desktop</launchable>|g" \
         -e "s|<icon type=\"stock\">$APP_ID</icon>|<icon type=\"stock\">$NIGHTLY_DESK_ID</icon>|g" \
         -e "s|<binary>figcraft</binary>|<binary>$NFPM_BIN</binary>|g" \
@@ -291,7 +291,7 @@ if has appimage; then
     mv "$APPDIR/AppRun.tmp" "$APPDIR/AppRun"
     chmod 755 "$APPDIR/AppRun"
     sed -e "s|^Icon=$APP_ID$|Icon=$APPIMAGE_ID|" \
-        -e "s|^Name=FigCraft$|Name=FigCraft Nightly|" \
+        -e "s|^Name=Kligma$|Name=Kligma Nightly|" \
         -e '/^MimeType=/d' \
         "$APPDIR/usr/share/applications/$APP_ID.desktop" >"$APPDIR/usr/share/applications/$APPIMAGE_ID.desktop"
     rm -f "$APPDIR/usr/share/applications/$APP_ID.desktop"
