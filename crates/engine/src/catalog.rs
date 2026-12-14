@@ -44,6 +44,8 @@ pub static MENU: &[MenuItem] = &[
     // FigCraft's own (live sessions): not in the reference menu, so not counted by `parity`.
     m!("File", "Join live session…", "collab.join"),
     m!("File", "Publish to server…", "collab.publish"),
+    // Kligma's own (in `OWN`): the file goes into an organization's project, online.
+    m!("File", "Move to project…", "project.moveOpenFile"),
     m!("File", SEP, ""),
     m!("File", "Export…", "file.export"),
     m!("File", "Export frames to PDF…", "file.exportFramesPdf"),
@@ -324,7 +326,8 @@ pub fn items() -> impl Iterator<Item = &'static MenuItem> {
 
 /// Items the parity count leaves out (as it does the `collab.` ones): FigCraft's own, and the
 /// navigation bar's auto-hide, whose place in the reference menu isn't recorded here.
-const OWN: [&str; 16] = [
+const OWN: [&str; 17] = [
+    "project.moveOpenFile",
     "edit.duplicateAsInstances",
     "bool.subtractEach",
     "bool.intersectEach",

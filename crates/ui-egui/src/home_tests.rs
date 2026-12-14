@@ -1421,6 +1421,8 @@ fn projects_show_as_folders_that_open_on_their_files() {
         server: server.clone(),
         email: "ada@example.com".into(),
         name: "Ada".into(),
+        // Opening a folder asks the server for its files: a sign-in that can be renewed stays.
+        refresh: "refresh".into(),
         ..Default::default()
     });
     let org = json!({"org": "o1", "name": "Studio", "role": "member", "server": server, "people": [
@@ -1461,6 +1463,70 @@ fn projects_show_as_folders_that_open_on_their_files() {
     assert!(has_text(&s, "Sign-in screen") && !has_text(&s, "Brand"), "the open folder shows its own files");
     press(&mut u, Key::Escape);
     assert_eq!(u.app.ui.home_view.org_page.folder, None, "Escape goes back to the folders");
+}
+
+/// A file card in an open folder has a menu (named after the file) whose Move to another project…
+/// opens the Move to project window: the projects it can go into as radio buttons, the one it is
+/// in marked and not choosable, and the button named after the project chosen.
+#[test]
+fn a_file_card_moves_to_another_project_through_its_menu() {
+    let mut u = first_run();
+    let server = "ws://127.0.0.1:9/".to_string();
+    u.app.session.prefs.publish_server = server.clone();
+    u.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
+        server: server.clone(),
+        email: "ada@example.com".into(),
+        name: "Ada".into(),
+        ..Default::default()
+    });
+    let org = json!({"org": "o1", "name": "Studio", "role": "admin", "server": server, "people": []});
+    let project = |id: &str, name: &str, files: u64| json!({"project": id, "org": "o1", "name": name, "access": "edit", "yours": "edit", "files": files, "created": 1});
+    u.app.ui.orgs = Some(crate::dialogs::OrgsUi {
+        server: server.clone(),
+        account: "ada@example.com".into(),
+        orgs: Some(vec![org.clone()]),
+        selected: Some("o1".into()),
+        detail: Some(org),
+        groups: Some(vec![]),
+        projects: Some(vec![project("p1", "Mobile app", 1), project("p2", "Brand", 0)]),
+        my_files: Some(vec![]),
+        shared_with_me: Some(vec![]),
+        ..Default::default()
+    });
+    u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", true);
+    u.app.ui.home_view.section = Section::Projects;
+    let page = &mut u.app.ui.home_view.org_page;
+    page.previews.insert("p1".into(), vec![json!({"file": "f1", "name": "Sign-in screen", "updated": 1})]);
+    page.previews.insert("p2".into(), vec![]);
+    page.previewed.insert("p1".into(), 1);
+    page.previewed.insert("p2".into(), 0);
+    page.folder = Some("p1".into());
+    u.ctx.enable_accesskit();
+    settle(&mut u);
+    let nodes = |u: &mut Ui| -> Vec<egui::accesskit::Node> {
+        u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect()
+    };
+    let centre = |n: &egui::accesskit::Node| {
+        let b = n.bounds().unwrap();
+        egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    };
+    let all = nodes(&mut u);
+    let more = all.iter().find(|n| n.label() == Some("More for Sign-in screen")).expect("the card's menu button");
+    click(&mut u, centre(more));
+    let s = settle(&mut u);
+    click(&mut u, text_center(&s, "Move to another project…"));
+    settle(&mut u);
+    assert!(u.app.ui.move_to_project.is_some(), "the window is open");
+    let all = nodes(&mut u);
+    let radio = |label: &str| all.iter().find(|n| n.role() == Role::RadioButton && n.label() == Some(label));
+    assert!(radio("Mobile app (here now)").is_some(), "the project it is in, marked");
+    let brand = radio("Brand").expect("the other project, to choose");
+    click(&mut u, centre(brand));
+    settle(&mut u);
+    assert_eq!(u.app.ui.move_to_project.as_ref().and_then(|w| w.chosen.clone()).as_deref(), Some("p2"));
+    assert!(nodes(&mut u).iter().any(|n| n.role() == Role::Button && n.label() == Some("Move to Brand")));
+    press(&mut u, Key::Escape);
+    assert!(u.app.ui.move_to_project.is_none(), "Escape closes it");
 }
 
 /// The sidebar's foot shows your account: signed out, a Sign in button; signed in, your name and

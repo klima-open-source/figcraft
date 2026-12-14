@@ -78,7 +78,7 @@ pub(crate) fn member_of_one(orgs: &Value) -> bool {
 }
 
 /// The server for online sharing and your email address there, when signed in to it.
-fn account(app: &FigApp) -> Option<(String, String)> {
+pub(crate) fn account(app: &FigApp) -> Option<(String, String)> {
     let server = app.session.prefs.publish_server.trim().to_string();
     if server.is_empty() {
         return None;
@@ -338,6 +338,10 @@ enum Act {
     ImportSkills(String, String, Vec<String>),
     /// Pick a Kligma file and make it the organization's design system, in a project (org, project).
     UploadDesign(String, String),
+    /// Open the Move to project window for a file of a project (file, name, the project it is in).
+    MoveWindow(String, String, String),
+    /// Move a file to another project of the organization shown (file, name, project, its name).
+    MoveTo(String, String, String, String),
 }
 
 /// Row heights and the widest the page grows.
@@ -545,6 +549,8 @@ fn apply(app: &mut FigApp, ctx: &egui::Context, server: &str, acts: Vec<Act>) {
                     }
                 });
             }
+            Act::MoveWindow(file, name, from) => crate::dialogs::move_to_project::open_for_file(app, file, name, from),
+            Act::MoveTo(file, name, project, to) => crate::dialogs::move_to_project::move_file(app, ctx, &file, &name, &project, &to),
             Act::ScanSkills(path) => scan_skills(app, path),
             Act::PickSkillFolder => {
                 app.pick_folder(tr("Choose a folder with skills"), move |app, path| scan_skills(app, Some(path.to_string_lossy().into_owned())));
@@ -1488,7 +1494,10 @@ fn projects_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut
     }
     if let Some(open) = page.folder.clone() {
         match projects.iter().find(|p| p["project"].as_str() == Some(open.as_str())) {
-            Some(p) => return folder_view(ui, t, page, org, p, mine, waiting, acts),
+            Some(p) => {
+                let others = crate::dialogs::move_to_project::destinations(state);
+                return folder_view(ui, t, page, org, p, &others, mine, waiting, acts);
+            }
             None => page.folder = None,
         }
     }
@@ -1577,6 +1586,8 @@ fn projects_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut
                 ui.label(RichText::new(updated(*last)).font(regular(12.0)).color(t.text_secondary));
             });
             if resp.clicked() {
+                // Its files are asked for again: others may have added some since.
+                page.previewed.remove(&id);
                 page.folder = Some(id);
             }
         }
@@ -1613,6 +1624,7 @@ fn projects_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut
                     if n == 0 { tr("No files yet").to_string() } else { format!("{} · {}", crate::i18n::trn("{n} files", n, &[]), updated(*last)) };
                 ui.painter().text(pos2(text_x, r.max.y - 26.0), egui::Align2::LEFT_TOP, detail, regular(11.0), t.text_secondary);
                 if resp.clicked() {
+                    page.previewed.remove(&id);
                     page.folder = Some(id);
                 }
             }
@@ -1622,9 +1634,21 @@ fn projects_tab(ui: &mut Ui, t: &Tokens, state: &mut orgs_ui::OrgsUi, page: &mut
 }
 
 /// An open folder: the way back, its name and members' access, then its files as cards that open
-/// the file.
+/// the file. Each card's menu (its ⋯ button, a secondary click, or Shift+F10) moves the file to
+/// another project, and so does dragging it onto one of `others` (the projects files can go into),
+/// which show while it is dragged.
 #[allow(clippy::too_many_arguments)]
-fn folder_view(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, p: &Value, mine: Role, waiting: bool, acts: &mut Vec<Act>) {
+fn folder_view(
+    ui: &mut Ui,
+    t: &Tokens,
+    page: &mut OrgPage,
+    org: &str,
+    p: &Value,
+    others: &[(String, String, u64)],
+    mine: Role,
+    waiting: bool,
+    acts: &mut Vec<Act>,
+) {
     let id = p["project"].as_str().unwrap_or_default().to_string();
     let name = p["name"].as_str().unwrap_or_default().to_string();
     let access = p["access"].as_str().unwrap_or("edit").to_string();
@@ -1675,6 +1699,11 @@ fn folder_view(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, p: &Value
             }
         });
     }
+    if let Some((drag, to, to_name)) = crate::dialogs::move_to_project::drop_targets(ui, t, others, &id)
+        && !waiting
+    {
+        acts.push(Act::MoveTo(drag.file, drag.name, to, to_name));
+    }
     ui.add_space(16.0);
     let files = page.previews.get(&id).cloned().unwrap_or_default();
     if files.is_empty() {
@@ -1691,9 +1720,14 @@ fn folder_view(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, p: &Value
             for f in chunk {
                 let file = f["file"].as_str().unwrap_or_default().to_string();
                 let fname = f["name"].as_str().unwrap_or_default().to_string();
-                let (r, resp) = ui.allocate_exact_size(vec2(card_w, 150.0), Sense::click());
+                let movable = mine != Role::Guest && others.iter().any(|(o, ..)| *o != id);
+                let sense = if movable { Sense::click_and_drag() } else { Sense::click() };
+                let (r, resp) = ui.allocate_exact_size(vec2(card_w, 150.0), sense);
                 a11y::named_button(&resp, &fname);
                 let resp = resp.on_hover_text(tr("Open"));
+                if movable {
+                    resp.dnd_set_drag_payload(crate::dialogs::move_to_project::FileDrag { file: file.clone(), name: fname.clone() });
+                }
                 ui.painter().rect_filled(r, CornerRadius::same(10), if resp.hovered() { t.hover } else { t.panel });
                 ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
                 focus_ring(ui, t, r, &resp, 10);
@@ -1707,10 +1741,58 @@ fn folder_view(ui: &mut Ui, t: &Tokens, page: &mut OrgPage, org: &str, p: &Value
                 if resp.clicked() && !waiting {
                     acts.push(Act::Project("project.open", json!({"file": file, "org": org})));
                 }
+                if movable {
+                    card_menu(ui, t, r, &resp, (org, &id), &file, &fname, waiting, acts);
+                }
             }
         });
         ui.add_space(GAP);
     }
+}
+
+/// A file card's menu: its ⋯ button in the corner, a secondary click on the card, or Shift+F10
+/// with the card focused. Open, and Move to another project….
+#[allow(clippy::too_many_arguments)]
+fn card_menu(
+    ui: &mut Ui,
+    t: &Tokens,
+    card: Rect,
+    resp: &egui::Response,
+    at_: (&str, &str),
+    file: &str,
+    name: &str,
+    waiting: bool,
+    acts: &mut Vec<Act>,
+) {
+    let (org, project) = at_;
+    let at = Rect::from_min_size(pos2(card.max.x - 40.0, card.min.y + 16.0), vec2(24.0, 24.0));
+    let more = ui.interact(at, resp.id.with("more"), Sense::click());
+    let label = trf("More for {name}", &[("name", &name)]);
+    let open_now = egui::Popup::is_id_open(ui.ctx(), more.id.with("menu"));
+    a11y::menu_button(&more, &label, open_now);
+    let more = more.on_hover_text(&label);
+    if more.hovered() || more.has_focus() || open_now {
+        ui.painter().rect_filled(at, CornerRadius::same(5), t.hover);
+    }
+    if more.has_focus() {
+        ui.painter().rect_stroke(at, CornerRadius::same(5), Stroke::new(2.0, t.focus), egui::StrokeKind::Inside);
+    }
+    icons::paint(ui.painter(), widgets::icon_glyph_rect(at), Icon::Dots, t.icon);
+    let keys = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::F10) && i.modifiers.shift);
+    let items = |ui: &mut Ui, acts: &mut Vec<Act>| {
+        if crate::right::menu_item(ui, tr("Open"), "") {
+            if !waiting {
+                acts.push(Act::Project("project.open", json!({"file": file, "org": org})));
+            }
+            ui.close();
+        }
+        if crate::right::menu_item(ui, tr("Move to another project…"), "") {
+            acts.push(Act::MoveWindow(file.to_string(), name.to_string(), project.to_string()));
+            ui.close();
+        }
+    };
+    crate::right::menu_popup(&more).id(more.id.with("menu")).show(|ui| items(ui, acts));
+    crate::right::context_popup_or_keys(resp, keys).show(|ui| items(ui, acts));
 }
 
 /// One activity entry in words: who did what, with names in place of ids.

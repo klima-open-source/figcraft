@@ -2388,7 +2388,10 @@ only: a host stops hosting it, a guest leaves it.
   opens the copy not connected → `{session, offline: true, file, server, name, saved}`
   (`collab.reconnect` syncs it; [online-first.md](online-first.md)); `project.newFile {org,
   project, name?}` makes an empty file on the server in the project and opens it live → as
-  `project.open` plus `file` and `project`.
+  `project.open` plus `file` and `project`; `project.moveOpenFile {org, project}` puts the open
+  tab's file in the project → `{server, file, org, project, uploaded}`: a file on the server
+  moves, a file on this computer is uploaded as yours and opens live in place of its tab
+  (`uploaded: true`, plus the session as `project.open` and `from`, its path on disk).
 - Sharing a file with people ([server.md](server.md#sharing-a-file-with-people)), each with
   `server?`: `sharing.info {file}`, `sharing.add {file, email, access? (edit|comment|view; default
   edit)}`, `sharing.remove {file, email}` and `sharing.general {file, access (edit|comment|view|
