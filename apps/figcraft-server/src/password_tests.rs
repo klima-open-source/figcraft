@@ -345,7 +345,7 @@ fn the_dashboard_signs_administrators_in_with_a_password_and_holds_back_guessing
     // A wrong password: one plain message, no session, and the password nowhere in the page.
     let wrong = sign_in_form(&dash, "ada@ext.test", "n0pe-guess", [10, 0, 0, 1]);
     assert_eq!(wrong.status, 401);
-    assert!(wrong.body.contains("Correo o contraseña incorrectos") && !wrong.body.contains("n0pe-guess"));
+    assert!(wrong.body.contains("Usuario o contraseña incorrectos") && !wrong.body.contains("n0pe-guess"));
     assert!(session_cookie(&wrong).is_none());
 
     // A form is good once.

@@ -372,7 +372,7 @@ impl RemoteMcp {
         let client = lock(&self.oauth).client(&request.client).map(|c| c.name.clone()).unwrap_or_default();
         let page = |status: u16, problem: &str| Response::html(status, self.sign_in_page(&client, &nonce, &login, Some(problem)));
         if login.is_empty() || pass.is_empty() {
-            return page(400, "Escribe tu correo (o usuario) y tu contraseña.");
+            return page(400, "Escribe tu usuario y tu contraseña.");
         }
         let keys: Vec<String> = req.client.map(|ip| format!("ip:{ip}")).into_iter().chain([format!("who:{}", login.to_lowercase())]).collect();
         if lock(&self.failures).held_back(&keys) {
@@ -383,7 +383,7 @@ impl RemoteMcp {
             Err(e) if e.starts_with(password::WRONG) => {
                 lock(&self.failures).failed(&keys);
                 log::info!("event=mcp_sign_in_failed ip={}", req.client.map_or_else(|| "?".to_string(), |ip| ip.to_string()));
-                return page(401, "Correo o contraseña incorrectos.");
+                return page(401, "Usuario o contraseña incorrectos.");
             }
             Err(e) => {
                 log::warn!("remote mcp: the sign-in service couldn't be asked: {e}");
@@ -416,9 +416,9 @@ impl RemoteMcp {
             "Conectar Kligma",
             &format!(
                 "<h1>Conectar Kligma</h1><p><strong>{who}</strong> quiere diseñar en tu nombre en los archivos de Kligma que puedes abrir. \
-Inicia sesión con tu cuenta de Kligma (el correo y la contraseña que usas en la app).</p>{problem}\
+Inicia sesión con tu cuenta de Kligma (el usuario y la contraseña que usas en la app; si te invitaron por correo, tu usuario es ese correo).</p>{problem}\
 <form method=post><input type=hidden name=nonce value=\"{}\">\
-<label for=login>Correo o usuario</label><input id=login name=login type=text autocomplete=username autocapitalize=none spellcheck=false required value=\"{}\" autofocus>\
+<label for=login>Usuario</label><input id=login name=login type=text autocomplete=username autocapitalize=none spellcheck=false required value=\"{}\" autofocus>\
 <label for=password>Contraseña</label><input id=password name=password type=password autocomplete=current-password required>\
 <button type=submit>Iniciar sesión y permitir</button></form>\
 <p class=note>¿Primera vez o la olvidaste? <a href=\"{choose}\" rel=noreferrer>Elige tu contraseña</a>.</p>\
