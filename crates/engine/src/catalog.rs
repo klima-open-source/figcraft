@@ -44,7 +44,7 @@ pub static MENU: &[MenuItem] = &[
     // FigCraft's own (live sessions): not in the reference menu, so not counted by `parity`.
     m!("File", "Join live session…", "collab.join"),
     m!("File", "Publish to server…", "collab.publish"),
-    // FigCraft's own (in `OWN`): the file goes into an organization's project, online.
+    // Kligma's own (in `OWN`): the file goes into an organization's project, online.
     m!("File", "Move to project…", "project.moveOpenFile"),
     m!("File", SEP, ""),
     m!("File", "Export…", "file.export"),
