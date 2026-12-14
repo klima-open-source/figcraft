@@ -9,6 +9,13 @@ workflows:
     '.github/workflows/ci.yml': []
     '.github/workflows/freebsd.yml': []
     '.github/workflows/house-rules.yml': []
+    '.github/workflows/kligma-linux.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'actions/download-artifact@v8.0.2'
+        - 'actions/upload-artifact@v7.0.2'
+        - 'step-security/dtolnay-rust-toolchain@v1.0.0'
+        - 'storytold/craft-common-actions@main'
+        - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/kligma-windows.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'step-security/dtolnay-rust-toolchain@v1.0.0'
@@ -47,6 +54,11 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
+    'actions/download-artifact@v8.0.2':
+        ref: 'v8.0.2'
+        commit: 'sha1-9000827ccba6bdab643e8b6fd33ac0654aef8333'
+        owner_id: 44036562
+        repo_id: 192626254
     'actions/upload-artifact@v7.0.2':
         ref: 'v7.0.2'
         commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
@@ -64,7 +76,7 @@ dependencies:
         repo_id: 422287306
     'storytold/craft-common-actions@main':
         ref: 'main'
-        commit: 'sha1-bc70e5d7f90828265b20708399a2265e62b9b7d6'
+        commit: 'sha1-58402f962727a199738cc04d2903f5ceeb03d1b0'
         owner_id: 76897702
         repo_id: 1414429108
         uses:
