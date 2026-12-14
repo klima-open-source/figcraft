@@ -250,7 +250,8 @@ fn sign_in_password(s: &mut Session, p: &Value) -> Result<Value> {
     let service = info.password.clone();
     let req = NetRequest::PasswordToken { service: service.clone(), grant: PasswordGrant::SignIn { login, password } };
     let tokens = match s.net(req)?.0 {
-        NetReply::Tokens(r) => r.map_err(|why| bad(CMD, why))?,
+        // The service's answer (a wrong password, too many tries) is not a malformed call: say only it.
+        NetReply::Tokens(r) => r.map_err(EngineError::Other)?,
         _ => return Err(EngineError::Other("the sign-in service gave no answer".into())),
     };
     let (checked, _) = ask(s, &server, &tokens.access, None)?;

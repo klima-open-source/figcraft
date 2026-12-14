@@ -161,6 +161,7 @@ fn the_app_signs_in_with_a_password_and_invited_outsiders_get_an_account() {
 
     let wrong = a.execute("account.signInPassword", &json!({"server": url, "email": "ada@ext.test", "password": "nope"})).unwrap_err().to_string();
     assert!(!wrong.contains("nope"), "the password isn't echoed: {wrong}");
+    assert!(wrong.starts_with(figcraft_collab_net::password::WRONG), "only the service's answer, as the dialog shows it: {wrong}");
     let signed = ex(&mut a, "account.signInPassword", json!({"server": url, "email": "ada@ext.test", "password": "s3cret"}));
     assert_eq!(signed["account"]["email"], "ada@ext.test", "the address in lower case");
     assert_eq!(signed["account"]["how"], "password");
