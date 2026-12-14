@@ -136,6 +136,10 @@ pub struct Prefs {
     /// see [`crate::account`]), most recent first, at most [`crate::account::MAX_ACCOUNTS`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<crate::account::SignedIn>,
+    /// The user names whose password is kept in the system's credential store for the next sign-in,
+    /// by server (`account.signInPassword` with `remember`; the passwords are never here).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remembered_logins: Vec<crate::account::RememberedLogin>,
     /// The Getting started tips on the home screen were closed (Help ▸ Getting started shows them
     /// again).
     pub getting_started_dismissed: bool,
@@ -298,6 +302,7 @@ impl Default for Prefs {
             file_views: Vec::new(),
             online_files: Vec::new(),
             accounts: Vec::new(),
+            remembered_logins: Vec::new(),
             getting_started_dismissed: false,
             link_notice_skipped: false,
             home_views: BTreeMap::new(),

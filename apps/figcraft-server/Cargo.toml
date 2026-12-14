@@ -52,3 +52,5 @@ rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 zip = { workspace = true }
 wat = { workspace = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# An in-memory password store for the remembered sign-in tests.
+keyring-core = { workspace = true }

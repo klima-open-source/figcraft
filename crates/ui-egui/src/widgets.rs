@@ -982,6 +982,30 @@ pub fn secret_field_named(ui: &mut Ui, id: Id, value: &str, width: f32, name: &s
     text_field_in(ui, id, value, rect, "", name, true)
 }
 
+/// A password field `width` wide with a button at its end that shows or hides what is typed:
+/// `shown` says which. Returns the committed text, as [`text_field`] does, and whether the button
+/// was pressed (by pointer or keyboard). `placeholder` shows while it is empty (a password kept on
+/// this computer, say). Screen readers hear the button as a toggle named "Show password", pressed
+/// while the password shows; a hidden password reads as dots.
+pub fn password_field(ui: &mut Ui, id: Id, value: &str, width: f32, name: &str, placeholder: &str, shown: bool) -> (Option<String>, bool) {
+    let t = Tokens::get(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, FIELD_H), Sense::hover());
+    let eye = Rect::from_min_size(pos2(rect.max.x - FIELD_H, rect.min.y), vec2(FIELD_H, FIELD_H));
+    let field = Rect::from_min_max(rect.min, pos2(eye.min.x - 4.0, rect.max.y));
+    let out = text_field_in(ui, id, value, field, placeholder, name, !shown);
+    let tip = if shown { tr("Hide password") } else { tr("Show password") };
+    let resp = ui.interact(eye, id.with("eye"), Sense::click()).on_hover_text(tip);
+    a11y::toggle(&resp, tr("Show password"), shown);
+    if resp.hovered() || shown {
+        ui.painter().rect_filled(eye, CornerRadius::same(5), t.hover);
+    }
+    if resp.has_focus() {
+        ui.painter().rect_stroke(eye, CornerRadius::same(5), Stroke::new(2.0, t.focus), StrokeKind::Inside);
+    }
+    icons::paint(ui.painter(), icon_glyph_rect(eye), if shown { Icon::EyeOff } else { Icon::Eye }, t.icon);
+    (out, resp.clicked())
+}
+
 /// A multi-line text field across the panel (descriptions, notes) that commits when it loses
 /// focus: returns the new text then, when it changed. The draft lives only while it has focus.
 pub fn multiline_field(ui: &mut Ui, id: Id, value: &str, hint: &str, rows: usize) -> Option<String> {
@@ -1899,6 +1923,30 @@ pub fn button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> Respons
         ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.border_strong), StrokeKind::Inside);
     }
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, regular(11.0), text);
+    resp
+}
+
+/// [`button`] as wide as the space it is in: a dialog's main action.
+pub fn wide_button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), FIELD_H + 4.0), sense);
+    a11y::button(&resp, label);
+    let (fill, text) = match (enabled, primary, resp.hovered()) {
+        (false, _, _) => (t.field, t.text_tertiary),
+        (true, true, false) => (t.accent, t.accent_on),
+        (true, true, true) => (t.accent_hover, t.accent_on),
+        (true, false, false) => (Color32::TRANSPARENT, t.text),
+        (true, false, true) => (t.hover, t.text),
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    if !primary && enabled {
+        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.border_strong), StrokeKind::Inside);
+    }
+    if resp.has_focus() {
+        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(2.0, t.focus), StrokeKind::Outside);
+    }
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, semibold(11.5), text);
     resp
 }
 

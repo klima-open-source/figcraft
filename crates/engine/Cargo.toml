@@ -47,6 +47,9 @@ ureq = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
 sha2 = { workspace = true }
+# A password kept for the next sign-in (`account.signInPassword` with `remember`), in the store
+# the app sets as default; without one (CLI, tests) nothing is kept and the result says so.
+keyring-core = { workspace = true }
 
 [dev-dependencies]
 # Short test videos (the video trigger and action tests).
