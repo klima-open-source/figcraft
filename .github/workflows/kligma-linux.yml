@@ -1,0 +1,115 @@
+# Kligma for Linux: when a Kligma release is published (macOS builds are made and uploaded by
+# hand, packaging/macos/package.sh), build the AppImage, deb, rpm and tar.gz for x86_64 and aarch64
+# on Ubuntu 22.04 (glibc 2.35, so they run on newer distros) and add them to that release, with
+# their lines in SHA256SUMS.txt. Unsigned: Kligma has no Linux signing key yet; Klima Hub checks a
+# stable download against its SHA-256 only.
+# Run it again by hand for a release that already exists (Actions > Kligma for Linux > tag).
+name: Kligma for Linux
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload to, e.g. v0.20.4"
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: kligma-linux-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  package:
+    name: package ${{ matrix.arch }} (unsigned)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04, deb: amd64 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm, deb: arm64 }
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Warn about a tag without the Kligma desktop entry
+        # Tags before it build packages that show "FigCraft" in the desktop menu.
+        run: |
+          if ! grep -qx 'Name=Kligma' packaging/linux/ai.storyteller.figcraft.desktop; then
+            echo "::warning::$TAG predates the Kligma Linux desktop entry; its menus will say FigCraft"
+          fi
+      - name: Check out craft-i18n
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - uses: storytold/craft-common-actions/actions/install-linux-deps@main
+        with:
+          deb-arch: ${{ matrix.deb }}
+      - id: rust
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+      - uses: step-security/dtolnay-rust-toolchain@v1.0.0
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          targets: ${{ steps.rust.outputs.targets }}
+          components: ${{ steps.rust.outputs.components }}
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: kligma-linux-${{ matrix.arch }}
+      - name: Build and package (AppImage, deb, rpm, tar.gz)
+        run: packaging/linux/package.sh
+      - name: Check the packages
+        run: |
+          set -euo pipefail
+          ls -l dist/release
+          dpkg-deb --info dist/release/*.deb
+          for appimage in dist/release/*.AppImage; do
+            chmod +x "$appimage"
+            APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --version
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kligma-linux-${{ matrix.arch }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  upload:
+    name: add to the release
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: kligma-linux-*
+          path: dist
+          merge-multiple: true
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/figcraft-*-linux-*.{AppImage,AppImage.zsync,deb,rpm,tar.gz})
+          [ ${#files[@]} -gt 0 ] || { echo "package.sh left no Linux packages" >&2; exit 1; }
+          # The release's SHA256SUMS.txt gets these files' lines (replacing older ones for them).
+          sums="$RUNNER_TEMP/SHA256SUMS.txt"
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP" --clobber 2>/dev/null || : >"$sums"
+          printf '%s\n' "${files[@]##*/}" >"$RUNNER_TEMP/names"
+          awk 'NR == FNR { skip[$0] = 1; next } NF && !($2 in skip)' "$RUNNER_TEMP/names" "$sums" >"$sums.new"
+          (cd dist && sha256sum "${files[@]##*/}") >>"$sums.new"
+          mv "$sums.new" "$sums"
+          gh release upload "$TAG" "${files[@]}" "$sums" --clobber
+          ls -l "${files[@]}"
