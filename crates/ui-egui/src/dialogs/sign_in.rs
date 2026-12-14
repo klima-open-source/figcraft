@@ -81,7 +81,7 @@ pub(crate) fn browser(app: &mut FigApp, ctx: &Context, server: &str) {
 /// Send the email address and password.
 fn send(app: &mut FigApp, ctx: &Context) {
     let Some(state) = app.ui.sign_in.as_mut() else { return };
-    let params = json!({"server": state.server, "email": state.email.trim(), "password": state.password});
+    let params = json!({"server": state.server, "login": state.email.trim(), "password": state.password});
     // Kept only until sent: the command carries it to the sign-in service.
     state.password.clear();
     state.sent = true;
@@ -135,13 +135,14 @@ pub(crate) fn dialog(app: &mut FigApp, ctx: &Context) {
                 use_browser = true;
             }
             ui.add_space(10.0);
-            crate::widgets::label(ui, tr("Or sign in with your email address and password:"), t.text_secondary);
+            crate::widgets::label(ui, tr("Or sign in with your user name and password:"), t.text_secondary);
             ui.add_space(4.0);
         }
-        ui.label(RichText::new(tr("Email")).font(semibold(11.0)));
-        if let Some(v) = crate::widgets::text_field_named(ui, egui::Id::unique("sign_in_email"), &state.email, 320.0, tr("Email")) {
+        ui.label(RichText::new(tr("User name")).font(semibold(11.0)));
+        if let Some(v) = crate::widgets::text_field_named(ui, egui::Id::unique("sign_in_email"), &state.email, 320.0, tr("User name")) {
             state.email = v;
         }
+        crate::widgets::label(ui, tr("Invited by email? Your user name is that address."), t.text_secondary);
         ui.add_space(4.0);
         ui.label(RichText::new(tr("Password")).font(semibold(11.0)));
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));

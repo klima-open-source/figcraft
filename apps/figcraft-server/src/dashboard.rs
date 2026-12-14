@@ -452,7 +452,7 @@ impl Dashboard {
             Err(e) if e.starts_with(password::WRONG) => {
                 self.failed_sign_in(&keys);
                 log::info!("event=dashboard_sign_in_failed ip={}", req.client.map_or_else(|| "?".to_string(), |ip| ip.to_string()));
-                return self.sign_in(401, Some("Correo o contraseña incorrectos."));
+                return self.sign_in(401, Some("Usuario o contraseña incorrectos."));
             }
             Err(e) => {
                 log::warn!("dashboard: the sign-in service couldn't be asked: {e}");
@@ -488,7 +488,7 @@ impl Dashboard {
         layout(
             "Iniciar sesión",
             &format!(
-                "<main class=narrow>{LOGO_BLOCK}<section class=card><h1>Administración de Kligma</h1><p class=muted>Inicia sesión con tu cuenta de Unergy para ver todo el servidor, crear organizaciones y elegir sus dueños. Solo entran los administradores de este servidor.</p>{problem}<form method=post action=\"{base}login\" class=signin><input type=hidden name=csrf value=\"{nonce}\"><label for=login>Correo o usuario</label><input id=login name=login type=text autocomplete=username autocapitalize=none spellcheck=false required autofocus><label for=password>Contraseña</label><input id=password name=password type=password autocomplete=current-password required><button class=\"button primary\" type=submit>Iniciar sesión</button></form>{choose}</section></main>",
+                "<main class=narrow>{LOGO_BLOCK}<section class=card><h1>Administración de Kligma</h1><p class=muted>Inicia sesión con tu cuenta de Unergy para ver todo el servidor, crear organizaciones y elegir sus dueños. Solo entran los administradores de este servidor.</p>{problem}<form method=post action=\"{base}login\" class=signin><input type=hidden name=csrf value=\"{nonce}\"><label for=login>Usuario</label><input id=login name=login type=text autocomplete=username autocapitalize=none spellcheck=false required autofocus><label for=password>Contraseña</label><input id=password name=password type=password autocomplete=current-password required><button class=\"button primary\" type=submit>Iniciar sesión</button></form>{choose}</section></main>",
                 nonce = esc(nonce)
             ),
         )

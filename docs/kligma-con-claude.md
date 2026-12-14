@@ -56,7 +56,7 @@ Kligma.
 
 1. En claude.ai: **Configuración → Conectores → Agregar conector personalizado**.
 2. En **URL del servidor** pega `https://kligma.unergy.io/mcp` y dale **Continuar**.
-3. Se abre la página **Conectar Kligma**: inicia sesión con tu correo y la contraseña de Kligma (la
+3. Se abre la página **Conectar Kligma**: inicia sesión con tu usuario y la contraseña de Kligma (la
    misma de la app). Si es tu primera vez, usa **Elige tu contraseña**.
 4. Listo: en un chat, pídele a Claude que trabaje en Kligma. Empieza listando tus archivos
    (`list_files`) y abriendo uno (`open_file`); los cambios se ven en vivo en la app de quien tenga el
