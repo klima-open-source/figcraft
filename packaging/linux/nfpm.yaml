@@ -16,7 +16,7 @@ section: graphics
 priority: optional
 maintainer: ${FIGCRAFT_MAINTAINER}
 vendor: Learning Machines LLC
-homepage: https://getartcraft.com/apps/figcraft
+homepage: https://github.com/klima-open-source/figcraft
 license: MIT OR Apache-2.0
 description: |-
   Open-source, native interface design and prototyping tool.

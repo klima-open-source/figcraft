@@ -6,7 +6,7 @@
   <id>ai.storyteller.figcraft</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
-  <name>FigCraft</name>
+  <name>Kligma</name>
   <summary>Design and prototype user interfaces</summary>
   <summary xml:lang="ru">Дизайн и прототипирование пользовательских интерфейсов</summary>
   <developer id="ai.storyteller">
@@ -14,12 +14,12 @@
   </developer>
   <description>
     <p>
-      FigCraft is an open-source, native interface design and prototyping tool. Lay out screens
+      Kligma, Klima's build of FigCraft, is an open-source, native interface design and prototyping tool. Lay out screens
       on an infinite canvas with frames, auto layout and constraints, build reusable components
       and variants, and link screens into clickable prototypes.
     </p>
     <p xml:lang="ru">
-      FigCraft — открытый нативный инструмент для дизайна и прототипирования интерфейсов.
+      Kligma (сборка FigCraft от Klima) — открытый нативный инструмент для дизайна и прототипирования интерфейсов.
       Размещайте экраны на бесконечном холсте с помощью Frame, автолейаута и ограничений,
       создавайте повторно используемые компоненты и варианты и связывайте экраны в
       кликабельные прототипы.
@@ -42,9 +42,9 @@
   <launchable type="desktop-id">ai.storyteller.figcraft.desktop</launchable>
   <icon type="stock">ai.storyteller.figcraft</icon>
   <!-- Only url types known to appstream 0.15 (Ubuntu 22.04, where CI validates): no vcs-browser. -->
-  <url type="homepage">https://getartcraft.com/apps/figcraft</url>
-  <url type="bugtracker">https://github.com/storytold/figcraft/issues</url>
-  <url type="help">https://github.com/storytold/figcraft</url>
+  <url type="homepage">https://github.com/klima-open-source/figcraft</url>
+  <url type="bugtracker">https://github.com/klima-open-source/figcraft/issues</url>
+  <url type="help">https://github.com/klima-open-source/figcraft</url>
   <url type="contact">https://discord.gg/artcraft</url>
   <categories>
     <!-- Freedesktop registered categories only ("Design" isn't one; the .desktop file says X-Design). -->
