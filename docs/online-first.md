@@ -19,6 +19,26 @@ to come.
   it into the project and opens it live. If the file can't go into the project, the empty file is
   removed again, so nothing is left behind outside it.
 
+## Putting a file in a project, and moving it
+
+New files start on your computer (File › New, Home › New design file, the tab bar's **+**). A
+file goes online when it goes into a project:
+
+- **File › Move to project…** (`project.moveOpenFile {org, project}`) works on the open tab.
+  A window lists the projects you can add files to, in the organization you pick.
+  - A file **on this computer** is kept on the server as yours, goes into the project, and opens
+    live in place of its tab. What the tab had unsaved goes with it; the file on disk stays as it
+    was last saved, and is no longer the one the organization works on.
+  - A file **already on the server** (an organization file, or one you published there) just
+    moves to the project you pick.
+- **In Home › Projects**, a file card's menu (its **⋯** button, a secondary click, or Shift+F10
+  on the focused card) has **Move to another project…**, which opens the same window.
+- **Dragging a card** in an open folder shows the other projects as places to drop it; dropping
+  it on one moves the file there (`project.moveFile`).
+
+Only the file's owner or the organization's owners and admins may move it ([server.md](server.md#projects));
+for anyone else the server says no and the app shows its reason.
+
 ## The offline copy
 
 While an organization file is open, the app keeps a copy of it in its config folder

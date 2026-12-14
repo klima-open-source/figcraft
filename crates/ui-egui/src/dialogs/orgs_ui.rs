@@ -228,6 +228,14 @@ fn transfer(app: &mut FigApp, ctx: &Context, file: &str, email: &str) {
     );
 }
 
+/// A file went into a project or moved to another: the folders and your files again.
+pub(crate) fn moved(app: &mut FigApp, ctx: &Context) {
+    if let Some(org) = app.ui.orgs.as_ref().and_then(|o| o.selected.clone()) {
+        load_projects(app, ctx, &org);
+    }
+    load_files(app, ctx);
+}
+
 /// Ask for `org`'s projects.
 fn load_projects(app: &mut FigApp, ctx: &Context, org: &str) {
     let Some(server) = app.ui.orgs.as_ref().map(|o| o.server.clone()) else { return };
@@ -251,7 +259,9 @@ fn load_projects(app: &mut FigApp, ctx: &Context, org: &str) {
 pub(crate) fn project_change(app: &mut FigApp, ctx: &Context, cmd: &str, mut params: Value) {
     let Some(o) = app.ui.orgs.as_ref() else { return };
     params["server"] = json!(o.server);
-    let opens = cmd.ends_with(".open") || cmd == "project.newFile";
+    // A new file opens in its tab, and its project has one file more: the folders are asked for
+    // again, which asks for that project's files too.
+    let opens = cmd.ends_with(".open");
     let moves = cmd == "project.moveFile";
     app.run_background(
         ctx,

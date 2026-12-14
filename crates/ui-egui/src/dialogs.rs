@@ -18,6 +18,7 @@ mod batch_rename;
 mod color_profile;
 mod export;
 mod menu_input;
+pub(crate) mod move_to_project;
 pub(crate) mod orgs_ui;
 pub(crate) mod sign_in;
 
@@ -215,6 +216,7 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
     if u.menu_input.take().is_some()
         || u.color_profile.take().is_some()
         || crate::home::org_admin::close_window(u)
+        || u.move_to_project.take().is_some()
         || u.find.take().is_some()
         || u.batch_rename.take().is_some()
         || u.import_report.take().is_some()
@@ -237,6 +239,7 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
 pub(crate) fn open(u: &crate::UiState) -> bool {
     u.color_profile.is_some()
         || crate::home::org_admin::window_open(u)
+        || u.move_to_project.is_some()
         || u.menu_input.is_some()
         || u.find.is_some()
         || u.batch_rename.is_some()
@@ -492,6 +495,8 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
     crate::plugins_ui::show(app, ctx);
     crate::live::join_dialog(app, ctx);
     crate::live::publish_dialog(app, ctx);
+    move_to_project::dialog(app, ctx);
+    move_to_project::drag_ghost(ctx, &crate::theme::Tokens::get(ctx));
     crate::online::dialogs(app, ctx);
     crate::windows::confirm_close(app, ctx);
     crate::windows::confirm_close_tab(app, ctx);

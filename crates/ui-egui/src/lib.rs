@@ -840,6 +840,8 @@ pub struct UiState {
     pub find: Option<(String, String)>,
     /// The Rename layers dialog (several layers), while open.
     pub batch_rename: Option<dialogs::BatchRenameUi>,
+    /// The Move to project window, while open.
+    pub move_to_project: Option<dialogs::move_to_project::MoveToProject>,
     pub left_collapsed: bool,
     /// The auto-hidden navigation bar shows over the layers panel (`view.autoHideNavBar`).
     pub nav_bar_out: bool,
@@ -1040,6 +1042,7 @@ impl Default for UiState {
             zoom_menu: false,
             find: None,
             batch_rename: None,
+            move_to_project: None,
             left_collapsed: false,
             nav_bar_out: false,
             nav_bar_focus: false,

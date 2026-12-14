@@ -230,6 +230,8 @@ pub fn invoke(app: &mut FigApp, id: &str) {
         "collab.join" => crate::live::open_join(app, ""),
         // So is the server address for publishing (it carries the server key).
         "collab.publish" => crate::live::open_publish(app),
+        // Which project is asked in a window (`project.moveOpenFile {org, project}` moves directly).
+        "project.moveOpenFile" => crate::dialogs::move_to_project::open_for_tab(app),
         "edit.copyProperties" => {
             if app.run(id, json!({})).is_some() {
                 app.toast(tr("Properties copied"));

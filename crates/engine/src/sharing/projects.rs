@@ -4,8 +4,10 @@
 //!
 //! `project.list`, `project.create`, `project.update`, `project.delete`, `project.files`,
 //! `project.moveFile`, `project.open` (joins a project's file with the access you have there, or
-//! opens its offline copy when the server can't be reached: [`crate::offline`]) and
-//! `project.newFile` (an empty file made on the server in a project, opened live),
+//! opens its offline copy when the server can't be reached: [`crate::offline`]),
+//! `project.newFile` (an empty file made on the server in a project, opened live) and
+//! `project.moveOpenFile` (the open tab's file into a project: uploaded first when it is on this
+//! computer),
 //! each on the server in Preferences unless `server` names another.
 
 use figcraft_collab::message::{Access, Admin, AdminReply, FileInfo, NewLink, ProjectInfo};
@@ -143,20 +145,25 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
-fn new_file(s: &mut Session, p: &Value) -> Result<Value> {
-    const CMD: &str = "project.newFile";
-    let (org, project) = (req_string(CMD, p, "org")?, req_string(CMD, p, "project")?);
-    let name = string(p, "name").map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Untitled".to_string());
-    let mut doc = figcraft_doc::Document::new(&name);
-    doc.repair();
-    let snapshot = figcraft_collab::Replica::new(doc).snapshot().map_err(|e| EngineError::Other(e.to_string()))?;
-    let (server, reply) = as_me(s, CMD, p, Admin::Publish { name, snapshot })?;
+/// Keep `snapshot` on the server as a new file of yours named `name`, and put it in `org`'s
+/// `project`: the new file's id. If it can't go into the project it is removed again, so nothing is
+/// left behind outside it.
+fn put_in_project(
+    s: &mut Session,
+    cmd: &str,
+    p: &Value,
+    name: String,
+    snapshot: Vec<figcraft_collab::Change>,
+    org: String,
+    project: String,
+) -> Result<(String, String)> {
+    let (server, reply) = as_me(s, cmd, p, Admin::Publish { name, snapshot })?;
     let file = match reply {
         AdminReply::Published { file, .. } | AdminReply::Hosted { file, .. } => file.id,
-        _ => return Err(bad(CMD, format!("{server} didn't keep the new file"))),
+        _ => return Err(bad(cmd, format!("{server} didn't keep the new file"))),
     };
-    let token = s.account_access(CMD, &server)?;
-    let moved = crate::account::ask(s, &server, &token, Some(Admin::MoveFile { file: file.clone(), org, project: project.clone() }));
+    let token = s.account_access(cmd, &server)?;
+    let moved = crate::account::ask(s, &server, &token, Some(Admin::MoveFile { file: file.clone(), org, project }));
     let failed = match moved {
         Ok((_, Some(AdminReply::Failed { reason }))) => Some(reason),
         Ok((_, None)) => Some(format!("{server} didn't answer")),
@@ -164,16 +171,81 @@ fn new_file(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(_) => None,
     };
     if let Some(reason) = failed {
-        // Not left behind outside the project: the new file is empty.
         let _ = crate::account::ask(s, &server, &token, Some(Admin::Remove { file }));
-        return Err(EngineError::Other(format!("the new file couldn't go into the project: {reason}")));
+        return Err(EngineError::Other(format!("the file couldn't go into the project: {reason}")));
     }
+    Ok((server, file))
+}
+
+/// The snapshot a new server file starts from.
+fn snapshot_of(doc: figcraft_doc::Document) -> Result<Vec<figcraft_collab::Change>> {
+    figcraft_collab::Replica::new(doc).snapshot().map_err(|e| EngineError::Other(e.to_string()))
+}
+
+fn new_file(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "project.newFile";
+    let (org, project) = (req_string(CMD, p, "org")?, req_string(CMD, p, "project")?);
+    let name = string(p, "name").map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Untitled".to_string());
+    let mut doc = figcraft_doc::Document::new(&name);
+    doc.repair();
+    let (server, file) = put_in_project(s, CMD, p, name, snapshot_of(doc)?, org, project.clone())?;
     let mut p = p.clone();
     p["file"] = json!(file);
     p["server"] = json!(server);
     let mut out = open(s, &p)?;
     out["file"] = json!(file);
     out["project"] = json!(project);
+    Ok(out)
+}
+
+/// `project.moveOpenFile`: the file in the open tab goes into a project. One already on the server
+/// (an organization file, or one you published there) just moves. A file on this computer is kept
+/// on the server as yours, goes into the project, and opens live in place of its tab: from then on
+/// it is an organization file. The file on disk stays as it was last saved.
+fn move_open_file(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "project.moveOpenFile";
+    let (org, project) = (req_string(CMD, p, "org")?, req_string(CMD, p, "project")?);
+    let server = crate::account::server_param(CMD, s, p)?;
+    let (uid, branch, path, doc) = s.ds().map(|d| (d.uid, d.branch_of.is_some(), d.path.clone(), d.doc.clone()))?;
+    if branch {
+        return Err(bad(CMD, "this tab shows a branch: move its main file instead"));
+    }
+    let live = s.live_of(uid);
+    let (session, active) = (live.id, live.status.active() || live.disconnected());
+    let on_server = live
+        .org_file
+        .as_ref()
+        .filter(|f| f.server.trim() == server.trim())
+        .map(|f| f.file.clone())
+        .or_else(|| live.published.as_ref().filter(|pb| pb.server.trim() == server.trim()).map(|pb| pb.file.clone()));
+    if let Some(file) = on_server {
+        let (server, _) = as_me(s, CMD, p, Admin::MoveFile { file: file.clone(), org: org.clone(), project: project.clone() })?;
+        // One you published is an organization file now: its offline copy is kept too.
+        s.live.mark_org_file(session, OrgFile { server: server.clone(), file: file.clone() });
+        s.doc_orgs.insert(uid, (server.clone(), org.clone()));
+        return Ok(json!({"server": server, "file": file, "org": org, "project": project, "uploaded": false}));
+    }
+    if active {
+        return Err(bad(
+            CMD,
+            "this file is in a live session that isn't yours on the organization's server: leave the session (collab.leave) to move your copy into a project",
+        ));
+    }
+    let name = doc.name.clone();
+    let (server, file) = put_in_project(s, CMD, p, name.clone(), snapshot_of((*doc).clone())?, org.clone(), project.clone())?;
+    // The tab on this computer gives way to the file on the server (what it had unsaved is there).
+    if let Some(i) = s.docs.iter().position(|d| d.uid == uid) {
+        s.execute("file.close", &json!({"index": i, "force": true}))?;
+    }
+    let mut p = p.clone();
+    p["file"] = json!(file);
+    p["server"] = json!(server);
+    let mut out = open(s, &p)?;
+    out["file"] = json!(file);
+    out["org"] = json!(org);
+    out["project"] = json!(project);
+    out["uploaded"] = json!(true);
+    out["from"] = json!(path);
     Ok(out)
 }
 
@@ -228,6 +300,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "{org, project, name? (default Untitled), server?} → the new file's session (as `project.open`) with file and project: an empty file made on the server in the project and opened live. Members who may add files to the project",
             false,
             new_file
+        ),
+        spec!(
+            "project.moveOpenFile",
+            "Move to project…",
+            "{org, project, server?} → {server, file, org, project, uploaded}: the file in the open tab goes into the project. An organization file, or one you published to the server, moves there (uploaded: false). A file on this computer is kept on the server as yours, goes into the project and opens live in place of its tab (uploaded: true, with the new session as `project.open` and from: the path on disk, which stays as it was last saved). The file's owner or the organization's admins",
+            false,
+            move_open_file
         ),
     ]
 }

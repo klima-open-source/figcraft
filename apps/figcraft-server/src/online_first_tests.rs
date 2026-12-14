@@ -100,3 +100,39 @@ fn without_a_copy_an_unreachable_server_is_an_error() {
     drop(server);
     assert!(a.execute("project.open", &json!({"server": url, "file": "never-opened"})).is_err(), "no copy: nothing to open");
 }
+
+#[test]
+fn a_file_on_this_computer_goes_online_in_a_project_and_moves_to_another() {
+    let (issuer, idp) = provider();
+    let (data, copies) = (TempDir::new("online-first-move"), TempDir::new("online-first-move-copies"));
+    let _server = crate::start_with(&config(data.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", _server.addr());
+    let mut a = app(&idp, &copies);
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Plantas"}));
+    let projects = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Redes"}))["projects"].clone();
+    let id_of = |name: &str| projects.as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["project"].clone();
+    let (plantas, redes) = (id_of("Plantas"), id_of("Redes"));
+    let files_in = |s: &mut Session, project: &Value| ex(s, "project.files", json!({"server": url, "org": org, "project": project}))["files"].clone();
+
+    // A new file on this computer, with unsaved work in it.
+    ex(&mut a, "file.new", json!({"name": "Plano"}));
+    let rect = ex(&mut a, "shape.rectangle", json!({"x": 10, "y": 10, "width": 40, "height": 30}))["id"].clone();
+    let tabs = a.docs.len();
+    let moved = ex(&mut a, "project.moveOpenFile", json!({"server": url, "org": org, "project": plantas}));
+    assert_eq!(moved["uploaded"], true, "{moved}");
+    pump(&mut [&mut a], "the file from the server", |s| live(s[0]));
+    assert_eq!(a.docs.len(), tabs, "the file from the server takes the local tab's place");
+    assert_eq!(a.ds().unwrap().doc.name, "Plano");
+    assert_eq!(x_of(&mut a, &rect), 10.0, "what was unsaved went with it");
+    assert_eq!(files_in(&mut a, &plantas)[0]["file"], moved["file"], "it is in the project");
+    assert!(a.live().org_file.is_some(), "an organization file now: its offline copy is kept");
+
+    // Moved again, to the other project: the same file, nothing uploaded.
+    let again = ex(&mut a, "project.moveOpenFile", json!({"server": url, "org": org, "project": redes}));
+    assert_eq!(again["uploaded"], false, "{again}");
+    assert_eq!(again["file"], moved["file"]);
+    assert!(files_in(&mut a, &plantas).as_array().unwrap().is_empty(), "it left the first project");
+    assert_eq!(files_in(&mut a, &redes)[0]["file"], moved["file"]);
+}
