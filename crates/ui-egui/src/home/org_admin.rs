@@ -183,6 +183,9 @@ pub struct OrgPage {
     previews_org: String,
     /// The name typed for a new file in the open folder.
     pub new_file: String,
+    /// When the projects and the open folder's files were last asked for again (the frame's time),
+    /// so changes others make (new files, renames, moves) show while the page is open.
+    refreshed: f64,
     /// Design system: the organization asked about, its answer (`org.designSystem`) and the form.
     design_for: Option<String>,
     pub(crate) design: Option<Value>,
@@ -360,6 +363,23 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
 
 /// The Projects section: the projects of the organizations you are in, as folders.
 pub(crate) fn projects_section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    let now = ui.input(|i| i.time);
+    let page_state = &mut app.ui.home_view.org_page;
+    if page_state.refreshed == 0.0 {
+        page_state.refreshed = now;
+    } else if now - page_state.refreshed >= super::org_recents::REFRESH {
+        page_state.refreshed = now;
+        // The open folder's files (or every folder's tiles) are asked for again too.
+        match page_state.folder.clone() {
+            Some(open) => {
+                page_state.previewed.remove(&open);
+            }
+            None => page_state.previewed.clear(),
+        }
+        let ctx = ui.ctx().clone();
+        orgs_ui::moved(app, &ctx);
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(super::org_recents::REFRESH));
     page(app, ui, t, tr("Projects"), draw_projects);
 }
 
@@ -1739,7 +1759,7 @@ fn folder_view(
                 let at = f["updated"].as_u64().or_else(|| f["created"].as_u64()).unwrap_or_default();
                 ui.painter().text(pos2(r.min.x + 12.0, r.max.y - 24.0), egui::Align2::LEFT_TOP, updated(at), regular(11.0), t.text_secondary);
                 if resp.clicked() && !waiting {
-                    acts.push(Act::Project("project.open", json!({"file": file, "org": org})));
+                    acts.push(Act::Project("project.open", json!({"file": file, "org": org, "project": id, "name": fname})));
                 }
                 if movable {
                     card_menu(ui, t, r, &resp, (org, &id), &file, &fname, waiting, acts);
@@ -1782,7 +1802,7 @@ fn card_menu(
     let items = |ui: &mut Ui, acts: &mut Vec<Act>| {
         if crate::right::menu_item(ui, tr("Open"), "") {
             if !waiting {
-                acts.push(Act::Project("project.open", json!({"file": file, "org": org})));
+                acts.push(Act::Project("project.open", json!({"file": file, "org": org, "project": project, "name": name})));
             }
             ui.close();
         }

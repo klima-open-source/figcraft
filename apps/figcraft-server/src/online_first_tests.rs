@@ -136,3 +136,40 @@ fn a_file_on_this_computer_goes_online_in_a_project_and_moves_to_another() {
     assert!(files_in(&mut a, &plantas).as_array().unwrap().is_empty(), "it left the first project");
     assert_eq!(files_in(&mut a, &redes)[0]["file"], moved["file"]);
 }
+
+#[test]
+fn a_rename_shows_for_everyone_in_projects_and_in_recents() {
+    let (issuer, idp) = provider();
+    let (data, copies) = (TempDir::new("online-first-rename"), TempDir::new("online-first-rename-copies"));
+    let _server = crate::start_with(&config(data.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", _server.addr());
+    let mut a = app(&idp, &copies);
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let project = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Plantas"}))["projects"][0]["project"].clone();
+    let made = ex(&mut a, "project.newFile", json!({"server": url, "org": org, "project": project, "name": "Plano"}));
+    pump(&mut [&mut a], "the new file", |s| live(s[0]));
+
+    // Someone else opens it, then leaves: it stays in their recents.
+    let mut b = app(&idp, &TempDir::new("online-first-rename-b"));
+    b.prefs = a.prefs.clone();
+    b.prefs.recent_org_files.clear();
+    ex(&mut b, "project.open", json!({"server": url, "file": made["file"], "org": org, "project": project, "name": "Plano"}));
+    pump(&mut [&mut a, &mut b], "the file for the second person", |s| live(s[1]));
+    let mut c = app(&idp, &TempDir::new("online-first-rename-c"));
+    c.prefs = b.prefs.clone();
+
+    // Renamed by the first person: the second one's tab says it, and so do their recents.
+    ex(&mut a, "file.rename", json!({"name": "Plano general"}));
+    pump(&mut [&mut a, &mut b], "the new name", |s| s[1].ds().is_ok_and(|d| d.doc.name == "Plano general"));
+    b.note_org_file_names();
+    let recent = ex(&mut b, "project.recent", json!({"server": url}));
+    assert_eq!(recent["files"][0]["name"], "Plano general", "{recent}");
+
+    // The project lists it by its new name, and a recents list that wasn't open learns it from there.
+    let listed = ex(&mut a, "project.files", json!({"server": url, "org": org, "project": project}));
+    assert_eq!(listed["files"][0]["name"], "Plano general", "{listed}");
+    assert_eq!(c.prefs.recent_org_files[0].name, "Plano", "not open: still the old name");
+    let recent = ex(&mut c, "project.recent", json!({"server": url, "refresh": true}));
+    assert_eq!(recent["files"][0]["name"], "Plano general", "{recent}");
+}

@@ -39,6 +39,20 @@ file goes online when it goes into a project:
 Only the file's owner or the organization's owners and admins may move it ([server.md](server.md#projects));
 for anyone else the server says no and the app shows its reason.
 
+## Renaming a file
+
+Anyone who can edit a file renames it (File › Rename, or the file name in the left panel), and the
+new name shows for everyone:
+
+- **In the file**: everyone who has it open sees the new name on its tab at once, as with any
+  other change.
+- **In Home › Projects**: the server takes the file's new name for its listing, so every
+  project's folder (and *Your files on the server*, *Shared with you*) shows it. While the page is
+  open it asks the server again every 30 seconds.
+- **In Home › Recents**: the organization files you opened on this computer show there, above
+  the files on disk (`project.recent`). Their names follow the open file, every project listing,
+  and, while Recents shows, a fresh look at their projects every 30 seconds.
+
 ## The offline copy
 
 While an organization file is open, the app keeps a copy of it in its config folder
