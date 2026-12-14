@@ -2391,7 +2391,10 @@ only: a host stops hosting it, a guest leaves it.
   `project.open` plus `file` and `project`; `project.moveOpenFile {org, project}` puts the open
   tab's file in the project → `{server, file, org, project, uploaded}`: a file on the server
   moves, a file on this computer is uploaded as yours and opens live in place of its tab
-  (`uploaded: true`, plus the session as `project.open` and `from`, its path on disk).
+  (`uploaded: true`, plus the session as `project.open` and `from`, its path on disk);
+  `project.recent {refresh?}` → `{server, files: [{server, file, org, project, name, opened}]}`,
+  the organization files opened on this computer (with `refresh`, their projects are asked for
+  their names first); `project.forgetRecent {file}` drops one from that list.
 - Sharing a file with people ([server.md](server.md#sharing-a-file-with-people)), each with
   `server?`: `sharing.info {file}`, `sharing.add {file, email, access? (edit|comment|view; default
   edit)}`, `sharing.remove {file, email}` and `sharing.general {file, access (edit|comment|view|

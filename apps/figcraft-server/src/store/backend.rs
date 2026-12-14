@@ -60,7 +60,18 @@ impl Backend for Store {
             return;
         }
         let (after, max_bytes) = (self.cfg.compact_after, self.cfg.compact_bytes);
+        let meta_path = self.dir(file).join(super::META);
         let Some(e) = self.files.get_mut(file) else { return };
+        // Renamed in the file (File › Rename, by anyone who edits it): the server's listing
+        // (projects, your files, shared with you) says the new name too.
+        let name = super::clean_name(&server.document().name);
+        if !name.is_empty() && name != e.meta.name {
+            let before = std::mem::replace(&mut e.meta.name, name);
+            if let Err(err) = super::write_json(&meta_path, &e.meta) {
+                log::error!("file {file}: its new name couldn't be kept: {err}");
+                e.meta.name = before;
+            }
+        }
         let Some(log) = e.log.as_mut() else { return };
         for j in &journal {
             match disk::record(j) {

@@ -20,6 +20,7 @@ pub mod account;
 pub mod home_recents;
 pub mod online;
 pub mod org_admin;
+pub mod org_recents;
 
 /// The section the home screen shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -75,6 +76,8 @@ pub struct Home {
     pub orgs: org_admin::OrgCheck,
     /// The Organization page's tab, search and forms.
     pub org_page: org_admin::OrgPage,
+    /// Recents' organization files: when their names were last asked for.
+    pub org_recents: org_recents::OrgRecents,
 }
 
 const SIDEBAR: f32 = 240.0;
@@ -424,6 +427,8 @@ fn recents(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     if open {
         app.open_dialog();
     }
+    // The organization's files opened here, named as they are called now.
+    org_recents::row(app, ui, t);
     // Join a file someone shared (the Join dialog shows what the join is doing).
     subheading(ui, t, tr("Join with a code"));
     ui.scope(|ui| {

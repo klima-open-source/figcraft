@@ -132,6 +132,10 @@ pub struct Prefs {
     /// [`online`]), most recently opened first, at most [`online::MAX_ONLINE_FILES`].
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "online::read")]
     pub online_files: Vec<online::OnlineFile>,
+    /// The organization files opened on this computer, most recently opened first, at most
+    /// [`crate::projects::MAX_RECENT_ORG_FILES`] (Home › Recents; `project.recent`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_org_files: Vec<crate::projects::RecentOrgFile>,
     /// Who you are signed in as on each server, with the provider's refresh token (a password:
     /// see [`crate::account`]), most recent first, at most [`crate::account::MAX_ACCOUNTS`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -301,6 +305,7 @@ impl Default for Prefs {
             session: Default::default(),
             file_views: Vec::new(),
             online_files: Vec::new(),
+            recent_org_files: Vec::new(),
             accounts: Vec::new(),
             remembered_logins: Vec::new(),
             getting_started_dismissed: false,

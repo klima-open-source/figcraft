@@ -85,6 +85,7 @@ impl Session {
     /// since its copy was written (the app calls this every few seconds). Returns how many copies
     /// were written. A copy that can't be written is logged and tried again next time.
     pub fn keep_offline_copies(&mut self) -> usize {
+        self.note_org_file_names();
         let Some(root) = self.live.offline_dir.clone() else { return 0 };
         let mut jobs = Vec::new();
         for l in self.live.iter() {

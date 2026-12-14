@@ -9,14 +9,101 @@
 //! `project.moveOpenFile` (the open tab's file into a project: uploaded first when it is on this
 //! computer),
 //! each on the server in Preferences unless `server` names another.
+//!
+//! The organization files opened on this computer are remembered ([`RecentOrgFile`], Home ›
+//! Recents): `project.recent` lists them, and with `refresh` asks their projects for their names
+//! now. A file's name follows it wherever it is known: in the open file (renamed by anyone in it),
+//! and in every project listing.
 
 use figcraft_collab::message::{Access, Admin, AdminReply, FileInfo, NewLink, ProjectInfo};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cmd::CommandSpec;
 use crate::offline::OrgFile;
 use crate::params::{get, req_string, string};
 use crate::{EngineError, Result, Session, bad, spec};
+
+/// Most organization files remembered as recent: opening another drops the oldest.
+pub const MAX_RECENT_ORG_FILES: usize = 30;
+
+/// An organization file opened on this computer (Home › Recents).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecentOrgFile {
+    /// The server (as Preferences names it), the file's id there, and its organization and project
+    /// (empty while unknown).
+    pub server: String,
+    pub file: String,
+    pub org: String,
+    pub project: String,
+    /// Its name, as last seen (empty until known).
+    pub name: String,
+    /// When it was last opened here (seconds since 1970).
+    pub opened: u64,
+}
+
+fn recent_json(r: &RecentOrgFile) -> Value {
+    json!({"server": r.server, "file": r.file, "org": r.org, "project": r.project, "name": r.name, "opened": r.opened})
+}
+
+impl Session {
+    /// Remember that `file` on `server` was opened now (first in the list).
+    fn opened_org_file(&mut self, server: &str, file: &str, org: Option<&str>, project: Option<&str>, name: Option<&str>) {
+        let list = &mut self.prefs.recent_org_files;
+        let mut r = list.iter().position(|r| r.server == server && r.file == file).map(|i| list.remove(i)).unwrap_or_default();
+        r.server = server.to_string();
+        r.file = file.to_string();
+        for (field, v) in [(&mut r.org, org), (&mut r.project, project), (&mut r.name, name)] {
+            if let Some(v) = v.map(str::trim).filter(|v| !v.is_empty()) {
+                *field = v.to_string();
+            }
+        }
+        r.opened = crate::cmd::comment::now_secs();
+        list.insert(0, r);
+        list.truncate(MAX_RECENT_ORG_FILES);
+        self.prefs_unsaved = true;
+    }
+
+    /// What a listing of `server` says about files: their names now, and the project they are in.
+    fn seen_org_files(&mut self, server: &str, org: &str, project: &str, files: &[FileInfo]) {
+        for r in self.prefs.recent_org_files.iter_mut().filter(|r| r.server == server) {
+            let Some(f) = files.iter().find(|f| f.id == r.file) else { continue };
+            let changed = r.name != f.name || r.org != org || r.project != project;
+            if changed {
+                r.name.clone_from(&f.name);
+                r.org = org.to_string();
+                r.project = project.to_string();
+                self.prefs_unsaved = true;
+            }
+        }
+    }
+
+    /// The names of the organization files open in tabs, as their documents say now (renamed by
+    /// you or by anyone else in the file): the recent files list says them too. The desktop app
+    /// calls this every few seconds.
+    pub fn note_org_file_names(&mut self) {
+        let open: Vec<(String, String, String)> = self
+            .live
+            .iter()
+            .filter_map(|l| {
+                let f = l.org_file.as_ref()?;
+                let ds = self.docs.iter().find(|d| Some(d.uid) == l.doc_uid)?;
+                Some((f.server.clone(), f.file.clone(), ds.document_itself().name.clone()))
+            })
+            .collect();
+        for (server, file, name) in open {
+            let name = name.trim();
+            if let Some(r) = self.prefs.recent_org_files.iter_mut().find(|r| r.server == server && r.file == file)
+                && !name.is_empty()
+                && r.name != name
+            {
+                r.name = name.to_string();
+                self.prefs_unsaved = true;
+            }
+        }
+    }
+}
 
 fn access_name(a: Option<Access>) -> &'static str {
     a.map_or("none", Access::id)
@@ -93,9 +180,12 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
 fn files(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "project.files";
     let (org, project) = (req_string(CMD, p, "org")?, req_string(CMD, p, "project")?);
-    let (server, reply) = as_me(s, CMD, p, Admin::ProjectFiles { org, project })?;
+    let (server, reply) = as_me(s, CMD, p, Admin::ProjectFiles { org: org.clone(), project: project.clone() })?;
     match reply {
-        AdminReply::Files(files) => Ok(json!({"server": server, "files": files.iter().map(file_json).collect::<Vec<_>>()})),
+        AdminReply::Files(files) => {
+            s.seen_org_files(&server, &org, &project, &files);
+            Ok(json!({"server": server, "files": files.iter().map(file_json).collect::<Vec<_>>()}))
+        }
         _ => Err(bad(CMD, format!("{server} doesn't keep projects (update the server)"))),
     }
 }
@@ -135,7 +225,9 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     match crate::account::ask(s, &server, &token, Some(Admin::OpenProjectFile { file: file.clone() })) {
         Ok((_, Some(AdminReply::Link(link)))) => {
             let org = string(p, "org").map(|o| o.trim().to_string()).filter(|o| !o.is_empty());
-            join_org_file(s, CMD, &server, &file, org.as_deref(), &link)
+            let out = join_org_file(s, CMD, &server, &file, org.as_deref(), &link)?;
+            s.opened_org_file(&server, &file, org.as_deref(), string(p, "project").as_deref(), string(p, "name").as_deref());
+            Ok(out)
         }
         Ok((_, Some(AdminReply::Failed { reason }))) => Err(EngineError::Other(reason)),
         Ok((_, None)) => Err(EngineError::Other(format!("{server} didn't answer"))),
@@ -249,6 +341,46 @@ fn move_open_file(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(out)
 }
 
+/// `project.recent`: the organization files opened here; with `refresh`, their projects are asked
+/// for their names first (a project that can't be asked keeps the names last seen).
+fn recent(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "project.recent";
+    let server = crate::account::server_param(CMD, s, p)?;
+    if crate::params::boolean(p, "refresh").unwrap_or(false) && s.signed_in(&server).is_some() {
+        let mut asked: Vec<(String, String)> = Vec::new();
+        for r in s.prefs.recent_org_files.iter().filter(|r| r.server == server && !r.org.is_empty() && !r.project.is_empty()) {
+            if !asked.iter().any(|(o, pr)| *o == r.org && *pr == r.project) {
+                asked.push((r.org.clone(), r.project.clone()));
+            }
+        }
+        for (org, project) in asked {
+            match files(s, &json!({"org": org, "project": project, "server": server})) {
+                Ok(_) => {}
+                // Waiting for the server's answer: the command runs again once it is in.
+                Err(EngineError::Waiting) => return Err(EngineError::Waiting),
+                Err(e) => log::info!("{CMD}: a project's files couldn't be listed: {e}"),
+            }
+        }
+    }
+    let list: Vec<Value> = s.prefs.recent_org_files.iter().filter(|r| r.server == server).map(recent_json).collect();
+    Ok(json!({"server": server, "files": list}))
+}
+
+/// `project.forgetRecent`: drop a file from the organization files opened here (it stays on the
+/// server).
+fn forget_recent(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "project.forgetRecent";
+    let file = req_string(CMD, p, "file")?;
+    let server = crate::account::server_param(CMD, s, p)?;
+    let before = s.prefs.recent_org_files.len();
+    s.prefs.recent_org_files.retain(|r| !(r.server == server && r.file == file));
+    let forgotten = s.prefs.recent_org_files.len() < before;
+    if forgotten {
+        s.prefs_unsaved = true;
+    }
+    Ok(json!({"forgotten": forgotten}))
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         spec!(
@@ -290,7 +422,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "project.open",
             "Open project file",
-            "{file, org? (the organization whose project holds it: once the file arrives it follows the organization's design system, as `org.applyDesignSystem`), server?} → the new session (as `collab.join`) with access: edit|comment|view, what you may do there by your role, and offline: false. When the server can't be reached and this computer keeps an offline copy of the file, the copy opens instead, not connected: {session, offline: true, file, server, name, saved (when it was last in step with the server, seconds since 1970)}; `collab.reconnect` syncs it",
+            "{file, org? (the organization whose project holds it: once the file arrives it follows the organization's design system, as `org.applyDesignSystem`), project? (the project it is in), name? (its name; both for the recent files: `project.recent`), server?} → the new session (as `collab.join`) with access: edit|comment|view, what you may do there by your role, and offline: false. When the server can't be reached and this computer keeps an offline copy of the file, the copy opens instead, not connected: {session, offline: true, file, server, name, saved (when it was last in step with the server, seconds since 1970)}; `collab.reconnect` syncs it",
             false,
             open
         ),
@@ -307,6 +439,20 @@ pub fn specs() -> Vec<CommandSpec> {
             "{org, project, server?} → {server, file, org, project, uploaded}: the file in the open tab goes into the project. An organization file, or one you published to the server, moves there (uploaded: false). A file on this computer is kept on the server as yours, goes into the project and opens live in place of its tab (uploaded: true, with the new session as `project.open` and from: the path on disk, which stays as it was last saved). The file's owner or the organization's admins",
             false,
             move_open_file
+        ),
+        spec!(
+            "project.recent",
+            "Recent organization files",
+            "{refresh? (ask their projects for their names now), server?} → {server, files: [{server, file, org, project, name, opened}]}: the organization files opened on this computer, most recently opened first. Names follow renames: in an open file, and in every project listing",
+            false,
+            recent
+        ),
+        spec!(
+            "project.forgetRecent",
+            "Remove from recents",
+            "{file, server?} → {forgotten}: drop a file from the organization files opened here; it stays on the server",
+            false,
+            forget_recent
         ),
     ]
 }
