@@ -196,6 +196,40 @@ fn the_app_signs_in_with_a_password_and_invited_outsiders_get_an_account() {
 }
 
 #[test]
+fn a_remembered_password_signs_in_again_without_typing_it() {
+    let (base, auth) = service();
+    let dir = TempDir::new("password-remember");
+    let mut cfg = config(dir.path());
+    cfg.accounts_password_base = base.clone();
+    let server = crate::start_full(&cfg, None, None, None).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = Session::new();
+    a.live.install(Box::new(NetLink::new(Arc::new(|| {})).with_guest_config(quick)));
+    keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+
+    let first = ex(&mut a, "account.signInPassword", json!({"server": url, "login": "ada@ext.test", "password": "s3cret", "remember": true}));
+    assert_eq!(first["remembered"], true, "{first}");
+    assert!(
+        !format!("{:?}", a.prefs).contains("s3cret") && !serde_json::to_string(&a.prefs).unwrap().contains("s3cret"),
+        "the password isn't in the preferences"
+    );
+    let methods = ex(&mut a, "account.methods", json!({"server": url}));
+    assert_eq!(methods["remembered"], json!({"login": "ada@ext.test", "password": true}));
+
+    ex(&mut a, "account.signOut", json!({"server": url}));
+    let logins = auth.lock().unwrap().seen.iter().filter(|s| s.path == "/auth/login/").count();
+    let again = ex(&mut a, "account.signInPassword", json!({"server": url, "login": "ada@ext.test"}));
+    assert_eq!((again["signedIn"].as_bool(), again["usedSavedPassword"].as_bool()), (Some(true), Some(true)), "{again}");
+    assert!(auth.lock().unwrap().seen.iter().filter(|s| s.path == "/auth/login/").count() > logins, "signed in at the service again");
+    assert!(a.execute("account.signInPassword", &json!({"server": url, "login": "bob@ext.test"})).is_err(), "kept only for its own user name");
+
+    let forgot = ex(&mut a, "account.forgetPassword", json!({"server": url}));
+    assert_eq!(forgot["forgot"], true);
+    assert_eq!(ex(&mut a, "account.methods", json!({"server": url}))["remembered"], Value::Null);
+    assert!(a.execute("account.signInPassword", &json!({"server": url, "login": "ada@ext.test"})).is_err(), "nothing kept any more");
+}
+
+#[test]
 fn a_token_the_service_doesnt_know_is_refused() {
     let (base, _auth) = service();
     let dir = TempDir::new("password-bad-token");

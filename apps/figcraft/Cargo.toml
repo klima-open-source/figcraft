@@ -44,8 +44,13 @@ env_logger = { version = "0.11", default-features = false, features = ["auto-col
 # (GlobalizationPreferences.Languages), controllers for prototypes (Gaming.Input.Gamepad) and the
 # account's name a first start signs work with (`user_name`: Windows.System.User). `System_UserProfile`
 # already pulls in `System`; it is named to say why the app asks the account for its name.
+# The system's credential store, where a remembered sign-in password is kept (src/keychain.rs).
+keyring-core = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 craft-update = { workspace = true }
+# Where a remembered sign-in password is kept: the Credential Manager.
+windows-native-keyring-store = { version = "1.1", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
     "UI_ViewManagement",
     "System_UserProfile",
@@ -70,6 +75,9 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 # which account this process runs as. `getuid` through `libc` needs unsafe, which the workspace
 # forbids; rustix is already in the build at this version, and this adds only its `process` module.
 rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
+# Where a remembered sign-in password is kept: the Secret Service (GNOME Keyring, KWallet), over
+# the zbus already in the build.
+zbus-secret-service-keyring-store = { version = "1.0", features = ["rt-async-io-crypto-rust"] }
 
 # Finder double-clicks, Open With, Dock drops and `open -a FigCraft file.figcraft` arrive as a
 # kAEOpenDocuments Apple event, which winit 0.30 doesn't handle. This crate (also used by GridCraft,
@@ -77,6 +85,8 @@ rustix = { version = "1.1", default-features = false, features = ["std", "proces
 # unsafe, which the workspace forbids). Pinned exactly: review the diff before bumping.
 [target.'cfg(target_os = "macos")'.dependencies]
 fmv-macos-events = "=0.1.0"
+# Where a remembered sign-in password is kept: the login Keychain.
+apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
 # Paste reads the clipboard's public.png as is, keeping the screen density a screenshot records.
 # `NSEvent`: the modifier keys held as the app starts (Shift skips the last session, start_shift.rs).
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSEvent"] }

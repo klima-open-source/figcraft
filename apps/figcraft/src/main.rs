@@ -38,6 +38,7 @@ mod cursor_theme;
 mod file_watch;
 mod gamepad;
 mod graphics;
+mod keychain;
 mod launch_profile;
 mod nightly_session;
 mod process_identity;
@@ -421,6 +422,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let args = args::parse(&args);
+    keychain::use_system_store();
     if let Some(flag) = args.unknown.first() {
         eprintln!(
             "Kligma: unknown option {flag}\nUsage: figcraft [--control PORT] [--automation-read-root DIR]... [--automation-write-root DIR]... [--automation-allow-server URL]... [FILE | figcraft://join?...]..."

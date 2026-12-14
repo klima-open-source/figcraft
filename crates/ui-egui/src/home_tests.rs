@@ -1525,3 +1525,41 @@ fn the_sign_in_window_offers_only_what_the_server_signs_in_with() {
     let s = shapes(&mut u);
     assert!(texts(&s).iter().any(|(t, _, _)| t.starts_with("Continue in the browser")), "with a provider, the browser too");
 }
+
+#[test]
+fn the_password_shows_with_the_eye_button_and_a_kept_one_needs_no_typing() {
+    use crate::dialogs::sign_in::SignInUi;
+    let mut u = first_run();
+    let kept = json!({"provider": false, "password": true, "choosePassword": null, "remembered": {"login": "ada", "password": true}});
+    u.app.ui.sign_in = Some(SignInUi::answered("ws://127.0.0.1:9/", kept));
+    u.ctx.enable_accesskit();
+    u.frame(vec![]);
+    let s = shapes(&mut u);
+    assert!(
+        has_text(&s, "ada") && has_text(&s, "Saved on this computer") && has_text(&s, "Forget saved password"),
+        "the kept sign-in: {:?}",
+        texts(&s)
+    );
+    let eye = |u: &mut Ui| {
+        let nodes: Vec<_> = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect();
+        let node = nodes.into_iter().find(|n| n.label() == Some("Show password")).expect("a button named Show password");
+        assert_eq!(node.role(), Role::Button);
+        node.toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    assert!(!eye(&mut u), "hidden at first");
+    // The window has the keyboard: Tab reaches the eye button from its first field, without walking
+    // the screen behind it; Space presses it and the password shows.
+    assert_eq!(crate::a11y::focused_name(&u.ctx), "User name", "the form has the keyboard");
+    let mut reached = false;
+    for _ in 0..3 {
+        press(&mut u, Key::Tab);
+        if crate::a11y::focused_name(&u.ctx) == "Show password" {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab never reached the eye button");
+    press(&mut u, Key::Space);
+    u.frame(vec![]);
+    assert!(eye(&mut u), "pressed: the password shows");
+}

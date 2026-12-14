@@ -57,6 +57,69 @@ pub struct SignedIn {
 /// [`SignedIn::how`] for a sign-in with an email address and a password.
 pub const PASSWORD: &str = "password";
 
+/// A user name whose password the system's credential store keeps for `server` (the password is
+/// never in the preferences: see [`keychain`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RememberedLogin {
+    pub server: String,
+    pub login: String,
+}
+
+/// The system's credential store (the macOS Keychain, Windows Credential Manager, the Secret
+/// Service on Linux): the app sets it as `keyring_core`'s default store at start. Without one (the
+/// CLI, tests, the web), nothing is kept and the answer says why.
+mod keychain {
+    /// The item's name in the store: what people see in Keychain Access or Credential Manager.
+    fn service(server: &str) -> String {
+        let host = server.split("://").nth(1).unwrap_or(server).trim_end_matches('/');
+        format!("Kligma ({host})")
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn entry(server: &str, login: &str) -> Result<keyring_core::Entry, String> {
+        keyring_core::Entry::new(&service(server), login).map_err(|e| match e {
+            keyring_core::Error::NoDefaultStore => "this computer has no password store Kligma can use".to_string(),
+            e => format!("the password store refused it: {e}"),
+        })
+    }
+
+    /// Keep `password` for `login` on `server`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save(server: &str, login: &str, password: &str) -> Result<(), String> {
+        entry(server, login)?.set_password(password).map_err(|e| format!("the password store refused it: {e}"))
+    }
+
+    /// The password kept for `login` on `server`, if any.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load(server: &str, login: &str) -> Option<String> {
+        entry(server, login).ok()?.get_password().ok().filter(|p| !p.is_empty())
+    }
+
+    /// Forget the password kept for `login` on `server` (none kept: nothing to do).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn forget(server: &str, login: &str) {
+        if let Ok(e) = entry(server, login) {
+            match e.delete_credential() {
+                Ok(()) | Err(keyring_core::Error::NoEntry) => {}
+                Err(why) => log::warn!("account: couldn't remove a kept password: {why}"),
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn save(_: &str, _: &str, _: &str) -> Result<(), String> {
+        let _ = service;
+        Err("the browser version can't keep passwords".into())
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub fn load(_: &str, _: &str) -> Option<String> {
+        None
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub fn forget(_: &str, _: &str) {}
+}
+
 impl std::fmt::Debug for SignedIn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SignedIn").field("server", &self.server).field("issuer", &self.issuer).field("email", &self.email).finish_non_exhaustive()
@@ -108,6 +171,27 @@ impl Session {
         self.prefs.accounts.insert(0, record);
         self.prefs.accounts.truncate(MAX_ACCOUNTS);
         self.prefs_unsaved = true;
+    }
+
+    /// The user name whose password is kept for `server`, if any.
+    pub fn remembered_login(&self, server: &str) -> Option<&str> {
+        self.prefs.remembered_logins.iter().find(|r| r.server == server.trim()).map(|r| r.login.as_str())
+    }
+
+    fn remember_login(&mut self, server: &str, login: &str) {
+        self.prefs.remembered_logins.retain(|r| r.server != server);
+        self.prefs.remembered_logins.insert(0, RememberedLogin { server: server.to_string(), login: login.to_string() });
+        self.prefs.remembered_logins.truncate(MAX_ACCOUNTS);
+        self.prefs_unsaved = true;
+    }
+
+    /// Forget the password kept for `server` (and which user name it was for).
+    fn forget_login(&mut self, server: &str) -> bool {
+        let Some(login) = self.remembered_login(server).map(str::to_string) else { return false };
+        keychain::forget(server, &login);
+        self.prefs.remembered_logins.retain(|r| r.server != server);
+        self.prefs_unsaved = true;
+        true
     }
 
     fn forget_sign_in(&mut self, server: &str) {
@@ -227,7 +311,16 @@ fn methods(s: &mut Session, p: &Value) -> Result<Value> {
         "password": !info.password.is_empty(),
         "passwordService": info.password,
         "choosePassword": choose,
+        "remembered": remembered_json(s, &server),
     }))
+}
+
+/// The user name kept for `server` and whether its password is still in the store, or null.
+fn remembered_json(s: &Session, server: &str) -> Value {
+    match s.remembered_login(server) {
+        Some(login) => json!({"login": login, "password": keychain::load(server, login).is_some()}),
+        None => Value::Null,
+    }
 }
 
 /// Where someone chooses (or resets) their password at sign-in service `service`.
@@ -239,16 +332,21 @@ fn sign_in_password(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "account.signInPassword";
     let server = server_param(CMD, s, p)?;
     let login = string(p, "email").or_else(|| string(p, "login")).map(|l| l.trim().to_string()).unwrap_or_default();
-    let password = p.get("password").and_then(Value::as_str).unwrap_or_default().to_string();
+    let remember = p.get("remember").and_then(Value::as_bool);
+    let typed = p.get("password").and_then(Value::as_str).unwrap_or_default().to_string();
+    // No password given: the one kept for this user name, when there is one.
+    let saved = typed.is_empty() && s.remembered_login(&server) == Some(login.as_str());
+    let password = if saved { keychain::load(&server, &login).unwrap_or_default() } else { typed };
     if login.is_empty() || password.is_empty() {
-        return Err(bad(CMD, "give `email` (or your user name) and `password`"));
+        return Err(bad(CMD, "give `login` (your user name) and `password`"));
     }
     let (info, _) = ask(s, &server, "", None)?;
     if info.password.is_empty() {
         return Err(bad(CMD, format!("{server} doesn't sign people in with an email address and a password: use account.signIn")));
     }
     let service = info.password.clone();
-    let req = NetRequest::PasswordToken { service: service.clone(), grant: PasswordGrant::SignIn { login, password } };
+    let req =
+        NetRequest::PasswordToken { service: service.clone(), grant: PasswordGrant::SignIn { login: login.clone(), password: password.clone() } };
     let tokens = match s.net(req)?.0 {
         // The service's answer (a wrong password, too many tries) is not a malformed call: say only it.
         NetReply::Tokens(r) => r.map_err(EngineError::Other)?,
@@ -268,9 +366,29 @@ fn sign_in_password(s: &mut Session, p: &Value) -> Result<Value> {
         since: now(),
         how: PASSWORD.into(),
     };
-    let out = json!({"signedIn": true, "account": record.json()});
+    let mut out = json!({"signedIn": true, "account": record.json(), "usedSavedPassword": saved});
     s.keep_sign_in(record);
     s.renewed(&server, &tokens);
+    match remember {
+        Some(true) => match keychain::save(&server, &login, &password) {
+            Ok(()) => {
+                if s.remembered_login(&server).is_some_and(|l| l != login) {
+                    s.forget_login(&server);
+                }
+                s.remember_login(&server, &login);
+                out["remembered"] = json!(true);
+            }
+            Err(why) => {
+                out["remembered"] = json!(false);
+                out["notRemembered"] = json!(why);
+            }
+        },
+        Some(false) => {
+            s.forget_login(&server);
+            out["remembered"] = json!(false);
+        }
+        None => out["remembered"] = json!(s.remembered_login(&server) == Some(login.as_str())),
+    }
     Ok(out)
 }
 
@@ -279,6 +397,12 @@ fn status(s: &mut Session, p: &Value) -> Result<Value> {
     let server = string(p, "server").unwrap_or_else(|| s.prefs.publish_server.clone());
     let here = s.signed_in(&server).map(SignedIn::json);
     Ok(json!({"server": server.trim(), "signedIn": here.is_some(), "account": here, "accounts": all}))
+}
+
+fn forget_password(s: &mut Session, p: &Value) -> Result<Value> {
+    let server = server_param("account.forgetPassword", s, p)?;
+    let forgot = s.forget_login(&server);
+    Ok(json!({"server": server, "forgot": forgot}))
 }
 
 fn sign_out(s: &mut Session, p: &Value) -> Result<Value> {
@@ -363,16 +487,23 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "account.methods",
             "Ways to sign in",
-            "{server? (default: the server in Preferences)} → {server, provider (signs in with its identity provider: account.signIn), issuer, password (signs in with an email address and a password: account.signInPassword), passwordService (where), choosePassword (the page where someone chooses or resets their password, or null)}: asks the server",
+            "{server? (default: the server in Preferences)} → {server, provider (signs in with its identity provider: account.signIn), issuer, password (signs in with an email address and a password: account.signInPassword), passwordService (where), choosePassword (the page where someone chooses or resets their password, or null), remembered ({login, password (whether it is still kept)} or null: the user name kept with `remember`)}: asks the server",
             false,
             methods
         ),
         spec!(
             "account.signInPassword",
-            "Sign in with email and password",
-            "{server? (default: the server in Preferences), email (or your user name), password} → {signedIn: true, account: {server, issuer, id, email, name, since, how}}: signs in at the sign-in service the server names (the password goes there only, never to the server, and is in no result or log). The first time, choose your password on the page `account.methods` gives as choosePassword",
+            "Sign in with user name and password",
+            "{server? (default: the server in Preferences), login (your user name), email? (the same as login, for older callers), password? (left out: the one kept for this user name), remember? (true: keep the password in this computer's password store — Keychain, Credential Manager, the Secret Service — for the next sign-in; false: forget it; left out: as it was)} → {signedIn: true, account: {server, issuer, id, email, name, since, how}, usedSavedPassword, remembered (whether a password is kept now), notRemembered? (why it couldn't be kept)}: signs in at the sign-in service the server names (the password goes there only, never to the server, and is in no result or log). The first time, choose your password on the page `account.methods` gives as choosePassword",
             false,
             sign_in_password
+        ),
+        spec!(
+            "account.forgetPassword",
+            "Forget saved password",
+            "{server? (default: the server in Preferences)} → {server, forgot (whether one was kept)}: removes the password kept for the next sign-in from this computer's password store",
+            false,
+            forget_password
         ),
         spec!(
             "account.status",
