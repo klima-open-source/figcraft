@@ -96,7 +96,7 @@ pub(crate) fn check(app: &mut FigApp, ctx: &egui::Context) {
     }
     app.ui.home_view.orgs = OrgCheck { asked: account.clone(), manages: false, member: false };
     let Some((server, email)) = account else {
-        if matches!(app.ui.home_view.section, Section::Organization | Section::Projects) {
+        if matches!(app.ui.home_view.section, Section::Organization | Section::OrgProjects) {
             app.ui.home_view.section = Section::Recents;
         }
         return;

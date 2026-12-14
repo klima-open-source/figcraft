@@ -233,6 +233,9 @@ pub struct Shared {
     pub view: Option<SharedLink>,
     /// `None`: a server older than comment links, or a share made before them.
     pub comment: Option<SharedLink>,
+    /// When the links stop opening (seconds since 1970, UTC); `None`: never.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires: Option<u64>,
 }
 
 impl Shared {
@@ -375,18 +378,19 @@ pub enum NetRequest {
     Upload(PublishOptions),
     /// Change who else gets into `file` on the server at `server` (its address, with `?key=…`, or
     /// the file's `owner` token): revoke the links with these ids, then, to `create`, make a new
-    /// edit link and view link with their join codes ([`LiveLink::share`]).
-    /// With `account` (an access token), as the person signed in, who owns the file.
-    Share { server: String, file: String, owner: String, revoke: Vec<String>, create: bool, account: Option<String> },
+    /// edit link and view link with their join codes ([`LiveLink::share`]), which stop opening at
+    /// `expires` (seconds since 1970; `None`: never). With `account` (an access token), as the
+    /// person signed in, who owns the file.
+    Share { server: String, file: String, owner: String, revoke: Vec<String>, create: bool, account: Option<String>, expires: Option<u64> },
     /// Ask the server at `server` about its hosting and, with a file's owner token, manage that
     /// file ([`LiveLink::hosting`]).
     Hosting { server: String, file: String, owner: String, req: Option<Admin> },
     /// A web page or picture at `url` (`http` or `https`), for a link card's preview
     /// ([`LiveLink::web`]).
     Web { url: String },
-    /// A plugin's request to an address its manifest allows (`https`, `GET` or `HEAD`), with no
-    /// redirects followed ([`LiveLink::http`]).
-    Http { url: String, method: String },
+    /// A plugin's request to an address its manifest allows (`https`, one of its methods), with
+    /// the headers and body it checked, and no redirects followed ([`LiveLink::http`]).
+    Http { url: String, method: String, headers: Vec<(String, String)>, body: Vec<u8> },
     /// Open an account connection to the server at `server`: where people sign in (an empty
     /// `token`), or as the person an access token names, with their answer to `req`.
     Account { server: String, token: String, req: Option<Admin> },
@@ -488,7 +492,10 @@ impl NetRequest {
                 a == b && f == g && x == y
             }
             (NetRequest::Web { url: a }, NetRequest::Web { url: b }) => a == b,
-            (NetRequest::Http { url: a, method: x }, NetRequest::Http { url: b, method: y }) => a == b && x == y,
+            // What a plugin sends decides the answer: only the very same request stands for it.
+            (NetRequest::Http { url: a, method: x, headers: h, body: d }, NetRequest::Http { url: b, method: y, headers: i, body: e }) => {
+                a == b && x == y && h == i && d == e
+            }
             // Asking where to sign in and acting signed in are different answers.
             (NetRequest::Account { server: a, token: s, req: x }, NetRequest::Account { server: b, token: t, req: y }) => {
                 a == b && s.is_empty() == t.is_empty() && x.as_ref().map(discriminant) == y.as_ref().map(discriminant)
@@ -609,6 +616,8 @@ pub struct PublishOptions {
     /// An access token for the server: without its key, the file is published as the person
     /// signed in, who owns it ([`crate::account`]). Never logged.
     pub account: Option<String>,
+    /// When the links for others stop opening (seconds since 1970, UTC; `None`: never).
+    pub expires: Option<u64>,
 }
 
 /// The networking behind live sessions, installed by the app ([`Lives::install`]). It carries
@@ -676,9 +685,9 @@ pub trait LiveLink: Send {
     fn web(&mut self, _url: &str) -> std::result::Result<WebPage, String> {
         Err(NO_WEB.into())
     }
-    /// A plugin's `method` request to `url` ([`NetRequest::Http`]); waits, a few seconds at most.
-    /// The caller has checked both against the plugin's manifest.
-    fn http(&mut self, _url: &str, _method: &str) -> std::result::Result<HttpResponse, String> {
+    /// A plugin's `method` request to `url` with its `headers` and `body` ([`NetRequest::Http`]);
+    /// waits, a few seconds at most. The caller has checked them against the plugin's manifest.
+    fn http(&mut self, _url: &str, _method: &str, _headers: &[(String, String)], _body: &[u8]) -> std::result::Result<HttpResponse, String> {
         Err(NO_HTTP.into())
     }
     /// What the server at `server` says about its hosting, and with a file's owner token
@@ -701,6 +710,7 @@ pub trait LiveLink: Send {
         _file: &str,
         _revoke: &[String],
         _create: bool,
+        _expires: Option<u64>,
     ) -> std::result::Result<Option<Shared>, String> {
         Err(NO_ACCOUNTS.into())
     }
@@ -724,24 +734,32 @@ pub trait LiveLink: Send {
         Err(NO_ACCOUNTS.into())
     }
     /// See [`NetRequest::Share`]; waits for the server. Errors never echo the key or the token.
-    fn share(&mut self, _server: &str, _file: &str, _owner: &str, _revoke: &[String], _create: bool) -> std::result::Result<Option<Shared>, String> {
+    fn share(
+        &mut self,
+        _server: &str,
+        _file: &str,
+        _owner: &str,
+        _revoke: &[String],
+        _create: bool,
+        _expires: Option<u64>,
+    ) -> std::result::Result<Option<Shared>, String> {
         Err(NO_HOSTING.into())
     }
     /// Send `req` and wait for the answer (through the methods above).
     fn request(&mut self, req: NetRequest) -> NetReply {
         match req {
-            NetRequest::Share { server, file, revoke, create, account: Some(token), .. } => {
-                NetReply::Share(self.share_as_account(&server, &token, &file, &revoke, create))
+            NetRequest::Share { server, file, revoke, create, account: Some(token), expires, .. } => {
+                NetReply::Share(self.share_as_account(&server, &token, &file, &revoke, create, expires))
             }
-            NetRequest::Share { server, file, owner, revoke, create, account: None } => {
-                NetReply::Share(self.share(&server, &file, &owner, &revoke, create))
+            NetRequest::Share { server, file, owner, revoke, create, account: None, expires } => {
+                NetReply::Share(self.share(&server, &file, &owner, &revoke, create, expires))
             }
             NetRequest::Plugins { server, req } => NetReply::Plugins(self.plugins(&server, req)),
             NetRequest::Library { link, req } => NetReply::Library(self.library(&link, req)),
             NetRequest::Upload(o) => NetReply::Upload(self.upload(o)),
             NetRequest::Hosting { server, file, owner, req } => NetReply::Hosting(self.hosting(&server, &file, &owner, req)),
             NetRequest::Web { url } => NetReply::Web(self.web(&url)),
-            NetRequest::Http { url, method } => NetReply::Http(self.http(&url, &method)),
+            NetRequest::Http { url, method, headers, body } => NetReply::Http(self.http(&url, &method, &headers, &body)),
             NetRequest::Account { server, token, req } => NetReply::Account(self.account(&server, &token, req)),
             NetRequest::SignIn { issuer, resource, client_id } => NetReply::Tokens(self.sign_in(&issuer, &resource, &client_id)),
             NetRequest::Refresh { issuer, resource, client_id, refresh } => NetReply::Tokens(self.refresh(&issuer, &resource, &client_id, &refresh)),

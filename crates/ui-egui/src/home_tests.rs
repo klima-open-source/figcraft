@@ -924,7 +924,7 @@ fn a_jam_file_is_a_document_open_and_drops_take() {
 /// the `Cmd/Ctrl + ,` shortcut as well as by clicking Preferences in the sidebar.
 #[test]
 fn home_screen_preferences_shortcut_and_sidebar_access() {
-    let _keys = COMMA_KEY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _keys = crate::shortcuts_tests::user_keys();
     let mut u = first_run();
     u.app.ui.home = true;
     u.frame(vec![]);
@@ -956,7 +956,7 @@ fn home_screen_preferences_shortcut_and_sidebar_access() {
 /// front of the home screen.
 #[test]
 fn the_reopen_closed_tab_shortcut_works_on_the_home_screen() {
-    let _keys = COMMA_KEY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _keys = crate::shortcuts_tests::user_keys();
     let dir = std::env::temp_dir().join(format!("figcraft-home-reopen-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("only.figcraft").to_string_lossy().into_owned();
@@ -975,10 +975,6 @@ fn the_reopen_closed_tab_shortcut_works_on_the_home_screen() {
     assert!(!u.app.ui.home, "the reopened file is in front");
 }
 
-/// The tests that press Cmd/Ctrl+, or Shift+Cmd/Ctrl+T take turns: one of them changes those keys, and
-/// the keys the user chose are the whole app's here, not each test's.
-static COMMA_KEY: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// Puts the default keys of these commands back when the test ends, a failing one too.
 struct DefaultKeys<'a>(&'a mut Ui, &'static [&'static str]);
 
@@ -994,7 +990,7 @@ impl Drop for DefaultKeys<'_> {
 /// home screen too, instead of opening Preferences.
 #[test]
 fn a_key_taken_from_preferences_runs_its_new_command_on_the_home_screen() {
-    let _keys = COMMA_KEY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _keys = crate::shortcuts_tests::user_keys();
     let dir = std::env::temp_dir().join(format!("figcraft-home-reopen-comma-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("only.figcraft").to_string_lossy().into_owned();
@@ -1020,7 +1016,7 @@ fn a_key_taken_from_preferences_runs_its_new_command_on_the_home_screen() {
 /// last closed file gone, the press only reports it and the file closed before stays closed.
 #[test]
 fn a_discarded_pass_does_not_reopen_a_second_tab_on_the_home_screen() {
-    let _keys = COMMA_KEY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _keys = crate::shortcuts_tests::user_keys();
     let dir = std::env::temp_dir().join(format!("figcraft-home-reopen-discard-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let first = dir.join("first.figcraft").to_string_lossy().into_owned();
@@ -1443,7 +1439,7 @@ fn projects_show_as_folders_that_open_on_their_files() {
         ..Default::default()
     });
     u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", false);
-    u.app.ui.home_view.section = Section::Projects;
+    u.app.ui.home_view.section = Section::OrgProjects;
     let page = &mut u.app.ui.home_view.org_page;
     page.previews.insert("p1".into(), vec![json!({"file": "f1", "name": "Sign-in screen", "updated": 1})]);
     page.previews.insert("p2".into(), vec![]);
@@ -1494,7 +1490,7 @@ fn a_file_card_moves_to_another_project_through_its_menu() {
         ..Default::default()
     });
     u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", true);
-    u.app.ui.home_view.section = Section::Projects;
+    u.app.ui.home_view.section = Section::OrgProjects;
     let page = &mut u.app.ui.home_view.org_page;
     page.previews.insert("p1".into(), vec![json!({"file": "f1", "name": "Sign-in screen", "updated": 1})]);
     page.previews.insert("p2".into(), vec![]);
