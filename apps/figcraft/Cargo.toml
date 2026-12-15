@@ -43,6 +43,8 @@ arboard = { workspace = true, features = ["image-data", "wayland-data-control"] 
 webbrowser = { workspace = true }
 image = { workspace = true }
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+# The system's credential store, where a remembered sign-in password is kept (src/keychain.rs).
+keyring-core = { workspace = true }
 
 # The board timer's music (src/sound.rs): the default sound output through WASAPI on Windows and
 # Core Audio on macOS (Apache-2.0). Linux and the BSDs use `pulseaudio` below instead, as cpal's
@@ -54,9 +56,6 @@ cpal = { version = "0.18", default-features = false }
 # (GlobalizationPreferences.Languages), controllers for prototypes (Gaming.Input.Gamepad) and the
 # account's name a first start signs work with (`user_name`: Windows.System.User). `System_UserProfile`
 # already pulls in `System`; it is named to say why the app asks the account for its name.
-# The system's credential store, where a remembered sign-in password is kept (src/keychain.rs).
-keyring-core = { workspace = true }
-
 [target.'cfg(windows)'.dependencies]
 craft-update = { workspace = true }
 # Where a remembered sign-in password is kept: the Credential Manager.
