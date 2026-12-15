@@ -249,6 +249,10 @@ icons! {
     Timer,
     Pause,
     Vote,
+    /// The timer's music: a speaker with two sound waves, and the same speaker crossed out
+    /// (muted).
+    Sound,
+    SoundOff,
     /// A measurement: a dimension line with arrowheads between two end ticks.
     Measure,
     /// The Annotation tool: a note with two lines of text, its leader running down to the dot
@@ -260,8 +264,12 @@ icons! {
     PopIn,
     /// People in an organization: two heads and shoulders, one behind the other.
     People,
-    /// A folder (an organization's project): a body with a tab on its top left.
+    /// A folder of the project library: a box with a tab at its top left.
     Folder,
+    /// A new folder: the folder with a plus inside.
+    FolderPlus,
+    /// A favourite: a solid five-pointed star.
+    StarFilled,
 }
 
 /// Points along a circular arc from angle `a0` to `a1` (radians, y down: increasing is clockwise).

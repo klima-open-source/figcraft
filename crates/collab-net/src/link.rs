@@ -277,7 +277,7 @@ impl LiveLink for NetLink {
         if o.account.is_some() && !server.secure && !server.loopback() {
             return Err("a sign-in is only sent over wss:// (or ws:// to this machine): it would be readable on the network".into());
         }
-        let job = Publish { server, key, name: o.name, doc: o.doc, share: o.share, account: o.account };
+        let job = Publish { server, key, name: o.name, doc: o.doc, share: o.share, account: o.account, expires: o.expires };
         let guest = Guest::publish(job, cfg, inbox.clone()).map_err(|e| format!("can't start the connection: {e}"))?;
         self.started(session, Active::Guest(guest), inbox);
         Ok(())
@@ -299,12 +299,28 @@ impl LiveLink for NetLink {
         hosting(server, file, owner, req, &self.limits)
     }
 
-    fn share(&mut self, server: &str, file: &str, owner: &str, revoke: &[String], create: bool) -> Result<Option<Shared>, String> {
-        share(server, file, owner, None, revoke, create, &self.limits)
+    fn share(
+        &mut self,
+        server: &str,
+        file: &str,
+        owner: &str,
+        revoke: &[String],
+        create: bool,
+        expires: Option<u64>,
+    ) -> Result<Option<Shared>, String> {
+        share(server, file, owner, None, revoke, create, expires, &self.limits)
     }
 
-    fn share_as_account(&mut self, server: &str, token: &str, file: &str, revoke: &[String], create: bool) -> Result<Option<Shared>, String> {
-        share(server, file, "", Some(token), revoke, create, &self.limits)
+    fn share_as_account(
+        &mut self,
+        server: &str,
+        token: &str,
+        file: &str,
+        revoke: &[String],
+        create: bool,
+        expires: Option<u64>,
+    ) -> Result<Option<Shared>, String> {
+        share(server, file, "", Some(token), revoke, create, expires, &self.limits)
     }
 
     fn account(&mut self, server: &str, token: &str, req: Option<Admin>) -> Result<(Accounts, Option<AdminReply>), String> {
@@ -331,8 +347,8 @@ impl LiveLink for NetLink {
         crate::fetch::web(url)
     }
 
-    fn http(&mut self, url: &str, method: &str) -> Result<HttpResponse, String> {
-        crate::fetch::http(url, method)
+    fn http(&mut self, url: &str, method: &str, headers: &[(String, String)], body: &[u8]) -> Result<HttpResponse, String> {
+        crate::fetch::http(url, method, headers, body)
     }
 
     fn background(&mut self, job: u64, req: NetRequest) -> bool {
@@ -344,8 +360,8 @@ impl LiveLink for NetLink {
                 NetRequest::Library { link, req } => NetReply::Library(manage::library(&link, req, &limits, CONNECT)),
                 NetRequest::Upload(o) => NetReply::Upload(upload(o, &limits)),
                 NetRequest::Hosting { server, file, owner, req } => NetReply::Hosting(hosting(&server, &file, &owner, req, &limits)),
-                NetRequest::Share { server, file, owner, revoke, create, account } => {
-                    NetReply::Share(share(&server, &file, &owner, account.as_deref(), &revoke, create, &limits))
+                NetRequest::Share { server, file, owner, revoke, create, account, expires } => {
+                    NetReply::Share(share(&server, &file, &owner, account.as_deref(), &revoke, create, expires, &limits))
                 }
                 NetRequest::Account { server, token, req } => NetReply::Account(account(&server, &token, req, &limits)),
                 NetRequest::SignIn { issuer, resource, client_id } => {
@@ -357,7 +373,7 @@ impl LiveLink for NetLink {
                 NetRequest::Revoke { issuer, client_id, refresh } => NetReply::Revoked(crate::oauth::revoke(&issuer, &client_id, &refresh)),
                 NetRequest::PasswordToken { service, grant } => NetReply::Tokens(password_token(&service, grant)),
                 NetRequest::Web { url } => NetReply::Web(crate::fetch::web(&url)),
-                NetRequest::Http { url, method } => NetReply::Http(crate::fetch::http(&url, &method)),
+                NetRequest::Http { url, method, headers, body } => NetReply::Http(crate::fetch::http(&url, &method, &headers, &body)),
             };
             inbox.push(Event::Net { job, reply: Box::new(reply) });
         });
@@ -495,12 +511,13 @@ fn share(
     account: Option<&str>,
     revoke: &[String],
     create: bool,
+    expires: Option<u64>,
     limits: &NetLimits,
 ) -> Result<Option<Shared>, String> {
     let (endpoint, query) = Endpoint::parse(server)?;
     let key = requests::server_key(None, query);
     requests::key_over_tls(&endpoint, key.as_deref())?;
-    manage::share(&endpoint, key.as_deref(), account, file, owner, revoke, create, limits, CONNECT)
+    manage::share(&endpoint, key.as_deref(), account, file, owner, revoke, create, expires, limits, CONNECT)
 }
 
 /// One request to the plugin directory at `server` (its key in the address's query, if any).

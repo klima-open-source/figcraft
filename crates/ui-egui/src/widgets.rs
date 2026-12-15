@@ -635,13 +635,7 @@ fn sync_text_field_owner(ui: &mut Ui, id: Id, current_val: &str) -> (Option<Stri
 
 /// Discard an editor's active draft and surrender focus.
 fn clear_field_editor(ui: &mut Ui, id: Id) {
-    ui.data_mut(|d| {
-        d.remove::<String>(id.with("editing"));
-        d.remove::<SelectionSnapshot>(id.with("owner_sel"));
-        d.remove::<Option<f64>>(id.with("owner_val"));
-        d.remove::<Option<f64>>(id.with("adopt"));
-        d.remove::<String>(id.with("owner_text"));
-    });
+    forget_field_draft(ui.ctx(), id);
     ui.memory_mut(|m| m.surrender_focus(id.with("te")));
 }
 
@@ -716,7 +710,7 @@ fn number_field_impl(
     let hovered = field_resp.hovered() || lead_resp.hovered() || editing.is_some();
     ui.painter().rect_filled(rect, CornerRadius::same(5), t.field);
     if editing.is_some() {
-        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, crate::theme::ACCENT), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.focus), StrokeKind::Inside);
     } else if hovered {
         ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.field_hover_border), StrokeKind::Inside);
     }
@@ -1009,12 +1003,46 @@ pub fn password_field(ui: &mut Ui, id: Id, value: &str, width: f32, name: &str, 
 /// A multi-line text field across the panel (descriptions, notes) that commits when it loses
 /// focus: returns the new text then, when it changed. The draft lives only while it has focus.
 pub fn multiline_field(ui: &mut Ui, id: Id, value: &str, hint: &str, rows: usize) -> Option<String> {
+    multiline_in(ui, id, value, hint, rows, regular(11.0))
+}
+
+/// [`multiline_field`] for code, in a monospace font.
+pub fn code_field(ui: &mut Ui, id: Id, value: &str, hint: &str, rows: usize) -> Option<String> {
+    multiline_in(ui, id, value, hint, rows, egui::FontId::monospace(11.0))
+}
+
+/// What multiline field `id` holds while it has focus (its text not yet committed).
+pub fn multiline_draft(ui: &Ui, id: Id) -> Option<String> {
+    ui.memory(|m| m.has_focus(id.with("te"))).then(|| ui.data(|d| d.get_temp(id.with("editing")))).flatten()
+}
+
+/// Drop what text, number or multiline field `id` holds unsaved: a focus lost after this commits
+/// nothing, and with focus kept it starts again from its value.
+pub fn forget_field_draft(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| {
+        d.remove::<String>(id.with("editing"));
+        d.remove::<SelectionSnapshot>(id.with("owner_sel"));
+        d.remove::<Option<f64>>(id.with("owner_val"));
+        d.remove::<Option<f64>>(id.with("adopt"));
+        d.remove::<String>(id.with("owner_text"));
+    });
+}
+
+fn multiline_in(ui: &mut Ui, id: Id, value: &str, hint: &str, rows: usize, font: egui::FontId) -> Option<String> {
     cancel_retargeted_field_save(ui, id);
     let t = Tokens::get(ui.ctx());
     let te = id.with("te");
     let focused = ui.memory(|m| m.has_focus(te));
-    let mut text: String = if focused { ui.data(|d| d.get_temp(id)).unwrap_or_else(|| value.to_string()) } else { value.to_string() };
-    let mut done = false;
+    // A draft is dropped when the selection or the value it was typed over changes (another
+    // layer's field). It is kept only while the field has focus: one the field held last frame
+    // lost the focus before the field was drawn (Tab, a click on the canvas), and still commits;
+    // one from a field that was hidden meanwhile was never seen leaving, and is dropped.
+    let (draft, snap) = sync_text_field_owner(ui, id, value);
+    let frame = ui.ctx().cumulative_frame_nr();
+    let held = ui.data(|d| d.get_temp::<u64>(id.with("held"))).is_some_and(|f| f + 1 == frame);
+    let left = !focused && held && draft.is_some();
+    let mut text = if focused || left { draft.clone().unwrap_or_else(|| value.to_string()) } else { value.to_string() };
+    let mut done = left;
     ui.horizontal(|ui| {
         ui.add_space(PAD);
         let w = ui.available_width() - PAD;
@@ -1023,21 +1051,32 @@ pub fn multiline_field(ui: &mut Ui, id: Id, value: &str, hint: &str, rows: usize
                 egui::TextEdit::multiline(&mut text)
                     .id(te)
                     .frame(egui::Frame::NONE)
-                    .font(regular(11.0))
+                    .font(font)
                     .hint_text(hint)
                     .desired_rows(rows)
                     .desired_width(w - 12.0),
             )
         });
         crate::shortcuts::release_field_for_save(&r.inner);
-        done = r.inner.lost_focus();
+        done |= r.inner.lost_focus();
     });
     if done {
-        ui.data_mut(|d| d.remove::<String>(id));
+        clear_field_editor(ui, id);
         return (text != value).then_some(text);
     }
     if ui.memory(|m| m.has_focus(te)) {
-        ui.data_mut(|d| d.insert_temp(id, text));
+        ui.data_mut(|d| {
+            if draft.is_none() {
+                if let Some(s) = snap {
+                    d.insert_temp(id.with("owner_sel"), s);
+                }
+                d.insert_temp(id.with("owner_text"), value.to_string());
+            }
+            d.insert_temp(id.with("editing"), text);
+            d.insert_temp(id.with("held"), frame);
+        });
+    } else {
+        clear_field_editor(ui, id);
     }
     None
 }
@@ -1079,7 +1118,7 @@ fn text_field_in(ui: &mut Ui, id: Id, value: &str, rect: Rect, placeholder: &str
     a11y::text(&resp, name, &shown);
     ui.painter().rect_filled(rect, CornerRadius::same(5), t.field);
     if editing.is_some() {
-        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, crate::theme::ACCENT), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.focus), StrokeKind::Inside);
     } else if resp.hovered() {
         ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.field_hover_border), StrokeKind::Inside);
     }
@@ -1173,7 +1212,7 @@ pub(crate) fn search_box(ui: &mut Ui, field: Rect, id: Id, text: &mut String, hi
     let align = if rtl { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
     let r = field_editor_aligned(ui, editor, id, text, hint, false, align);
     if r.has_focus() {
-        ui.painter().rect_stroke(field, CornerRadius::same(5), Stroke::new(1.0, crate::theme::ACCENT), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(field, CornerRadius::same(5), Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
     }
     r
 }
@@ -1187,7 +1226,7 @@ pub fn text_input(ui: &mut Ui, id: Id, text: &mut String, width: f32, hint: &str
     ui.painter().rect_filled(rect, CornerRadius::same(5), t.field);
     let r = field_editor(ui, rect, id, text, hint, false);
     if r.has_focus() {
-        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, crate::theme::ACCENT), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.focus), StrokeKind::Inside);
     } else if ui.rect_contains_pointer(rect) {
         ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.field_hover_border), StrokeKind::Inside);
     }
@@ -1680,7 +1719,8 @@ pub fn canvas_banner<R>(ctx: &egui::Context, id: Id, canvas: Rect, add: impl FnO
 
 /// Where a dragged row will land: an accent line across `x0..x1` at `y`.
 pub fn insertion_line(painter: &egui::Painter, x0: f32, x1: f32, y: f32) {
-    painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(2.0, crate::theme::ACCENT));
+    let t = Tokens::get(painter.ctx());
+    painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(2.0, crate::theme::accent_over(&t, t.panel)));
 }
 
 /// What a drag carries, following the pointer at `at`: `galley` in a small outlined box above
@@ -1691,7 +1731,7 @@ pub fn drag_ghost(ctx: &egui::Context, at: egui::Pos2, galley: std::sync::Arc<eg
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("drag_ghost")));
     let r = Rect::from_min_size(at + vec2(14.0, 10.0), galley.size() + vec2(16.0, 8.0));
     painter.rect_filled(r, CornerRadius::same(5), t.panel);
-    painter.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0, crate::theme::ACCENT), StrokeKind::Inside);
+    painter.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0, crate::theme::accent_over(&t, t.panel)), StrokeKind::Inside);
     painter.galley(r.min + vec2(8.0, 4.0), galley, t.text);
 }
 
@@ -1782,11 +1822,17 @@ pub fn slider(
         let x = x_of(v);
         p.rect_filled(Rect::from_min_max(track.min, pos2(x, track.max.y)), CornerRadius::same(2), t.accent);
         p.circle_filled(pos2(x, track.center().y), 6.0, Color32::WHITE);
-        let ring = if resp.hovered() || resp.dragged() { crate::theme::ACCENT } else { t.border_strong };
+        let ring = if resp.hovered() || resp.dragged() { crate::theme::accent_over(&t, t.panel) } else { t.border_strong };
         p.circle_stroke(pos2(x, track.center().y), 6.0, Stroke::new(1.0, ring));
+    }
+    if resp.has_focus() {
+        p.rect_stroke(rect, CornerRadius::same(5), Stroke::new(2.0, t.focus), StrokeKind::Inside);
     }
     if resp.double_clicked() {
         return Some((None, true));
+    }
+    if let Some(v) = slider_keys(ui, &resp, value, min, max) {
+        return Some((Some(v), true));
     }
     if (resp.dragged() || resp.clicked() || resp.drag_started())
         && let Some(pos) = resp.interact_pointer_pos()
@@ -1798,6 +1844,50 @@ pub fn slider(
         return value.map(|v| (Some(v), true));
     }
     None
+}
+
+/// What the keys do to a [`slider`] that has the keyboard: the left and down arrows take a
+/// twentieth of the range off, the right and up arrows add one (a hundredth with Shift), Home and
+/// End go to either end. A mixed value moves from the start. The arrows stay with the slider
+/// instead of moving the keyboard elsewhere, the first one after the slider took the keyboard
+/// included.
+fn slider_keys(ui: &Ui, resp: &Response, value: Option<f64>, min: f64, max: f64) -> Option<f64> {
+    if !resp.has_focus() {
+        return None;
+    }
+    ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
+    let now = value.unwrap_or(min);
+    let mut arrows = 0;
+    let to = ui.input_mut(|i| {
+        let step = (max - min) / if i.modifiers.shift { 100.0 } else { 20.0 };
+        use egui::Key;
+        let mods = i.modifiers;
+        let steps = [(Key::ArrowLeft, -1.0), (Key::ArrowDown, -1.0), (Key::ArrowRight, 1.0), (Key::ArrowUp, 1.0)]
+            .into_iter()
+            .map(|(key, dir)| {
+                let n = i.count_and_consume_key(mods, key);
+                arrows += n;
+                n as f64 * dir
+            })
+            .sum::<f64>();
+        let to = if i.consume_key(mods, Key::Home) {
+            min
+        } else if i.consume_key(mods, Key::End) {
+            max
+        } else if steps != 0.0 {
+            now + steps * step
+        } else {
+            return None;
+        };
+        Some(to.clamp(min, max))
+    });
+    // The lock only holds from the frame after the slider took the keyboard (by Tab, say): an
+    // arrow pressed before that is the slider's too, so the move to the next control it would
+    // also make is called off.
+    if arrows > 0 {
+        ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
+    to
 }
 
 /// [`swatch`] with the screen reader's name for the field it belongs to, so a panel's swatches
@@ -1874,7 +1964,7 @@ pub fn checkbox_tri(ui: &mut Ui, state: Option<bool>, label: &str) -> bool {
     let rtl = rtl(ui);
     let b = flip_rect(rtl, rect, Rect::from_min_size(pos2(rect.min.x, rect.center().y - 7.0), vec2(14.0, 14.0)));
     if state != Some(false) {
-        ui.painter().rect_filled(b, CornerRadius::same(3), t.accent);
+        crate::theme::accent_box(ui.painter(), &t, b, CornerRadius::same(3), t.accent);
         icons::paint(ui.painter(), b.shrink(1.5), if state.is_some() { Icon::Check } else { Icon::Minus }, t.accent_on);
     } else {
         ui.painter().rect_stroke(b, CornerRadius::same(3), Stroke::new(1.0, t.border_strong), StrokeKind::Inside);
@@ -1892,10 +1982,10 @@ pub fn radio(ui: &mut Ui, on: bool, label: &str) -> bool {
     let rtl = rtl(ui);
     let c = pos2(flip_x(rtl, rect, rect.min.x + 7.0), rect.center().y);
     if on {
-        ui.painter().circle_filled(c, 7.0, t.accent);
+        ui.painter().circle(c, 7.0, t.accent, Stroke::new(1.0, t.accent_edge));
         ui.painter().circle_filled(c, 2.5, t.accent_on);
     } else {
-        ui.painter().circle_stroke(c, 6.5, Stroke::new(1.0, if resp.hovered() { crate::theme::ACCENT } else { t.border_strong }));
+        ui.painter().circle_stroke(c, 6.5, Stroke::new(1.0, if resp.hovered() { crate::theme::accent_over(&t, t.panel) } else { t.border_strong }));
     }
     let align = if rtl { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
     ui.painter().text(pos2(flip_x(rtl, rect, rect.min.x + 22.0), rect.center().y), align, label, regular(11.0), t.text);
@@ -1921,6 +2011,9 @@ pub fn button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> Respons
     ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
     if !primary {
         ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.border_strong), StrokeKind::Inside);
+    } else if enabled {
+        // An accent as light (or dark) as the panel keeps the button's shape with an edge.
+        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.accent_edge), StrokeKind::Inside);
     }
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, regular(11.0), text);
     resp
@@ -1975,7 +2068,7 @@ pub fn text_field_inline(ui: &mut Ui, id: Id, value: &str, rect: Rect, font: egu
     match buf {
         Some(mut text) => {
             ui.painter().rect_filled(rect.expand(2.0), CornerRadius::same(4), t.panel);
-            ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(4), Stroke::new(1.0, crate::theme::ACCENT), StrokeKind::Inside);
+            ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(4), Stroke::new(1.0, t.focus), StrokeKind::Inside);
             // The editor is at least the theme's field height; centred on a shorter row it
             // keeps its text on the row's middle line instead of hanging below it (#2318).
             let edit = Rect::from_center_size(rect.center(), vec2(rect.width(), rect.height().max(FIELD_H)));

@@ -79,7 +79,8 @@ pub(crate) fn signed_in(addr: std::net::SocketAddr, token: &str) -> Raw {
 pub(crate) fn ask(raw: &mut Raw, req: Admin) -> AdminReply {
     raw.send(&ClientMsg::Admin(req));
     match raw.next() {
-        ServerMsg::Admin(r) => *r,
+        // As a client does: the forms with link expiry read back as the plain ones.
+        ServerMsg::Admin(r) => r.read(),
         other => panic!("answered {other:?}"),
     }
 }

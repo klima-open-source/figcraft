@@ -26,12 +26,15 @@ pub mod guard;
 pub mod icons;
 pub mod keymap;
 pub mod measure;
+pub mod projects;
 pub mod proto_run;
 pub mod restore;
 mod selection;
 mod sharing;
+pub mod tab_groups;
 pub use assets::components;
 pub use assets::library;
+pub use assets::library_builtin;
 pub use assets::library_relink;
 pub use assets::library_server;
 pub use assets::library_swap;
@@ -45,8 +48,10 @@ pub use automation::inspect;
 pub use automation::params;
 pub use boards::board;
 pub use boards::board_grid;
+pub use boards::board_mermaid;
 pub use boards::board_table;
 pub use boards::board_templates;
+pub use boards::timer_music;
 pub use canvas::al_keys;
 pub use canvas::arc_handles;
 pub use canvas::booleans;
@@ -63,6 +68,7 @@ pub use canvas::textpreview;
 pub use canvas::tools;
 pub use canvas::vectoredit;
 pub use content::datafill;
+pub use content::markdown_doc;
 pub use content::synthetic;
 pub use content::synthetic_ds;
 pub use content::templates;
@@ -83,6 +89,7 @@ pub use dev::tailwind;
 pub use dev::uno_export;
 pub use dev::visual_compare;
 pub use extensions::plugin_directory;
+pub(crate) use extensions::plugin_store;
 pub(crate) use extensions::plugin_team;
 pub use extensions::plugins;
 pub use extensions::widgets;
@@ -104,7 +111,7 @@ pub use sharing::org_design;
 pub use sharing::org_skills;
 pub use sharing::orgs;
 pub use sharing::people;
-pub use sharing::projects;
+pub use sharing::projects as org_projects;
 pub use sharing::skill_folder;
 pub use sharing::team;
 
@@ -112,7 +119,7 @@ pub use batch::{BatchScope, BatchStep};
 pub use cmd::{CommandSpec, all_commands, find_command};
 pub use figcraft_collab;
 pub use figcraft_doc as doc;
-pub use figcraft_svg::looks_like_svg;
+pub use figcraft_svg::{looks_like_svg, svg_input_byte_limit};
 pub use tools::{PointerEvent, PointerKind, ToolId};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,12 +139,12 @@ mod session;
 mod view_state;
 
 pub use derived::{changed_nodes, normalize};
-pub use doc_state::{DocState, History, HistoryEntry, Interaction, PREVIEW_READ_ONLY, Preedit, TextEdit, VersionPreview};
+pub use doc_state::{DocState, Footprint, History, HistoryEntry, Interaction, PREVIEW_READ_ONLY, Preedit, TextEdit, VersionPreview};
 pub use error::{EngineError, Result, bad};
 pub use file_views::{FileView, MAX_FILE_VIEWS, PageView};
 pub use prefs::{
-    AgentSettings, Clipboard, DefaultProps, MAX_RECENT_ACTIONS, Prefs, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SIZES, UiRequest, WhenAppClosed,
-    agents_consent, clamp_ui_scale,
+    ACCENT_PRESETS, AgentSettings, Clipboard, DEFAULT_ACCENT, DefaultProps, MAX_RECENT_ACTIONS, Prefs, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SIZES,
+    UiRequest, WhenAppClosed, agents_consent, clamp_ui_scale, parse_accent,
 };
 pub use session::Forward;
 pub use view_state::ViewState;
@@ -167,6 +174,11 @@ pub struct Session {
     /// Nesting depth of [`Session::grouped`]; tabs closed while it is above zero are kept in
     /// `closed_in_group` so a failed group can bring them back.
     group_depth: usize,
+    /// Nesting depth of [`Session::execute`] (a batch runs its steps inside it).
+    exec_depth: usize,
+    /// A change of the font stand-ins made by the commands running now: settled when the outermost
+    /// command or group ends ([`fonts::settle_stand_ins`]).
+    pub(crate) stand_in_change: Option<fonts::StandInChange>,
     closed_in_group: Vec<DocState>,
     /// The files of the tabs closed in this session, the last closed last, for
     /// `file.reopenClosed` (at most `MAX_CLOSED_TABS`).
@@ -195,10 +207,14 @@ pub struct Session {
     pub live: live::Lives,
     /// Commands the UI runs without waiting on a server ([`Session::start_background`]).
     pub background: background::Background,
+    /// The home screen's folders and favourites (`projects.*`); files opened or saved join it.
+    pub projects: projects::Projects,
     /// Session restore: the last run's session while it is on offer, online files on their way.
     pub restore: restore::State,
     /// Access tokens for the servers you are signed in to (in memory only; [`account`]).
     pub(crate) access_tokens: account::AccessTokens,
+    /// The tab bar's groups of tabs (`tabGroup.*`).
+    pub tab_groups: tab_groups::TabGroups,
     /// Live agent events (comment changes), shared with the control channel's `events.poll`.
     pub events: Arc<events::EventLog>,
     /// Events recorded inside a group: (kind, document, path, data).
@@ -211,6 +227,12 @@ pub struct Session {
     pub agent: Option<String>,
     /// Where an attached AI agent last worked ([`Session::agent_presence_at`]): display only.
     pub agent_presence: Option<agent::AgentPresence>,
+    /// Whether the window's Agent tab has a model to send to, set by the app each frame
+    /// (`object.renameFromContent` asks it); headless sessions leave it at `None`.
+    pub agent_model: agent::AgentModel,
+    /// A call is acting on a file brought forward from behind the tab in front
+    /// ([`Session::bring_forward`]); the user's tab comes back when it ends.
+    pub(crate) behind_front: bool,
     /// The instance "Go to main component" came from, while the main it went to is still the
     /// selection there (`component.returnToInstance`).
     pub(crate) return_point: Option<cmd::component::ReturnPoint>,
@@ -242,6 +264,8 @@ mod al_grid_tests;
 mod al_keys_tests;
 #[cfg(test)]
 mod al_nesting_tests;
+#[cfg(test)]
+mod animation_style_tests;
 #[cfg(test)]
 mod annotation_categories_tests;
 #[cfg(test)]
@@ -295,6 +319,10 @@ mod board_ink_pens_tests;
 #[cfg(test)]
 mod board_link_tests;
 #[cfg(test)]
+mod board_mention_tests;
+#[cfg(test)]
+mod board_mermaid_tests;
+#[cfg(test)]
 mod board_mindmap_down_tests;
 #[cfg(test)]
 mod board_mindmap_drag_tests;
@@ -317,9 +345,13 @@ mod board_route_around_tests;
 #[cfg(test)]
 mod board_shape_fit_tests;
 #[cfg(test)]
+mod board_stack_tests;
+#[cfg(test)]
 mod board_sticker_tests;
 #[cfg(test)]
 mod board_table_columns_tests;
+#[cfg(test)]
+mod board_table_csv_export_tests;
 #[cfg(test)]
 mod board_table_paste_tests;
 #[cfg(test)]
@@ -330,6 +362,8 @@ mod board_tables_tests;
 mod board_tape_tests;
 #[cfg(test)]
 mod board_tests;
+#[cfg(test)]
+mod board_timer_music_tests;
 #[cfg(test)]
 mod board_tools_tests;
 #[cfg(test)]
@@ -379,6 +413,10 @@ mod component_codegen_tests;
 #[cfg(test)]
 mod component_cycle_tests;
 #[cfg(test)]
+mod component_docs_tests;
+#[cfg(test)]
+mod component_map_tests;
+#[cfg(test)]
 mod components_behaviour_tests;
 #[cfg(test)]
 mod components_scale_tests;
@@ -427,6 +465,8 @@ mod doc_list_paths_tests;
 #[cfg(test)]
 mod doc_urls_tests;
 #[cfg(test)]
+mod document_plugin_data_tests;
+#[cfg(test)]
 mod double_click_tests;
 #[cfg(test)]
 mod draw_tools_tests;
@@ -436,6 +476,8 @@ mod duplicate_as_instances_tests;
 mod duplicate_map_tests;
 #[cfg(test)]
 mod duplicate_spacing_tests;
+#[cfg(test)]
+mod dynamic_stroke_tests;
 #[cfg(test)]
 mod effects_tests;
 #[cfg(test)]
@@ -509,6 +551,8 @@ mod huge_stroke_tests;
 #[cfg(test)]
 mod id_params_behaviour_tests;
 #[cfg(test)]
+mod image_alt_tests;
+#[cfg(test)]
 mod image_crop_tests;
 #[cfg(test)]
 mod image_data_tests;
@@ -516,6 +560,8 @@ mod image_data_tests;
 mod image_edit_tests;
 #[cfg(test)]
 mod image_hit_tests;
+#[cfg(test)]
+mod image_place_queue_tests;
 #[cfg(test)]
 mod image_readable_tests;
 #[cfg(test)]
@@ -561,6 +607,8 @@ mod library_asset_counts_tests;
 #[cfg(test)]
 mod library_beacon_tests;
 #[cfg(test)]
+mod library_builtin_tests;
+#[cfg(test)]
 mod library_mode_counts_tests;
 #[cfg(test)]
 mod library_path_tests;
@@ -587,6 +635,8 @@ mod live_layer_link_tests;
 #[cfg(test)]
 mod live_library_tests;
 #[cfg(test)]
+mod live_opening_page_tests;
+#[cfg(test)]
 mod live_peer_cap_tests;
 #[cfg(test)]
 mod live_share_tests;
@@ -601,6 +651,8 @@ mod lock_behaviour_tests;
 #[cfg(test)]
 mod locked_ratio_layout_tests;
 #[cfg(test)]
+mod markdown_doc_tests;
+#[cfg(test)]
 mod marquee_behaviour_tests;
 #[cfg(test)]
 mod mask_tests;
@@ -612,6 +664,12 @@ mod measure_tests;
 mod menu_gaps_tests;
 #[cfg(test)]
 mod mind_map_handle_tests;
+#[cfg(test)]
+mod motion_svg_tests;
+#[cfg(test)]
+mod motion_video_tests;
+#[cfg(test)]
+mod motion_webm_tests;
 #[cfg(test)]
 mod move_shortcut_tests;
 #[cfg(test)]
@@ -648,6 +706,8 @@ mod page_delete_neighbour_tests;
 mod page_opening_tests;
 #[cfg(test)]
 mod page_target_tests;
+#[cfg(test)]
+mod page_undo_tests;
 #[cfg(test)]
 mod paint_index_tests;
 #[cfg(test)]
@@ -713,6 +773,8 @@ mod profile_photo_tests;
 #[cfg(test)]
 mod progressive_blur_tests;
 #[cfg(test)]
+mod projects_tests;
+#[cfg(test)]
 mod prop_order_tests;
 #[cfg(test)]
 mod property_copy_tests;
@@ -744,6 +806,8 @@ mod proto_run_tests;
 mod proto_tail_tests;
 #[cfg(test)]
 mod raw_tests;
+#[cfg(test)]
+mod rename_content_tests;
 #[cfg(test)]
 mod reopen_tests;
 #[cfg(test)]
@@ -800,6 +864,8 @@ mod shift_double_click_tests;
 mod shortcut_parity_tests;
 #[cfg(test)]
 mod sketch_import_tests;
+#[cfg(test)]
+mod slot_settings_tests;
 #[cfg(test)]
 mod slot_tests;
 #[cfg(test)]
@@ -883,6 +949,8 @@ mod variant_binding_import_tests;
 #[cfg(test)]
 mod variant_mode_switch_tests;
 #[cfg(test)]
+mod variant_multi_edit_tests;
+#[cfg(test)]
 mod variant_scale_tests;
 #[cfg(test)]
 mod variant_shared_props_tests;
@@ -917,6 +985,8 @@ mod vue_codegen_tests;
 #[cfg(test)]
 mod webm_import_tests;
 #[cfg(test)]
+mod widget_field_settings_tests;
+#[cfg(test)]
 mod widget_hover_tests;
 #[cfg(test)]
 mod widget_input_tests;
@@ -924,6 +994,8 @@ mod widget_input_tests;
 mod widget_panel_tests;
 #[cfg(test)]
 mod widget_shapes_tests;
+#[cfg(test)]
+mod widget_timer_tests;
 #[cfg(test)]
 mod widgets_tests;
 #[cfg(test)]
