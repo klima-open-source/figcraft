@@ -51,6 +51,11 @@ jobs:
           if ! grep -qx 'Name=Kligma' packaging/linux/ai.storyteller.figcraft.desktop; then
             echo "::warning::$TAG predates the Kligma Linux desktop entry; its menus will say FigCraft"
           fi
+      - name: Check out craft-fonts
+        # The interface's fonts (Figtree and the Noto faces), at the revision FigCraft's CI uses.
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: 24784f1552471dad877558495d2f3acfc50430c5
       - name: Check out craft-i18n
         uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
       - uses: storytold/craft-common-actions/actions/install-linux-deps@main
@@ -67,6 +72,9 @@ jobs:
         with:
           key: kligma-linux-${{ matrix.arch }}
       - name: Build and package (AppImage, deb, rpm, tar.gz)
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: '1'
         run: packaging/linux/package.sh
       - name: Check the packages
         run: |
