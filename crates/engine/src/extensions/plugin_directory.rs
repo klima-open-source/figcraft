@@ -28,7 +28,7 @@ use crate::plugins::{InstalledPlugin, MANIFEST_FILE, Manifest, installed, regist
 use crate::{EngineError, Result, Session, bad, spec};
 
 /// Why there's no plugin directory here (the browser build, sessions without the network).
-pub const NO_DIRECTORY: &str = "plugin directories on a server need the desktop app, figcraft-cli or the MCP server";
+pub const NO_DIRECTORY: &str = "plugin directories on a server need the desktop app, kligma-cli or the MCP server";
 /// Why a plugin that asks for network access isn't published to or installed from a directory on
 /// an older server, whose entries can't carry the hosts it reads from the web (see
 /// `figcraft_collab::message::PLUGIN_HOSTS`).

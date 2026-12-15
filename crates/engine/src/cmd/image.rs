@@ -30,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "image.editInPhotoCraft",
             "Edit in PhotoCraft",
-            "{ids? (one layer), index? (an image fill; default its top one), path? (where to write the image; default a new file in a folder only this user can reach)} → {path, image, format}: writes the fill's image as its original file and links the file to the fill, so each save of it updates the fill (`image.syncEdits`, which the desktop app runs when it notices the save). The desktop app opens the file in PhotoCraft; figcraft-cli and MCP only write and link it",
+            "{ids? (one layer), index? (an image fill; default its top one), path? (where to write the image; default a new file in a folder only this user can reach)} → {path, image, format}: writes the fill's image as its original file and links the file to the fill, so each save of it updates the fill (`image.syncEdits`, which the desktop app runs when it notices the save). The desktop app opens the file in PhotoCraft; kligma-cli and MCP only write and link it",
             false,
             edit_in_photocraft
         ),

@@ -91,7 +91,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $files = Get-ChildItem dist\x64 -File | Where-Object { $_.Name -match '^figcraft(-cli)?-.*-windows-x64.*\.(msi|zip)$' }
+          $files = Get-ChildItem dist\x64 -File | Where-Object { $_.Name -match '^(kligma|figcraft)(-cli)?-.*-windows-x64.*\.(msi|zip)$' }
           if (-not $files) { throw 'package.ps1 left no installer or zip in dist\x64' }
           # The release's SHA256SUMS.txt gets these files' lines (replacing older ones for them).
           $sums = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
@@ -100,7 +100,9 @@ jobs:
           $names = $files.Name
           $lines = @($lines | Where-Object { $_ -and ($names -notcontains ($_ -split '\s+', 2)[1]) })
           foreach ($f in $files) { $lines += "$((Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())  $($f.Name)" }
-          [IO.File]::WriteAllLines($sums, $lines)
+          # Unix line ends: `sha256sum -c` and `shasum -c` read a CR as part of the file name.
+          $lines = @($lines | ForEach-Object { $_.TrimEnd("`r") })
+          [IO.File]::WriteAllText($sums, (($lines -join "`n") + "`n"))
           gh release upload $env:TAG @($files.FullName) $sums --clobber
           if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
           $files | Format-Table Name, Length

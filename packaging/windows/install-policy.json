@@ -16,7 +16,8 @@
   "payloads": [
     "NOTICE",
     "figcraft-cli.exe",
-    "figcraft.exe"
+    "figcraft.exe",
+    "kligma-cli.exe"
   ],
   "registry": [
     [

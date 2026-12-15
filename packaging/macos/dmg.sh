@@ -88,9 +88,14 @@ verify_dmg_app() (
     fi
     # The ArtCraft Launcher registers Kligma for agents only through the CLI beside the app.
     if [[ "${HAS_CLI:-0}" = 1 ]]; then
-      local cli="$app/Contents/MacOS/figcraft-cli"
+      local cli="$app/Contents/MacOS/${CLI_NAME:-kligma-cli}"
       if [[ -L "$cli" || ! -f "$cli" || ! -x "$cli" ]]; then
-        echo "error: Kligma.app has no executable Contents/MacOS/figcraft-cli: $app" >&2
+        echo "error: Kligma.app has no executable Contents/MacOS/${CLI_NAME:-kligma-cli}: $app" >&2
+        return 1
+      fi
+      # Its name before the rename, kept for agent configurations made then.
+      if [[ "$(readlink "$app/Contents/MacOS/figcraft-cli")" != "${CLI_NAME:-kligma-cli}" ]]; then
+        echo "error: Kligma.app's Contents/MacOS/figcraft-cli isn't a link to ${CLI_NAME:-kligma-cli}: $app" >&2
         return 1
       fi
       if [[ -n "$arch" ]]; then

@@ -9,7 +9,7 @@
 # hicolor icons into $XDG_DATA_HOME, then launch. Every failure here must leave
 # the launch untouched. Opt out with FIGCRAFT_NO_DESKTOP_INTEGRATION=1.
 #
-# `FigCraft.AppImage cli <args>` runs the bundled headless figcraft-cli with <args>
+# `Kligma.AppImage cli <args>` runs the bundled headless kligma-cli with <args>
 # (e.g. `cli mcp`) instead of the app, without touching the desktop.
 
 set -u
@@ -98,9 +98,11 @@ integrate() {
 # desktop integration, straight to the binary.
 if [ "${1:-}" = cli ]; then
   shift
-  cli="$APPDIR/usr/bin/figcraft-cli"
+  cli="$APPDIR/usr/bin/kligma-cli"
+  # Built before the rename, or a Nightly: the CLI's former name.
+  [ -x "$cli" ] || cli="$APPDIR/usr/bin/figcraft-cli"
   if [ ! -x "$cli" ]; then
-    echo "figcraft: this AppImage was built without figcraft-cli" >&2
+    echo "kligma: this AppImage was built without kligma-cli" >&2
     exit 127
   fi
   exec "$cli" "$@"

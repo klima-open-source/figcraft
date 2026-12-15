@@ -29,6 +29,8 @@ pub const LAUNCHER_APP_ID: &str = "figcraft";
 const APP_NAME: &str = "FigCraft";
 /// The settings folder's name in the platform folder, as the app has it (`services::APP_ID`).
 const SETTINGS_ID: &str = "FigCraft";
+/// The app as people know it, in messages.
+const DISPLAY_NAME: &str = "Kligma";
 
 /// The stable app's settings folder, resolved as the app does (`apps/figcraft/src/services.rs`):
 /// `FIGCRAFT_CONFIG_DIR`, a `portable` marker beside the executable, else `FigCraft` in the
@@ -152,7 +154,7 @@ pub struct Options {
 fn checks_within(a: &mut Attached) -> Result<(), String> {
     let older = || {
         format!(
-            "the open {APP_NAME} window is older than figcraft-cli and can't keep calls inside the automation roots; update {APP_NAME}, or start `mcp` with --headless"
+            "the open {DISPLAY_NAME} window is older than kligma-cli and can't keep calls inside the automation roots; update {DISPLAY_NAME}, or start `mcp` with --headless"
         )
     };
     match a.call(figcraft_engine::file_access::WITHIN_PROBE, serde_json::json!({})) {
@@ -161,7 +163,7 @@ fn checks_within(a: &mut Attached) -> Result<(), String> {
         // What an app from before the request answers (`control.rs`); anything else is the
         // connection's own failure, said as it is.
         Err(e) if e.starts_with("unknown method") => Err(older()),
-        Err(e) => Err(format!("can't reach the {APP_NAME} window: {e}")),
+        Err(e) => Err(format!("can't reach the {DISPLAY_NAME} window: {e}")),
     }
 }
 
@@ -185,11 +187,11 @@ impl LiveBackend {
             },
             move |w: &Window| {
                 let mut a =
-                    Attached::signed_in(&w.addr(), w.token.clone()).map_err(|e| format!("can't reach the FigCraft window at {}: {e}", w.addr()))?;
+                    Attached::signed_in(&w.addr(), w.token.clone()).map_err(|e| format!("can't reach the Kligma window at {}: {e}", w.addr()))?;
                 checks_within(&mut a)?;
                 let a = a.within(&roots);
                 let a = match timeout {
-                    Some(t) => a.with_timeout(t).map_err(|e| format!("can't reach the FigCraft window at {}: {e}", w.addr()))?,
+                    Some(t) => a.with_timeout(t).map_err(|e| format!("can't reach the Kligma window at {}: {e}", w.addr()))?,
                     None => a,
                 };
                 Ok(Arc::new(Mutex::new(a)))
@@ -228,7 +230,7 @@ impl Backend for LiveBackend {
     }
 
     fn describe(&self) -> String {
-        "the open FigCraft window while agents may use it, otherwise headless".into()
+        "the open Kligma window while agents may use it, otherwise headless".into()
     }
 
     fn render_png(&mut self, ids: &[u64], scale: f64) -> Result<Vec<u8>, String> {

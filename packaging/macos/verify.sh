@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Check the macOS release artifacts exactly as users download them:
 #
-#   $DIST/figcraft-<version>-macos-<arch>.dmg       signed, notarized, ticket stapled
-#   $DIST/figcraft-cli-<version>-macos-<arch>.zip   (when apps/figcraft-cli exists) unpacked here; the binary inside must be
+#   $DIST/kligma-<version>-macos-<arch>.dmg       signed, notarized, ticket stapled
+#   $DIST/kligma-cli-<version>-macos-<arch>.zip   (when apps/figcraft-cli exists) unpacked here; the binary inside must be
 #                                                    Developer ID signed with the hardened runtime,
 #                                                    timestamped and notarized
 #
@@ -37,8 +37,8 @@ case "$ARCH" in
   *) echo "unknown --arch $ARCH" >&2; exit 2 ;;
 esac
 
-DMG="$DIST/figcraft-$VERSION-macos-$ARCH.dmg"
-CLI_ZIP="$DIST/figcraft-cli-$VERSION-macos-$ARCH.zip"
+DMG="$DIST/$DIST_STEM-$VERSION-macos-$ARCH.dmg"
+CLI_ZIP="$DIST/$DIST_STEM-cli-$VERSION-macos-$ARCH.zip"
 IDENTITY="${MACOS_SIGN_IDENTITY:--}"
 STRICT=0
 if [[ "$IDENTITY" != "-" ]] && [[ -n "${APPLE_ID:-}" ]] && [[ -n "${APPLE_PASSWORD:-}" ]] && [[ -n "${APPLE_TEAM_ID:-}" ]]; then
@@ -86,9 +86,9 @@ trap 'rm -rf "$WORK"' EXIT
 if [[ "$HAS_CLI" = 1 ]]; then
   echo "==> $(basename "$CLI_ZIP")"
   ditto -x -k "$CLI_ZIP" "$WORK/cli"
-  CLI="$WORK/cli/figcraft-cli-$VERSION-macos-$ARCH/figcraft-cli"
+  CLI="$WORK/cli/$DIST_STEM-cli-$VERSION-macos-$ARCH/$CLI_NAME"
   if [[ ! -x "$CLI" ]]; then
-    echo "error: $(basename "$CLI_ZIP") has no executable figcraft-cli-$VERSION-macos-$ARCH/figcraft-cli" >&2
+    echo "error: $(basename "$CLI_ZIP") has no executable $DIST_STEM-cli-$VERSION-macos-$ARCH/$CLI_NAME" >&2
     exit 1
   fi
 
@@ -100,22 +100,22 @@ if [[ "$HAS_CLI" = 1 ]]; then
   printf '%s\n' "$details" | grep -E '^(Identifier|Format|CodeDirectory|Authority|Timestamp|TeamIdentifier)[= ]' || true
 
   printf '%s\n' "$details" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' \
-    || fail "figcraft-cli is not signed with the hardened runtime"
+    || fail "$CLI_NAME is not signed with the hardened runtime"
   printf '%s\n' "$details" | grep -q '^Authority=Developer ID Application:' \
-    || fail "figcraft-cli is not signed with a Developer ID Application identity"
+    || fail "$CLI_NAME is not signed with a Developer ID Application identity"
   printf '%s\n' "$details" | grep -q '^Timestamp=' \
-    || fail "figcraft-cli signature has no secure timestamp"
+    || fail "$CLI_NAME signature has no secure timestamp"
   if [[ -n "${APPLE_TEAM_ID:-}" ]]; then
     printf '%s\n' "$details" | grep -qx "TeamIdentifier=$APPLE_TEAM_ID" \
-      || fail "figcraft-cli is signed by a different team"
+      || fail "$CLI_NAME is signed by a different team"
   fi
   if gk="$(assess --assess --type install -vv "$CLI")"; then
     printf '%s\n' "$gk"
     printf '%s\n' "$gk" | grep -q 'source=Notarized Developer ID' \
-      || fail "Gatekeeper accepts figcraft-cli but not as notarized"
+      || fail "Gatekeeper accepts $CLI_NAME but not as notarized"
   else
     printf '%s\n' "$gk"
-    fail "Gatekeeper rejects figcraft-cli (not notarized?)"
+    fail "Gatekeeper rejects $CLI_NAME (not notarized?)"
   fi
   smoke_version "$CLI" "$ARCH"
 fi

@@ -153,7 +153,7 @@ fn a_window_with_folders_outside_the_roots_gets_no_call() {
     };
     for window in [&outside, &dir] {
         let error = backend(window).call("document.inspect", json!({})).unwrap_err();
-        assert!(error.contains("outside the folders `figcraft-cli mcp` was given"), "{error}");
+        assert!(error.contains("outside the folders `kligma-cli mcp` was given"), "{error}");
     }
     let reply = backend(&inside).call("document.inspect", json!({})).unwrap();
     assert_eq!(reply, json!({"from": "window", "method": "document.inspect"}));
@@ -168,14 +168,14 @@ fn a_window_that_doesnt_check_the_roots_gets_no_call() {
     let ran = Arc::new(Mutex::new(Vec::new()));
     publish(&dir, window_of(TOKEN, &dir, Probe::Unknown, ran.clone()), TOKEN);
     let error = LiveBackend::new(options(&dir, true)).call("document.inspect", json!({})).unwrap_err();
-    assert!(error.contains("older than figcraft-cli"), "{error}");
+    assert!(error.contains("older than kligma-cli"), "{error}");
     assert!(ran.lock().unwrap().is_empty(), "the window ran {:?}", ran.lock().unwrap());
 
     // A window that drops the connection is not called older: the call says it was lost.
     publish(&dir, window_of(TOKEN, &dir, Probe::HangsUp, ran.clone()), TOKEN);
     let error = LiveBackend::new(options(&dir, true)).call("document.inspect", json!({})).unwrap_err();
     assert!(!error.contains("older than"), "{error}");
-    assert!(error.contains("can't reach the FigCraft window"), "{error}");
+    assert!(error.contains("can't reach the Kligma window"), "{error}");
     assert!(ran.lock().unwrap().is_empty(), "the window ran {:?}", ran.lock().unwrap());
     let _ = std::fs::remove_dir_all(&dir);
 }
