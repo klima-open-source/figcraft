@@ -663,7 +663,7 @@ listed once at the end.
 | 7 Jul, 18 Nov, 6 Nov | Several image edits at once, several image options from one prompt, selecting an object in an image to isolate or erase it | tracked under AI ([19](gaps.md#19-ai-features)) |
 | 16 Jul | Coded screens brought onto the canvas with variables attached | missing, part of [32](gaps.md#32-live-code-on-the-canvas) |
 | 24 Jul, 21 Aug, 25 Sep | Auto layout closer to CSS, Around and Evenly spacing, vertical wrap | present ([auto-layout-parity](auto-layout-parity.md)) |
-| 3 Aug, 16 Sep | Nested folders, folder previews and colours in the file browser | folders, subfolders and favourites present in Home's project library (#1401); folder previews and colours missing; team file lists wait on accounts ([2](gaps.md#2-multiplayer-and-sharing-are-a-preview-without-accounts)) |
+| 3 Aug, 16 Sep | Nested folders, folder previews and colours in the file browser | Kligma: the organization's projects are Home's only folders, on the server (each shows previews of its files; the sidebar lists them); no subfolders, favourites or folder colours. The local project library (#1401) is kept for the `projects.*` commands but not shown |
 | 14 Aug | Balanced and pretty text wrapping per layer, style or paragraph | present (`WrapStyle::Balance`, `WrapStyle::Pretty`) |
 | 24 Aug | Vector eraser and drag to fill | present (vector edit mode's eraser and paint bucket drag) |
 | 3 Sep | Opacity variables applied over any colour | present (opacity bindings and colours calculated with a variable's alpha) |

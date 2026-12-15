@@ -7,19 +7,6 @@ pub(crate) fn submenu<R>(ui: &mut Ui, key: &str, label: &str, t: &Tokens, add: i
     submenu_at(ui, SubmenuOptions { area: Id::unique(("submenu", key)), key, label, gap: 4.0, constrain: false, tokens: t, themed: false }, add)
 }
 
-/// [`submenu`] in a theme-coloured popup menu (`right::context_popup` and its kind) rather than a
-/// dark menu tree: its row and panel follow the theme as the popup's own rows do. Its open state
-/// lives under `root`, which the popup's owner forgets ([`forget_tree`]) each time the popup opens,
-/// so a submenu hovered before doesn't reopen with it.
-pub(crate) fn popup_submenu<R>(ui: &mut Ui, root: Id, key: &str, label: &str, add: impl FnOnce(&mut Ui) -> Option<R>) -> Option<R> {
-    let level = at_key(ui);
-    if ui.data(|d| d.get_temp::<At>(level)).is_none() {
-        ui.data_mut(|d| d.insert_temp(level, At { root, path: String::new() }));
-    }
-    let t = Tokens::get(ui.ctx());
-    submenu_at(ui, SubmenuOptions { area: Id::unique(("submenu", key)), key, label, gap: 4.0, constrain: false, tokens: &t, themed: true }, add)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Which submenu is open: hover intent with a safe triangle.
 //
@@ -262,7 +249,7 @@ pub(super) struct SubmenuOptions<'a> {
     pub(super) gap: f32,
     pub(super) constrain: bool,
     pub(super) tokens: &'a Tokens,
-    /// In a theme-coloured popup ([`popup_submenu`]), not a dark menu tree.
+    /// In a theme-coloured popup menu (`right::context_popup` and its kind), not a dark menu tree.
     pub(super) themed: bool,
 }
 

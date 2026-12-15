@@ -1,8 +1,9 @@
 //! The home screen: Recents (new file, open, join with a code, the Getting started tips, open and
 //! recent files ([`crate::home_recents`]), and templates to start from on a first run), Online (your online files:
 //! [`crate::online`]) and Templates (the starter templates as cards with thumbnails rendered from
-//! the documents themselves, searched and filtered by kind); once signed in to the server for
-//! online sharing, Organization and Projects ([`org_admin`]).
+//! the documents themselves, searched and filtered by kind), then Projects: the organization's
+//! projects on the server for online sharing, the only folders there are, so every file in one is
+//! online ([`org_admin`]); once signed in there, Organization too.
 
 use std::collections::BTreeMap;
 
@@ -30,30 +31,19 @@ pub enum Section {
     Recents,
     Online,
     Templates,
-    /// The project library ([`crate::home_projects`]): every file in it.
-    Projects,
-    /// Every folder.
-    Folders,
-    Favorites,
-    /// One folder's page ([`Home::folder`]).
-    Folder,
-    /// In the sidebar once signed in to the server for online sharing ([`org_admin`]): the
-    /// organization's projects there.
+    /// The organization's projects on the server for online sharing ([`org_admin`]), as folders:
+    /// always in the sidebar, since projects live only there (it asks to sign in until you are).
     OrgProjects,
     /// In the sidebar once signed in to the server for online sharing ([`org_admin`]).
     Organization,
 }
 
 impl Section {
-    /// The sidebar, top to bottom (the library's sections after the first three, then the
-    /// organization's).
-    const ALL: [(Section, Icon, &str); 8] = [
+    /// The sidebar, top to bottom (the organization's sections after the first three).
+    const ALL: [(Section, Icon, &str); 5] = [
         (Section::Recents, Icon::Home, tr_noop("Recents")),
         (Section::Online, Icon::Online, tr_noop("Online")),
         (Section::Templates, Icon::Assets, tr_noop("Templates")),
-        (Section::Projects, Icon::Page, tr_noop("All projects")),
-        (Section::Folders, Icon::Folder, tr_noop("All folders")),
-        (Section::Favorites, Icon::Star, tr_noop("Favorites")),
         (Section::OrgProjects, Icon::Folder, tr_noop("Projects")),
         (Section::Organization, Icon::People, tr_noop("Organization")),
     ];
@@ -64,22 +54,13 @@ impl Section {
             Section::Recents => "recents",
             Section::Online => "online",
             Section::Templates => "templates",
-            Section::Projects => "projects",
-            Section::Folders => "folders",
-            Section::Favorites => "favorites",
-            Section::Folder => "folder",
             Section::OrgProjects => "orgProjects",
             Section::Organization => "organization",
         }
     }
 
     pub fn parse(id: &str) -> Option<Section> {
-        Section::ALL.into_iter().map(|(section, ..)| section).chain([Section::Folder]).find(|section| section.id() == id)
-    }
-
-    /// One of the project library's pages.
-    pub fn library(self) -> bool {
-        matches!(self, Section::Projects | Section::Folders | Section::Favorites | Section::Folder)
+        Section::ALL.into_iter().map(|(section, ..)| section).find(|section| section.id() == id)
     }
 }
 
@@ -100,9 +81,7 @@ pub struct Home {
     pub org_page: org_admin::OrgPage,
     /// Recents' organization files: when their names were last asked for.
     pub org_recents: org_recents::OrgRecents,
-    /// The folder [`Section::Folder`] shows (an id of the project library).
-    pub folder: Option<String>,
-    /// The project library's pages, dialogs and sidebar.
+    /// Keeping the local project library ([`crate::home_projects`]).
     pub projects: crate::home_projects::ProjectsUi,
 }
 
@@ -226,7 +205,6 @@ pub fn show(app: &mut FigApp, ui: &mut Ui) {
                                 Section::Templates => templates(app, ui, &t),
                                 Section::Organization => org_admin::section(app, ui, &t),
                                 Section::OrgProjects => org_admin::projects_section(app, ui, &t),
-                                section if section.library() && crate::home_projects::available() => crate::home_projects::section(app, ui, &t),
                                 _ => recents(app, ui, &t),
                             }
                         } else {
@@ -279,15 +257,11 @@ fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, left: Rect) {
     });
     y += widgets::FIELD_H + 12.0;
     for (i, (section, icon, label)) in Section::ALL.into_iter().enumerate() {
-        if section.library() && !crate::home_projects::available() {
+        if section == Section::Organization && !app.ui.home_view.orgs.shows() {
             continue;
         }
-        let check = &app.ui.home_view.orgs;
-        if matches!(section, Section::Organization | Section::OrgProjects) && !check.shows() {
-            continue;
-        }
-        if i == 3 || (i == 6 && check.shows()) {
-            // The project library below the files and templates, the organization below it.
+        if i == 3 {
+            // The organization's projects below the files and templates.
             y += 6.0;
             ui.painter().line_segment([pos2(left.min.x + 16.0, y), pos2(left.max.x - 16.0, y)], Stroke::new(1.0, t.border));
             y += 8.0;
@@ -310,14 +284,13 @@ fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, left: Rect) {
         if resp.clicked() {
             app.ui.home_view.section = section;
             app.ui.home_view.file_query.clear();
-            app.ui.home_view.projects.filter.clear();
         }
         y += 34.0;
     }
-    // Your account, then Preferences, at the foot; the favourites above them.
+    // Your account, then Preferences, at the foot; the organization's projects above them.
     let foot = (left.max.y - 44.0 - account::HEIGHT - 8.0).max(y + 12.0);
     let rest = Rect::from_min_max(pos2(left.min.x + 8.0, y + 14.0), pos2(left.max.x - 8.0, foot - 12.0));
-    crate::home_projects::sidebar(app, ui, t, rest);
+    org_admin::sidebar_projects(app, ui, t, rest);
     if foot > y + 12.0 {
         ui.painter().line_segment([pos2(left.min.x + 12.0, foot - 6.0), pos2(left.max.x - 12.0, foot - 6.0)], Stroke::new(1.0, t.border));
     }
@@ -358,7 +331,7 @@ fn search_results(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     let query = app.ui.home_view.file_query.trim().to_lowercase();
     let mut count = open_files(app, ui, t, &query);
     count += crate::home_recents::section(app, ui, t, &query);
-    count += crate::home_projects::search(app, ui, t, &query);
+    count += org_admin::search(app, ui, t, &query);
 
     let online: Vec<_> = app.session.prefs.online_files.iter().filter(|f| file_matches(&f.name, &f.server, &query)).cloned().collect();
     let mut open_online = None;

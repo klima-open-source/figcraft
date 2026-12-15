@@ -2799,13 +2799,14 @@ status = "draft — needs native review"
 "Add a profile photo…" = "Añadir foto de perfil…"
 "Change profile photo…" = "Cambiar foto de perfil…"
 "Remove profile photo" = "Quitar foto de perfil"
-"Folder deleted; its {n} files are kept" = { one = "Carpeta eliminada; se conserva su {n} archivo", many = "Carpeta eliminada; se conservan sus {n} de archivos", other = "Carpeta eliminada; se conservan sus {n} archivos" }
-"Its {n} files stay in All projects, in no folder." = { one = "Su {n} archivo queda en Todos los proyectos, sin carpeta.", many = "Sus {n} de archivos quedan en Todos los proyectos, sin carpeta.", other = "Sus {n} archivos quedan en Todos los proyectos, sin carpeta." }
-"Remove {n} files from your projects?" = { one = "¿Quitar {n} archivo de tus proyectos?", many = "¿Quitar {n} de archivos de tus proyectos?", other = "¿Quitar {n} archivos de tus proyectos?" }
 "Your folders had {n} broken references: they were repaired (the original file is kept at {path})" = { one = "Tus carpetas tenían {n} referencia rota: se reparó (el archivo original se conserva en {path})", many = "Tus carpetas tenían {n} de referencias rotas: se repararon (el archivo original se conserva en {path})", other = "Tus carpetas tenían {n} referencias rotas: se repararon (el archivo original se conserva en {path})" }
 "Your folders had {n} broken references: they were repaired, but the original file couldn't be kept aside, so changes won't be saved: {error}" = { one = "Tus carpetas tenían {n} referencia rota: se reparó, pero no se pudo apartar el archivo original, así que los cambios no se guardarán: {error}", many = "Tus carpetas tenían {n} de referencias rotas: se repararon, pero no se pudo apartar el archivo original, así que los cambios no se guardarán: {error}", other = "Tus carpetas tenían {n} referencias rotas: se repararon, pero no se pudo apartar el archivo original, así que los cambios no se guardarán: {error}" }
-"{n} files go in it" = { one = "{n} archivo irá en ella", many = "{n} de archivos irán en ella", other = "{n} archivos irán en ella" }
-"{n} folders" = { one = "{n} carpeta", many = "{n} de carpetas", other = "{n} carpetas" }
+"Projects are your organization's folders on the server for online sharing: every file in one is online, for everyone in the project." = "Los proyectos son las carpetas de tu organización en el servidor para compartir en línea: cada archivo que está en uno está en línea, para todos en el proyecto."
+"Choose the server for online sharing in Preferences, then sign in to see your projects." = "Elige el servidor para compartir en línea en Preferencias y luego inicia sesión para ver tus proyectos."
+"Open Preferences" = "Abrir Preferencias"
+"Sign in to see your organization's projects." = "Inicia sesión para ver los proyectos de tu organización."
+"Move to project…" = "Mover a un proyecto…"
+"No projects yet" = "Aún no hay proyectos"
 
 [commands]
 "account.setPhoto" = "Cambiar foto de perfil"

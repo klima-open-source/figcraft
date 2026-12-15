@@ -342,10 +342,6 @@ struct Known {
     shown: Option<Ready>,
     /// The picture being read, by the file's modification time.
     wanted: Option<Option<u64>>,
-    /// What the file is, read without its picture ([`Recents::discover_kind`]), and whether that
-    /// was asked for.
-    kind: Option<figcraft_doc::FileKind>,
-    kind_asked: bool,
 }
 
 /// The recent files' state: what is known about each file, the reader, the selection.
@@ -370,13 +366,11 @@ const RECHECK_SECS: f64 = 2.0;
 enum Job {
     Stat(String),
     Preview(String, Option<u64>),
-    Kind(String),
 }
 
 enum Reply {
     Stat(String, Stat),
     Preview(String, Option<u64>, Preview),
-    Kind(String, figcraft_doc::FileKind),
 }
 
 fn secs(t: std::io::Result<std::time::SystemTime>) -> Option<u64> {
@@ -397,10 +391,6 @@ fn run(job: Job) -> Reply {
         Job::Preview(path, modified) => {
             let preview = figcraft_format::thumbnail::file_preview(Path::new(&path), PICTURE_PX);
             Reply::Preview(path, modified, preview)
-        }
-        Job::Kind(path) => {
-            let kind = figcraft_format::thumbnail::file_preview(Path::new(&path), 1).kind;
-            Reply::Kind(path, kind)
         }
     }
 }
@@ -509,14 +499,9 @@ impl Recents {
                         k.wanted = None;
                     }
                 }
-                Reply::Kind(path, kind) => {
-                    if let Some(k) = self.files.get_mut(&path) {
-                        k.kind = Some(kind);
-                    }
-                }
             }
         }
-        // Looked up once per file: the library lists many thousands.
+        // Looked up once per file.
         let listed: HashSet<&String> = paths.iter().collect();
         self.files.retain(|p, _| listed.contains(p));
         if self.selected.as_ref().is_some_and(|s| !listed.contains(s)) {
@@ -548,28 +533,6 @@ impl Recents {
         }
         let r = k.shown.as_ref()?;
         Some((r.page, r.texture.clone(), (((time - r.arrived) / FADE_SECS) as f32).clamp(0.0, 1.0)))
-    }
-
-    /// What `path` is, once its picture or a read of its own ([`Recents::discover_kind`]) says.
-    pub(crate) fn known_kind(&self, path: &str) -> Option<figcraft_doc::FileKind> {
-        let k = self.files.get(path)?;
-        k.shown.as_ref().map(|r| r.kind).or(k.kind)
-    }
-
-    /// Find out what `path` is without waiting for its card to be drawn (a page filtered to boards
-    /// draws none of the files not known yet): once, for a file known to be there. Only a
-    /// `.figcraft` file can be a board, so nothing else is read.
-    pub(crate) fn discover_kind(&mut self, path: &str) {
-        let Some(k) = self.files.get_mut(path) else { return };
-        if k.kind_asked || k.shown.is_some() || !k.stat.is_some_and(|s| s.exists) {
-            return;
-        }
-        k.kind_asked = true;
-        if !Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("figcraft")) {
-            k.kind = Some(figcraft_doc::FileKind::Design);
-        } else if let Some(loader) = self.loader.as_mut() {
-            loader.submit(Job::Kind(path.to_string()));
-        }
     }
 
     /// The files as listed, with what is known about them.
@@ -624,7 +587,7 @@ pub fn inspect(app: &FigApp) -> Value {
     })
 }
 
-/// What the user asked for on the recent files or the project library this frame.
+/// What the user asked for on the recent files this frame.
 pub(crate) enum Action {
     Open(String),
     Reveal(String),
@@ -632,24 +595,14 @@ pub(crate) enum Action {
     Remove(String),
     Sort(Sort),
     View(View),
-    /// Add to or take out of Favorites.
-    Favorite(String, bool),
-    /// Put files in a library folder (`None`: in no folder).
-    MoveTo(Vec<String>, Option<String>),
-    /// A new folder, with these files put in it.
-    NewFolderFor(Vec<String>),
-    /// Remove from the project library (asked first).
-    Forget(String),
-    /// Find a file that moved.
-    Locate(String),
+    /// Open the file and put it in one of the organization's projects (it goes online).
+    MoveToProject(String),
 }
 
-/// What a file's context menu offers besides Open and Show in folder.
-pub(crate) struct Menu<'a> {
-    pub projects: &'a figcraft_engine::projects::Projects,
-    /// The files listed are the library's (Remove from projects; Type and Folder columns), not the
-    /// recent files (Remove from recents).
-    pub library: bool,
+/// What a file's context menu offers besides Open, Show in folder and Remove from recents.
+pub(crate) struct Menu {
+    /// Move to project…: signed in to the server for online sharing, in an organization.
+    pub to_project: bool,
 }
 
 /// The Recent files heading, its toolbar and the files as cards or a table. With a `query` (lower
@@ -663,6 +616,7 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens, query: &str) -> usize 
     let now = figcraft_engine::cmd::comment::now_secs();
     let reduce_motion = app.reduce_motion();
     let (view, sort) = (View::of(&app.session.prefs), Sort::of(&app.session.prefs));
+    let menu = Menu { to_project: crate::home::org_admin::account(app).is_some() && app.ui.home_view.orgs.member };
     let state = &mut app.ui.home_view.recents;
     state.refresh(ui.ctx(), &paths, time);
     let mut files = sorted(state.shown(&paths), sort);
@@ -676,7 +630,6 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens, query: &str) -> usize 
     let with_created = files.iter().any(|f| f.stat.is_some_and(|s| s.created.is_some()));
     let (mut action, _) = toolbar(ui, t, tr("Recent files"), view, sort, with_created);
     ui.add_space(16.0);
-    let menu = Menu { projects: &app.session.projects, library: false };
     let chosen = match view {
         View::Grid => grid(ui, t, state, &files, now, time, reduce_motion, &menu),
         View::List => list(ui, t, state, &files, now, sort, with_created, &menu),
@@ -709,15 +662,13 @@ pub(crate) fn apply(app: &mut FigApp, action: Action, section: &str) {
             view.store_section(&mut app.session.prefs, section);
             app.save_prefs();
         }
-        Action::Favorite(path, on) => {
-            app.run("projects.favorite", json!({"path": path, "on": on}));
+        Action::MoveToProject(path) => {
+            // The window moves the open tab's file: open it first (or go to its tab).
+            if app.run_user("file.open", json!({"path": path})).is_some() {
+                app.ui.home = false;
+                crate::dialogs::move_to_project::open_for_tab(app);
+            }
         }
-        Action::MoveTo(paths, folder) => {
-            app.run("projects.moveFiles", json!({"paths": paths, "folder": folder}));
-        }
-        Action::NewFolderFor(paths) => crate::home_projects::new_folder_dialog(app, paths),
-        Action::Forget(path) => crate::home_projects::confirm_forget(app, vec![path]),
-        Action::Locate(path) => crate::home_projects::locate(app, path),
     }
 }
 
@@ -771,9 +722,9 @@ fn heading(ui: &mut Ui, t: &Tokens, text: &str) {
     ui.painter().text(pos2(r.min.x + 8.0, r.center().y), Align2::LEFT_CENTER, text, regular(10.5), t.text_secondary);
 }
 
-/// A card or row is clicked, and dragged onto a library folder where there is a library.
+/// A card or row is clicked.
 fn card_sense() -> Sense {
-    if crate::home_projects::available() { Sense::click_and_drag() } else { Sense::click() }
+    Sense::click()
 }
 
 /// The id of `path`'s card or row (stable, so the keyboard stays on it as the order changes).
@@ -802,9 +753,6 @@ fn interact(ui: &Ui, resp: &Response, recents: &mut Recents, file: &Shown, menu:
         recents.selected = Some(file.path.clone());
         resp.request_focus();
     }
-    if resp.secondary_clicked() {
-        crate::menus::forget_tree(&resp.ctx, crate::home_projects::file_menu_root());
-    }
     crate::right::context_popup(resp).show(|ui| {
         if crate::right::menu_item(ui, tr("Open"), "") {
             action = Some(Action::Open(file.path.clone()));
@@ -814,20 +762,17 @@ fn interact(ui: &Ui, resp: &Response, recents: &mut Recents, file: &Shown, menu:
             action = Some(Action::Reveal(file.path.clone()));
             ui.close();
         }
-        if crate::home_projects::available() && figcraft_engine::cmd::projects::is_project_file(Path::new(&file.path)) {
+        // Into a project of the organization: the file goes online there.
+        let movable = file.stat.is_some_and(|s| s.exists) && figcraft_engine::cmd::projects::is_project_file(Path::new(&file.path));
+        if menu.to_project && movable {
             ui.separator();
-            if let Some(a) = crate::home_projects::file_menu(ui, menu.projects, &file.path, file.stat.is_some_and(|s| !s.exists)) {
-                action = Some(a);
+            if crate::right::menu_item(ui, tr("Move to project…"), "") {
+                action = Some(Action::MoveToProject(file.path.clone()));
                 ui.close();
             }
         }
         ui.separator();
-        if menu.library {
-            if crate::right::menu_item(ui, tr("Remove from projects…"), "") {
-                action = Some(Action::Forget(file.path.clone()));
-                ui.close();
-            }
-        } else if crate::right::menu_item(ui, tr("Remove from recents"), "") {
+        if crate::right::menu_item(ui, tr("Remove from recents"), "") {
             action = Some(Action::Remove(file.path.clone()));
             ui.close();
         }
@@ -922,7 +867,6 @@ pub(crate) fn grid(
             if let Some(a) = interact(ui, &resp, recents, file, menu) {
                 action = Some(a);
             }
-            crate::home_projects::drag_file(ui, &resp, &file.path);
             if !visible {
                 continue;
             }
@@ -932,8 +876,7 @@ pub(crate) fn grid(
             };
             let alpha = picture.as_ref().map_or(1.0, |(_, _, a)| if reduce_motion { 1.0 } else { *a });
             fading |= alpha < 1.0;
-            let favorite = menu.projects.is_favorite(&figcraft_engine::projects::Favorite::File(file.path.clone()));
-            card(CardPaint { ui, tokens: t, rect, picture_h, response: &resp, selected, file, stat, picture, alpha, now, favorite });
+            card(CardPaint { ui, tokens: t, rect, picture_h, response: &resp, selected, file, stat, picture, alpha, now });
         }
         ui.add_space(GAP);
     }
@@ -969,11 +912,10 @@ struct CardPaint<'a> {
     picture: Option<(Option<Color32>, Option<egui::TextureHandle>, f32)>,
     alpha: f32,
     now: u64,
-    favorite: bool,
 }
 
 fn card(paint: CardPaint<'_>) {
-    let CardPaint { ui, tokens: t, rect, picture_h, response: resp, selected, file, stat, picture, alpha, now, favorite } = paint;
+    let CardPaint { ui, tokens: t, rect, picture_h, response: resp, selected, file, stat, picture, alpha, now } = paint;
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(8), if resp.hovered() { t.hover } else { t.panel });
     let area = Rect::from_min_size(rect.min, vec2(rect.width(), picture_h)).shrink(1.0);
@@ -1005,9 +947,6 @@ fn card(paint: CardPaint<'_>) {
     p.text(pos2(x, y - 8.0), Align2::LEFT_CENTER, name, semibold(12.5), t.text);
     let detail = widgets::elide_font(ui, &file.detail(now), w, regular(11.5));
     p.text(pos2(x, y + 9.0), Align2::LEFT_CENTER, detail, regular(11.5), t.text_secondary);
-    if favorite {
-        crate::home_projects::favorite_badge(p, t, pos2(area.max.x - 18.0, area.min.y + 18.0));
-    }
     let ground = if resp.hovered() { t.hover } else { t.panel };
     if selected {
         p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(2.0, crate::theme::accent_over(t, ground)), StrokeKind::Inside);
@@ -1035,7 +974,7 @@ fn date_cell(file: &Shown, key: SortKey, now: u64) -> String {
 }
 
 /// The table: Name, Last modified and Created (where the platform keeps it) headers that sort, and
-/// a row per file; for the library also its Type and Folder.
+/// a row per file.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn list(
     ui: &mut Ui,
@@ -1053,13 +992,9 @@ pub(crate) fn list(
     if with_created {
         columns.push((SortKey::Created, tr("Created")));
     }
-    // Each column's left edge: the name takes what the dates (and the library's Type and Folder)
-    // leave.
+    // Each column's left edge: the name takes what the dates leave.
     let date_x = |i: usize| width - date_w * (columns.len() - i) as f32;
-    let (type_w, folder_w) = if menu.library { (110.0_f32.min(width / 8.0), 170.0_f32.min(width / 6.0)) } else { (0.0, 0.0) };
-    let type_x = date_x(1) - folder_w - type_w;
-    let folder_x = date_x(1) - folder_w;
-    let name_end = if menu.library { type_x } else { date_x(1) };
+    let name_end = date_x(1);
     let mut action = None;
     let (header, _) = ui.allocate_exact_size(vec2(width, HEADER_H), Sense::hover());
     for (i, (key, label)) in columns.iter().enumerate() {
@@ -1095,11 +1030,6 @@ pub(crate) fn list(
             action = Some(Action::Sort(sort.clicked(*key)));
         }
     }
-    if menu.library {
-        for (x, label) in [(type_x, tr("Type")), (folder_x, tr("Folder"))] {
-            ui.painter().text(pos2(header.min.x + x + 12.0, header.center().y), Align2::LEFT_CENTER, label, regular(11.0), t.text_secondary);
-        }
-    }
     ui.painter().line_segment([pos2(header.min.x, header.max.y - 0.5), pos2(header.max.x, header.max.y - 0.5)], Stroke::new(1.0, t.border));
     for file in files {
         let (r, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
@@ -1109,7 +1039,6 @@ pub(crate) fn list(
         if let Some(a) = interact(ui, &resp, recents, file, menu) {
             action = Some(a);
         }
-        crate::home_projects::drag_file(ui, &resp, &file.path);
         if !ui.is_rect_visible(r) {
             continue;
         }
@@ -1126,24 +1055,9 @@ pub(crate) fn list(
             p.rect_stroke(r, CornerRadius::same(5), Stroke::new(2.0, t.focus), StrokeKind::Inside);
         }
         file_icon(ui, t, pos2(r.min.x + 20.0, r.center().y), file);
-        let favorite = menu.projects.is_favorite(&figcraft_engine::projects::Favorite::File(file.path.clone()));
-        let name_w = name_end - 52.0 - if favorite { 20.0 } else { 0.0 };
-        let name = widgets::elide_font(ui, &file.name, name_w, regular(12.0));
-        let name_end_x = p.text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, name, regular(12.0), t.text).max.x;
-        if favorite {
-            crate::home_projects::favorite_badge(p, t, pos2(name_end_x + 12.0, r.center().y));
-        }
+        let name = widgets::elide_font(ui, &file.name, name_end - 52.0, regular(12.0));
+        p.text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, name, regular(12.0), t.text);
         let mut cells: Vec<(f32, f32, String)> = Vec::new();
-        if menu.library {
-            cells.push((type_x, type_w, type_label(file)));
-            let folder = menu
-                .projects
-                .file(&file.path)
-                .and_then(|f| f.folder.as_deref())
-                .map(|id| menu.projects.folder_name(id).to_string())
-                .unwrap_or_default();
-            cells.push((folder_x, folder_w, folder));
-        }
         for (i, (key, _)) in columns.iter().enumerate().skip(1) {
             cells.push((date_x(i), date_w, date_cell(file, *key, now)));
         }
@@ -1160,16 +1074,6 @@ pub(crate) fn list(
     }
     arrows(ui, recents, files, 0, 1);
     action
-}
-
-/// What kind of file it is, in the table's Type column.
-pub(crate) fn type_label(file: &Shown) -> String {
-    match FileKind::of(Path::new(&file.path)) {
-        FileKind::Fig => tr(".fig file").into(),
-        FileKind::Sketch => tr("Sketch file").into(),
-        _ if file.kind == figcraft_doc::FileKind::Board => tr("Board").into(),
-        _ => tr("Design file").into(),
-    }
 }
 
 #[cfg(test)]

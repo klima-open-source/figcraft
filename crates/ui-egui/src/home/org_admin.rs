@@ -1,6 +1,8 @@
 //! Home ▸ Organization and Home ▸ Projects: the one place for the organizations on the server for
-//! online sharing (Preferences ▸ Server for online sharing), shown once signed in there. Account ▸
-//! Organizations… and Preferences come here too ([`go_to`]).
+//! online sharing (Preferences ▸ Server for online sharing). Projects are the only folders Kligma
+//! has, so they are always in the sidebar, which also lists them ([`sidebar_projects`]); signed out,
+//! the page asks to sign in. Organization shows once signed in. Account ▸ Organizations… and
+//! Preferences come here too ([`go_to`]).
 //!
 //! The Organization page is laid out as administration consoles usually are: a header with the
 //! organization (a switcher between yours, each with your role in it), your role, how many people
@@ -96,9 +98,11 @@ pub(crate) fn check(app: &mut FigApp, ctx: &egui::Context) {
     }
     app.ui.home_view.orgs = OrgCheck { asked: account.clone(), manages: false, member: false };
     let Some((server, email)) = account else {
-        if matches!(app.ui.home_view.section, Section::Organization | Section::OrgProjects) {
+        // Projects stays, asking to sign in again.
+        if app.ui.home_view.section == Section::Organization {
             app.ui.home_view.section = Section::Recents;
         }
+        app.ui.home_view.org_page.folder = None;
         return;
     };
     let asked = Some((server.clone(), email));
@@ -363,6 +367,10 @@ pub(crate) fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
 
 /// The Projects section: the projects of the organizations you are in, as folders.
 pub(crate) fn projects_section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    if account(app).is_none() {
+        signed_out_projects(app, ui, t);
+        return;
+    }
     let now = ui.input(|i| i.time);
     let page_state = &mut app.ui.home_view.org_page;
     if page_state.refreshed == 0.0 {
@@ -381,6 +389,175 @@ pub(crate) fn projects_section(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(super::org_recents::REFRESH));
     page(app, ui, t, tr("Projects"), draw_projects);
+}
+
+/// Projects while signed out: what they are, and the way to sign in (or to Preferences, with no
+/// server for online sharing set).
+fn signed_out_projects(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    super::heading(ui, t, tr("Projects"));
+    let about =
+        tr("Projects are your organization's folders on the server for online sharing: every file in one is online, for everyone in the project.");
+    widgets::label(ui, about, t.text_secondary);
+    ui.add_space(12.0);
+    let server = app.session.prefs.publish_server.trim().to_string();
+    if server.is_empty() {
+        widgets::label(ui, tr("Choose the server for online sharing in Preferences, then sign in to see your projects."), t.text_secondary);
+        ui.add_space(12.0);
+        if widgets::button(ui, tr("Open Preferences"), true, true).clicked() {
+            app.ui.preferences = true;
+        }
+        return;
+    }
+    widgets::label(ui, tr("Sign in to see your organization's projects."), t.text_secondary);
+    ui.add_space(12.0);
+    let signing_in = app.session.waiting_for("account.signIn") || app.ui.sign_in.is_some();
+    if widgets::button(ui, tr("Sign in"), true, !signing_in).clicked() {
+        let ctx = ui.ctx().clone();
+        crate::dialogs::sign_in::open(app, &ctx, &server);
+    }
+}
+
+/// Go to a project's folder in Home ▸ Projects.
+fn open_project(app: &mut FigApp, project: &str) {
+    app.ui.home_view.section = Section::OrgProjects;
+    app.ui.home_view.file_query.clear();
+    let page = &mut app.ui.home_view.org_page;
+    // Its files are asked for again: others may have added some since.
+    page.previewed.remove(project);
+    page.folder = Some(project.to_string());
+}
+
+/// The projects you see in the organization shown ((id, name), by name), once the server said.
+fn visible_projects(app: &FigApp) -> Vec<(String, String)> {
+    let Some(o) = app.ui.orgs.as_ref() else { return Vec::new() };
+    let mut out: Vec<(String, String)> = o
+        .projects
+        .iter()
+        .flatten()
+        .filter(|p| p["yours"].as_str() != Some("none"))
+        .filter_map(|p| Some((p["project"].as_str()?.to_string(), p["name"].as_str().unwrap_or_default().to_string())))
+        .collect();
+    out.sort_by_key(|(_, name)| name.to_lowercase());
+    out
+}
+
+/// The sidebar's list of the organization's projects (below the sections): each opens its folder.
+/// Signed in and in an organization only; the organizations are asked for here when Home ›
+/// Projects hasn't yet.
+pub(crate) fn sidebar_projects(app: &mut FigApp, ui: &mut Ui, t: &Tokens, area: Rect) {
+    let Some((server, email)) = account(app) else { return };
+    if area.height() < 40.0 || !app.ui.home_view.orgs.member {
+        return;
+    }
+    if app.ui.orgs.as_ref().is_none_or(|o| o.server != server || o.account != email) {
+        let ctx = ui.ctx().clone();
+        crate::dialogs::orgs_start(app, &ctx, &server);
+    }
+    let org_name = app.ui.orgs.as_ref().and_then(|o| o.detail.as_ref()).and_then(|d| d["name"].as_str()).unwrap_or_default().to_string();
+    let head = Rect::from_min_size(area.min, vec2(area.width(), 24.0));
+    let title = if org_name.is_empty() { tr("Projects").to_string() } else { org_name };
+    let shown = widgets::elide_font(ui, &title, head.width() - 24.0, semibold(11.0));
+    ui.painter().text(pos2(head.min.x + 12.0, head.center().y), egui::Align2::LEFT_CENTER, shown, semibold(11.0), t.text_secondary);
+    let projects = visible_projects(app);
+    let list = Rect::from_min_max(pos2(area.min.x, head.max.y + 2.0), area.max);
+    if projects.is_empty() {
+        let say = if app.ui.orgs.as_ref().is_some_and(|o| o.projects.is_some()) { tr("No projects yet") } else { tr("Asking the server…") };
+        let galley = ui.painter().layout(say.to_string(), regular(11.0), t.text_tertiary, list.width() - 24.0);
+        ui.painter().galley(pos2(list.min.x + 12.0, list.min.y + 6.0), galley, t.text_tertiary);
+        return;
+    }
+    let current = (app.ui.home_view.section == Section::OrgProjects && app.ui.home_view.file_query.trim().is_empty())
+        .then(|| app.ui.home_view.org_page.folder.clone())
+        .flatten();
+    let mut chosen = None;
+    ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+        egui::ScrollArea::vertical().id_salt("home_sidebar_projects").auto_shrink([false, false]).show(ui, |ui| {
+            for (id, name) in &projects {
+                let (r, _) = ui.allocate_exact_size(vec2(list.width(), 30.0), Sense::hover());
+                let resp = ui.interact(r, Id::unique(("home_sidebar_project", id)), Sense::click());
+                let on = current.as_deref() == Some(id.as_str());
+                a11y::tab(&resp, name, on);
+                if on || resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same(5), if on { t.selected_row } else { t.hover });
+                }
+                focus_ring(ui, t, r, &resp, 5);
+                icons::paint(ui.painter(), Rect::from_center_size(pos2(r.min.x + 20.0, r.center().y), vec2(16.0, 16.0)), Icon::Folder, t.icon);
+                let text = widgets::elide_font(ui, name, r.width() - 48.0, regular(12.0));
+                ui.painter().text(pos2(r.min.x + 36.0, r.center().y), egui::Align2::LEFT_CENTER, text, regular(12.0), t.text);
+                if resp.clicked() {
+                    chosen = Some(id.clone());
+                }
+            }
+        });
+    });
+    if let Some(id) = chosen {
+        open_project(app, &id);
+    }
+}
+
+/// The home search over the organization shown: its projects by name, and the files of the
+/// projects whose files were listed. How many matched.
+pub(crate) fn search(app: &mut FigApp, ui: &mut Ui, t: &Tokens, query: &str) -> usize {
+    if account(app).is_none() {
+        return 0;
+    }
+    let projects = visible_projects(app);
+    let names: std::collections::BTreeMap<&str, &str> = projects.iter().map(|(id, name)| (id.as_str(), name.as_str())).collect();
+    let found: Vec<&(String, String)> = projects.iter().filter(|(_, name)| name.to_lowercase().contains(query)).collect();
+    let page = &app.ui.home_view.org_page;
+    let files: Vec<(String, String, String)> = page
+        .previews
+        .iter()
+        .filter(|(project, _)| names.contains_key(project.as_str()))
+        .flat_map(|(project, files)| {
+            files.iter().filter_map(move |f| {
+                let name = f["name"].as_str().unwrap_or_default();
+                name.to_lowercase().contains(query).then(|| (f["file"].as_str().unwrap_or_default().to_string(), name.to_string(), project.clone()))
+            })
+        })
+        .collect();
+    if found.is_empty() && files.is_empty() {
+        return 0;
+    }
+    super::subheading(ui, t, tr("Projects"));
+    let org = app.ui.orgs.as_ref().and_then(|o| o.selected.clone()).unwrap_or_default();
+    let mut go_to = None;
+    for (id, name) in &found {
+        let row = super::FileRow {
+            mark: Some((Icon::Folder, t.icon_secondary)),
+            name,
+            ink: t.text,
+            detail: tr("Project"),
+            detail_size: 11.0,
+            detail_ink: t.text_secondary,
+        };
+        if super::listed(ui, t, ui.scope_id().with(("search_project", id)), 36.0, &row) {
+            go_to = Some(id.clone());
+        }
+    }
+    let mut open = None;
+    for (file, name, project) in &files {
+        let row = super::FileRow {
+            mark: Some((Icon::Page, t.icon_secondary)),
+            name,
+            ink: t.text,
+            detail: names.get(project.as_str()).copied().unwrap_or_default(),
+            detail_size: 11.0,
+            detail_ink: t.text_secondary,
+        };
+        if super::listed(ui, t, ui.scope_id().with(("search_project_file", file)), 36.0, &row) {
+            open = Some(json!({"file": file, "org": org, "project": project, "name": name}));
+        }
+    }
+    let count = found.len() + files.len();
+    if let Some(id) = go_to {
+        open_project(app, &id);
+    }
+    if let Some(params) = open {
+        let ctx = ui.ctx().clone();
+        orgs_ui::project_change(app, &ctx, "project.open", params);
+    }
+    count
 }
 
 /// A page on the organizations of the server for online sharing: asks for them first, draws with

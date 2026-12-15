@@ -447,6 +447,41 @@ fn the_context_menu_opens_shows_in_the_folder_and_removes() {
     assert_eq!(u.app.session.ds().unwrap().path.as_deref(), Some(paths[0].as_str()));
 }
 
+/// Projects are the organization's, on the server: a design file's menu puts it in one (Move to
+/// project…, which opens it and asks where) only once signed in and in an organization, and only
+/// for a file that can go online (not an SVG).
+#[test]
+fn a_design_file_moves_to_a_project_from_its_menu_once_signed_in() {
+    let (mut u, paths, _) = home("to-project");
+    let s = settle(&mut u);
+    click_with(&mut u, text_center(&s, "pic"), PointerButton::Secondary);
+    let s = flat(&u.frame_output(vec![]).shapes);
+    assert!(has_text(&s, "Open") && !has_text(&s, "Move to project…"), "signed out: no projects to move to");
+    press(&mut u, Key::Escape);
+    let server = "ws://127.0.0.1:9/".to_string();
+    u.app.session.prefs.publish_server = server.clone();
+    u.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
+        server: server.clone(),
+        email: "ada@example.com".into(),
+        // Asking the server for the organization's projects keeps a sign-in that can be renewed.
+        refresh: "refresh".into(),
+        ..Default::default()
+    });
+    u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", false);
+    let s = settle(&mut u);
+    click_with(&mut u, text_center(&s, "icon"), PointerButton::Secondary);
+    let s = flat(&u.frame_output(vec![]).shapes);
+    assert!(has_text(&s, "Open") && !has_text(&s, "Move to project…"), "an SVG stays on this computer");
+    press(&mut u, Key::Escape);
+    let s = settle(&mut u);
+    click_with(&mut u, text_center(&s, "pic"), PointerButton::Secondary);
+    let s = flat(&u.frame_output(vec![]).shapes);
+    click(&mut u, text_center(&s, "Move to project…"));
+    assert!(!u.app.ui.home, "the file opens");
+    assert_eq!(u.app.session.ds().unwrap().path.as_deref(), Some(paths[0].as_str()));
+    assert!(u.app.ui.move_to_project.is_some(), "and the window asks which project");
+}
+
 #[test]
 fn the_sort_menu_and_the_view_buttons_are_kept_in_the_preferences() {
     let (mut u, _, log) = home("toolbar");
