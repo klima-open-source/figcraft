@@ -46,6 +46,11 @@ jobs:
           if (-not (Select-String -Quiet -SimpleMatch 'Package Name="Kligma"' packaging/windows/figcraft.wxs)) {
             throw "$env:TAG predates the Kligma Windows installer (packaging/windows/figcraft.wxs); release a newer version"
           }
+      - name: Check out craft-fonts
+        # The interface's fonts (Figtree and the Noto faces), at the revision FigCraft's CI uses.
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: 24784f1552471dad877558495d2f3acfc50430c5
       - name: Check out craft-i18n
         uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
       - id: rust
@@ -76,6 +81,8 @@ jobs:
         env:
           DIST: ${{ github.workspace }}\dist\x64
           CRAFT_ALLOW_UNSIGNED: '1'
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: '1'
         run: ./packaging/windows/package.ps1 -Arch x64
       - name: Add to the release
         shell: pwsh
