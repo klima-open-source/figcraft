@@ -8,15 +8,15 @@
 #   FIGCRAFT_BUILD_SHA    git commit baked into the binaries (apps/figcraft/build.rs)
 #   FIGCRAFT_BUILD_DATE   UTC build date, YYYY-MM-DD
 #   CARGO_TARGET_DIR      cargo's target dir (default: $ROOT/target)
+#   DIST_STEM             what downloads are called: kligma-<version>-<os>-<arch>.<ext>
+#   CLI_NAME              the name the CLI is installed under (kligma-cli); the binary cargo builds
+#                         is figcraft-cli, and packages keep that name as an alias (a link, or a copy
+#                         on Windows) so agent configurations made before the rename still start
 # Sets (not exported):
 #   BINS                  the binaries to build and ship: figcraft, plus figcraft-cli when the
 #                         workspace has apps/figcraft-cli
 #   HAS_CLI               1 when figcraft-cli is part of the build, else 0
 #   CARGO_PKGS            `-p <bin>` arguments for cargo build
-#   DIST_STEM             what downloads are called: kligma-<version>-<os>-<arch>.<ext>
-#   CLI_NAME              the name the CLI is installed under (kligma-cli); the binary cargo builds
-#                         is figcraft-cli, and packages keep that name as an alias (a link, or a copy
-#                         on Windows) so agent configurations made before the rename still start
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export ROOT
@@ -56,8 +56,8 @@ if [[ -f "$ROOT/apps/figcraft-cli/Cargo.toml" ]]; then
   BINS+=(figcraft-cli)
   HAS_CLI=1
 fi
-DIST_STEM=kligma
-CLI_NAME=kligma-cli
+export DIST_STEM=kligma
+export CLI_NAME=kligma-cli
 CARGO_PKGS=()
 for _bin in "${BINS[@]}"; do CARGO_PKGS+=(-p "$_bin"); done
 unset _bin
