@@ -28,16 +28,16 @@
     "generator_sha256": "53ceb37e5809962c88abf2b33618d056834b2a468bcf3ad3ec5fe890e3b74007"
   },
   "outputs": {
-    "assets/app-icon/figcraft-nightly-1024.png": "5f830ffa15abf8e6038a5e129c19a886010e4e89c4c1145494118626db1e5f7f",
-    "assets/app-icon/figcraft-nightly.png": "2496d942b87d0f4f7b1d86c850bfae7ace6cad56698cd4b5e3834aec6d4d0268",
-    "assets/app-icon/figcraft-nightly-256.png": "7e956c0c49eab5f45847a29f6349ca5483450068b2dfd72a04fb6210f1ab07ff",
-    "assets/app-icon/figcraft-nightly-128.png": "0e3aa60b072b97ff7bd0b7ec696a7bdf439b41fb6c82dc814360a156457d22e2",
-    "assets/app-icon/figcraft-nightly-64.png": "4de6ae2dfa4e1d93dff3cc3b5b2fb3e44f06a3e38d9bcb4b62ea2f3896841dc7",
-    "assets/app-icon/figcraft-nightly-48.png": "f2f70bb09606a582df9c0a24551b594c41e1327b79e400726b3b30c5f6d21c9c",
-    "assets/app-icon/figcraft-nightly-32.png": "2e46776e0d4a1c1a1d43ac83182a1ce998befaa9f901fd34a32eb6d09b214cea",
-    "assets/app-icon/figcraft-nightly-16.png": "f7d60f7c7b30989b32daa0d15d9fb11b2dae54adaec42b0f31e5d9e6e699079a",
-    "assets/app-icon/figcraft-nightly.ico": "ae56fce62595ec09693be302ea1bdf1a4c8dd3bafd8e187872ab624c99e6c2e4",
-    "assets/app-icon/figcraft-nightly.icns": "914951ef41447974fd6ce6e7a9ed64974c3368148d1fed6b1b17b4fd5a519994"
+    "assets/app-icon/figcraft-nightly-1024.png": "759a7f56ec01a82e60b4234d43284315befcd2424a683a3256197911892b7d14",
+    "assets/app-icon/figcraft-nightly.png": "c97211b114f104ada46b14a81fe3936dfcd9a5f89c265144187be00b6a6e5ef1",
+    "assets/app-icon/figcraft-nightly-256.png": "33cc103da3e5b3e52c7c449220b4940324976ee5d975cb36db39931748e53be6",
+    "assets/app-icon/figcraft-nightly-128.png": "071285b4db4a1a6d766fd04b7992f43310536bf492a84ac42b5672afa4e1d4f2",
+    "assets/app-icon/figcraft-nightly-64.png": "1655f4757e0f5a4d93be095d216bf9e18e1efce4145f3702b2e08acd86e6f8b4",
+    "assets/app-icon/figcraft-nightly-48.png": "b1ef8ed38c4bf7023647f8255ef7965e76886774cb0fece3a14b469d449c4ccf",
+    "assets/app-icon/figcraft-nightly-32.png": "2c8cec7885a947bc7bdaee654082bbe50bfa45400fdeccd0f4c772c87bdf1654",
+    "assets/app-icon/figcraft-nightly-16.png": "93056a6df38d2c954bcd7805be8ed9cdc4b1b4195b6b52b65205d12d2cfe6622",
+    "assets/app-icon/figcraft-nightly.ico": "ba7888d9fae2c8670eb14c77f7f02c6a9f615b7fbfa8968cfe58757ac6185d25",
+    "assets/app-icon/figcraft-nightly.icns": "10cafae89d77fe386fc80f79395dc73405322e3b43057d126af04acd60431e82"
   },
   "ico_frame_sizes": [
     16,
