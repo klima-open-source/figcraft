@@ -31,7 +31,7 @@ use select_layer::{SELECT_LAYER, select_layer_ask_id, select_layer_menu};
 #[cfg(test)]
 pub(crate) use tree::{AIM_REST, HOVER_DELAY, heading_for, in_triangle};
 use tree::{At, SubmenuOptions, item_row, menu_frame, plain_row_hover, set_open, submenu_at};
-pub(crate) use tree::{forget_tree, item, popup_submenu, separator, submenu};
+pub(crate) use tree::{forget_tree, item, separator, submenu};
 
 /// Commands the UI layer implements itself (dialogs and platform actions).
 pub const UI_COMMANDS: &[&str] = &[

@@ -1453,12 +1453,51 @@ fn projects_show_as_folders_that_open_on_their_files() {
     for name in ["Mobile app", "Brand"] {
         assert!(nodes.iter().any(|n| n.role() == Role::Button && n.label() == Some(name)), "a button for folder {name}");
     }
-    click(&mut u, text_center(&s, "Mobile app"));
+    // The sidebar lists the projects too (left of 240 points), each a tab.
+    for name in ["Mobile app", "Brand"] {
+        assert!(nodes.iter().any(|n| n.role() == Role::Tab && n.label() == Some(name)), "a sidebar tab for {name}");
+    }
+    let main = |s: &[egui::Shape], text: &str| texts(s).into_iter().find(|(t, p, _)| t == text && p.x >= 240.0).map(|(_, p, size)| p + size / 2.0);
+    click(&mut u, main(&s, "Mobile app").unwrap());
     assert_eq!(u.app.ui.home_view.org_page.folder.as_deref(), Some("p1"));
     let s = settle(&mut u);
-    assert!(has_text(&s, "Sign-in screen") && !has_text(&s, "Brand"), "the open folder shows its own files");
+    assert!(has_text(&s, "Sign-in screen") && main(&s, "Brand").is_none(), "the open folder shows its own files");
     press(&mut u, Key::Escape);
     assert_eq!(u.app.ui.home_view.org_page.folder, None, "Escape goes back to the folders");
+    // A project in the sidebar opens its folder, from any section.
+    u.app.ui.home_view.section = Section::Recents;
+    let s = settle(&mut u);
+    let (_, p, size) = texts(&s).into_iter().find(|(t, p, _)| t == "Brand" && p.x < 240.0).expect("Brand in the sidebar");
+    click(&mut u, p + size / 2.0);
+    assert_eq!((u.app.ui.home_view.section, u.app.ui.home_view.org_page.folder.as_deref()), (Section::OrgProjects, Some("p2")));
+    // The home search finds projects by name and the files of the folders listed.
+    u.app.ui.home_view.file_query = "sign-in".into();
+    let s = settle(&mut u);
+    assert!(main(&s, "Sign-in screen").is_some() && main(&s, "Mobile app").is_some(), "a file names its project");
+    u.app.ui.home_view.file_query = "bra".into();
+    let s = settle(&mut u);
+    assert!(main(&s, "Brand").is_some() && main(&s, "Sign-in screen").is_none());
+}
+
+/// Projects are the only folders: no local All projects, All folders or Favorites in the sidebar,
+/// and Projects is there while signed out, asking to sign in.
+#[test]
+fn projects_ask_to_sign_in_and_are_the_only_folders() {
+    let mut u = first_run();
+    u.app.session.prefs.publish_server = "ws://127.0.0.1:9/".into();
+    let s = settle(&mut u);
+    for gone in ["All projects", "All folders", "Favorites"] {
+        assert!(!has_text(&s, gone), "{gone}");
+    }
+    assert!(!has_text(&s, "Organization"), "signed out: no organization to manage");
+    click(&mut u, text_center(&s, "Projects"));
+    assert_eq!(u.app.ui.home_view.section, Section::OrgProjects);
+    assert_eq!(Section::parse("orgProjects"), Some(Section::OrgProjects));
+    let s = settle(&mut u);
+    assert!(has_text(&s, "Sign in to see your organization's projects."));
+    let (_, p, size) = texts(&s).into_iter().rev().find(|(t, p, _)| t == "Sign in" && p.x >= 240.0).expect("a Sign in button on the page");
+    click(&mut u, p + size / 2.0);
+    assert!(u.app.ui.sign_in.is_some(), "it opens the Sign in window");
 }
 
 /// A file card in an open folder has a menu (named after the file) whose Move to another project…
@@ -1545,6 +1584,9 @@ fn the_sidebar_shows_sign_in_and_then_who_you_are() {
         server: server.clone(),
         email: "ada@example.com".into(),
         name: "Ada".into(),
+        // The sidebar asks the server for the organization's projects: a sign-in that can be
+        // renewed stays.
+        refresh: "refresh".into(),
         ..Default::default()
     });
     u.app.ui.home_view.orgs = crate::home::org_admin::OrgCheck::answered(&server, "ada@example.com", false);
