@@ -5,12 +5,12 @@
   "inputs": [
     {
       "path": "assets/app-icon/kligma-nightly.svg",
-      "sha256": "d9834ee4d2090a29bf9e6810a4f197e8905f01c2922d2e8c763db6c1cf970d68",
+      "sha256": "d4cc2419d4ef4d6ea15643eb91cfb774666abd746f28f125ae467ea90748ebef",
       "purpose": "the Nightly master: the Kligma logo on a night sky"
     },
     {
       "path": "assets/app-icon/kligma-nightly-1024.png",
-      "sha256": "ad993463bc8ca0b0dc5932e06504feace2107c8b7358e035855169ea5250f1e7",
+      "sha256": "4d3682dc5775039fa0db274de0868a22115c68a911139c3c50b5026c2476e878",
       "purpose": "its 1024 px render on the macOS grid (cargo xtask icon); every frame is an area average of it, none is upscaled"
     }
   ],
