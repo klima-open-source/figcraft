@@ -232,7 +232,7 @@ pub(super) fn refresh(s: &mut Session, p: &Value) -> Result<Value> {
         if edited {
             // Both versions stand: say so, rather than letting a later save be the first notice.
             let message = format!(
-                "{} changed on disk (another app or figcraft-cli saved it) while it has unsaved changes here, so it wasn't reloaded. Revert to saved to load that version, or Save as to keep this one as well.",
+                "{} changed on disk (another app or kligma-cli saved it) while it has unsaved changes here, so it wasn't reloaded. Revert to saved to load that version, or Save as to keep this one as well.",
                 file_stem(path)
             );
             // The app tells the user once per external save, not on every refresh.

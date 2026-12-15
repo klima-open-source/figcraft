@@ -18,6 +18,13 @@ maintainer: ${FIGCRAFT_MAINTAINER}
 vendor: Learning Machines LLC
 homepage: https://github.com/klima-open-source/figcraft
 license: MIT OR Apache-2.0
+# The stable package was called figcraft before 0.20.8: it takes that one's place.
+provides: #stable
+  - figcraft #stable
+replaces: #stable
+  - figcraft #stable
+conflicts: #stable
+  - figcraft #stable
 description: |-
   Open-source, native interface design and prototyping tool.
   Frames, vector shapes and text on an infinite canvas; auto layout and
@@ -77,6 +84,14 @@ contents:
   - src: ${STAGE}/usr/bin/${NFPM_CLI} #cli
     dst: /usr/bin/${NFPM_CLI} #cli
     file_info: { mode: 0755 } #cli
+  # The app as `kligma`, and the CLI under its name before the rename (figcraft-cli), for agent
+  # configurations made then.
+  - src: ${NFPM_BIN} #stable
+    dst: /usr/bin/${DIST_STEM} #stable
+    type: symlink #stable
+  - src: ${NFPM_CLI} #stable-cli
+    dst: /usr/bin/figcraft-cli #stable-cli
+    type: symlink #stable-cli
   - src: ${STAGE}/usr/lib/
     dst: /usr/lib/
     type: tree
@@ -85,8 +100,8 @@ contents:
     type: tree
   # Debian's zsh reads vendor-completions, not /usr/share/zsh/site-functions as Fedora's and
   # openSUSE's do (its debian/rules sets --enable-additional-fpath). A Nightly has no completions.
-  - src: /usr/share/zsh/site-functions/_figcraft-cli #stable-cli
-    dst: /usr/share/zsh/vendor-completions/_figcraft-cli #stable-cli
+  - src: /usr/share/zsh/site-functions/_${NFPM_CLI} #stable-cli
+    dst: /usr/share/zsh/vendor-completions/_${NFPM_CLI} #stable-cli
     type: symlink #stable-cli
     packager: deb #stable-cli
 

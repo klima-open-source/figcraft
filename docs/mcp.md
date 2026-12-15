@@ -8,7 +8,7 @@ it as a PNG. It speaks newline-delimited JSON-RPC 2.0 over stdio (MCP protocol `
 ## Set up
 
 Build the CLI with `cargo build --release -p figcraft-cli` (the binary is
-`target/release/figcraft-cli`, `figcraft-cli.exe` on Windows), then register it with your agent tool
+`target/release/figcraft-cli`, `figcraft-cli.exe` on Windows; installed Kligma has it as `kligma-cli`, with `figcraft-cli` kept as an alias), then register it with your agent tool
 as a stdio MCP server by its absolute path (the build does not put it on `PATH`). There are two
 setups: the agent works in the open FigCraft window, where you watch it, or in a session of its own
 without a window.
@@ -23,7 +23,7 @@ without a window.
    in its settings folder, and it publishes where in `agent-connection.json` there. Unticking it,
    or turning Allow Agent Control off, stops it and removes the file. Only you can tick it: an
    agent's request can't change these settings, over any channel.
-2. Register `figcraft-cli mcp` with both automation roots and no `--headless`. Like every agent
+2. Register `kligma-cli mcp` with both automation roots and no `--headless`. Like every agent
    entry point it refuses to start without them. Every call carries them, and the window runs it
    only while the folders it confines that call to lie inside them, checked with the very folders
    the call then runs under: the agent folders (Preferences › AI agents…; `Documents/ArtCraft/Agents/FigCraft` unless you picked your
@@ -66,7 +66,7 @@ entry is a `ws://` or `wss://` address with no query or key that agents may join
 `--automation-allow-server` allows below).
 
 The older way still works for now: start FigCraft with `figcraft --control 7979` and register
-`figcraft-cli mcp --attach 7979` (deprecated, see the table below).
+`kligma-cli mcp --attach 7979` (deprecated, see the table below).
 
 ### Without a window (headless)
 
@@ -96,15 +96,15 @@ The server lives in `crates/mcp` (`figcraft-mcp`) and is started by the CLI:
 
 | Command | Backend |
 |---|---|
-| `figcraft-cli mcp` (both roots) | **The open app**: chosen when the server starts. If agents may use FigCraft then (Preferences › AI agents, or the ArtCraft Launcher's switch with the `AI-MCP` flag, see [Set up](#in-the-open-figcraft-window)), each call goes to the open FigCraft window while they still may, which runs it only while its agent folders lie inside the roots (otherwise the call fails and says why, with no fallback to headless); while it is closed, the saved *When FigCraft is closed* setting decides (start it by default), or `--when-closed launch\|headless\|error` instead. Otherwise the server is headless in the roots for its whole run: restart it after turning agents on. |
-| `figcraft-cli mcp --headless` | **Headless**: an in-process engine session with one untitled document. No window; renders with the CPU renderer. |
-| `figcraft-cli mcp --attach <port>` | **Attached** (deprecated, goes in a future release; it prints a line saying so): drives a running FigCraft app through its control channel (`figcraft --control <port>`). The user sees every change live. |
+| `kligma-cli mcp` (both roots) | **The open app**: chosen when the server starts. If agents may use FigCraft then (Preferences › AI agents, or the ArtCraft Launcher's switch with the `AI-MCP` flag, see [Set up](#in-the-open-figcraft-window)), each call goes to the open FigCraft window while they still may, which runs it only while its agent folders lie inside the roots (otherwise the call fails and says why, with no fallback to headless); while it is closed, the saved *When FigCraft is closed* setting decides (start it by default), or `--when-closed launch\|headless\|error` instead. Otherwise the server is headless in the roots for its whole run: restart it after turning agents on. |
+| `kligma-cli mcp --headless` | **Headless**: an in-process engine session with one untitled document. No window; renders with the CPU renderer. |
+| `kligma-cli mcp --attach <port>` | **Attached** (deprecated, goes in a future release; it prints a line saying so): drives a running FigCraft app through its control channel (`figcraft --control <port>`). The user sees every change live. |
 
 `--attach` (deprecated) also takes `host:port`. The control channel only listens on 127.0.0.1, and every
 connection shows the app's per-launch token first: `--attach` reads it from the token file the app
 wrote for that port (or `FIGCRAFT_CONTROL_TOKEN`; see [control-protocol.md](control-protocol.md)). The app takes up
 to 60 s over each request; `--timeout SECONDS` (1–600) raises that for a client that sends big
-batches: `figcraft-cli mcp --attach 7979 --timeout 300`. Headless has no such limit.
+batches: `kligma-cli mcp --attach 7979 --timeout 300`. Headless has no such limit.
 
 While an attached agent works, the app shows where, as it shows a person in a live session: its
 avatar, in a colour of its own and named as its comments are signed ("Claude (agent)", see
@@ -165,7 +165,7 @@ shows at once, with no save needed.
 
 ### Confining file access
 
-The roots below confine the session `figcraft-cli mcp` runs itself, with no window. On the open
+The roots below confine the session `kligma-cli mcp` runs itself, with no window. On the open
 window's route the window confines each call to its agent folders (or the roots it was started
 with); every call carries the roots and the window runs it only while those folders lie inside
 them, checked with the folders the call then runs under. A server attached with `--attach` runs the commands inside
@@ -173,7 +173,7 @@ the app instead, so the app confines them — from the flags it was started with
 passed to the CLI.
 
 ```sh
-figcraft-cli mcp --headless --automation-read-root /work/project --automation-write-root /work/project/out
+kligma-cli mcp --headless --automation-read-root /work/project --automation-write-root /work/project/out
 ```
 
 ```json
@@ -262,7 +262,7 @@ Each may be given more than once, as `--flag DIR` or `--flag=DIR`:
   For example:
 
   ```sh
-  figcraft-cli mcp --headless --automation-read-root /work/designs --automation-write-root /work/designs \
+  kligma-cli mcp --headless --automation-read-root /work/designs --automation-write-root /work/designs \
     --automation-allow-server wss://figcraft.example.com/
   ```
 
@@ -272,7 +272,7 @@ Each may be given more than once, as `--flag DIR` or `--flag=DIR`:
   The desktop app takes the same flag, for one window an agent drives through `--control` and a
   person also publishes from or joins live sessions in: `figcraft --control 7979
   --automation-read-root DIR --automation-write-root DIR --automation-allow-server
-  wss://figcraft.example.com/` lets the window, its control channel and `figcraft-cli mcp --attach`
+  wss://figcraft.example.com/` lets the window, its control channel and `kligma-cli mcp --attach`
   reach that server, with the same matching rules. The app refuses to start when an allowed server
   isn't a `ws://` or `wss://` address without a query, or when it is given without a root.
 - Not confined: the app's own folders, which no tool names (preferences, Data Recovery copies,
@@ -293,7 +293,7 @@ The headless server lays text out with the same fonts as the app: the fonts buil
 plus the installed system fonts, indexed once, the first time text is laid out (a session that
 never touches text never pays for it). So text sizes, auto layout and exports match what users see
 in the app. For renders that come out the same on every machine (CI), add `--no-system-fonts`
-(`figcraft-cli mcp --headless --automation-read-root DIR --automation-write-root DIR
+(`kligma-cli mcp --headless --automation-read-root DIR --automation-write-root DIR
 --no-system-fonts`) or set `FIGCRAFT_NO_SYSTEM_FONTS=1`: text then uses only the
 built-in fonts. Attached, the app's own fonts apply. The browser build has no system fonts.
 
@@ -302,7 +302,7 @@ built-in fonts. Attached, the app's own fonts apply. The browser build has no sy
 Build the CLI first (`cargo build --release -p figcraft-cli`) and use the absolute path to
 `target/release/figcraft-cli`.
 
-The Linux AppImage bundles the CLI: `FigCraft.AppImage cli <args>` runs `figcraft-cli <args>`, so
+The Linux AppImage bundles the CLI: `FigCraft.AppImage cli <args>` runs `kligma-cli <args>`, so
 `/path/to/FigCraft.AppImage cli mcp` works wherever `/path/to/figcraft-cli mcp` appears below.
 
 ### Claude Code
@@ -339,7 +339,7 @@ Or in a project's `.mcp.json`:
 }
 ```
 
-On Windows, write the paths with doubled backslashes (`"C:\\Users\\me\\FigCraft\\figcraft-cli.exe"`)
+On Windows, write the paths with doubled backslashes (`"C:\\Users\\me\\FigCraft\\kligma-cli.exe"`)
 or forward slashes. A configuration that passes only `["mcp"]` stops at start (Claude Desktop says
 it failed to connect, and its log for the server reads `mcp requires both --automation-read-root
 and --automation-write-root`). Add both roots: around FigCraft's agent folder for the open window
@@ -463,7 +463,7 @@ the file. Clients that take a remote server by URL in a configuration file use t
   else on the selection. New layers become the selection.
 - Colours are `"#RRGGBB"` or `"#RRGGBBAA"`. Inside fills and strokes, `color` may also be a hex
   string and gradients can be written `{"type": "linearGradient", "stops": ["#7048E8", "#1098AD"]}`;
-  the engine reads them as its paint JSON, so `run_command`, `figcraft-cli run` and the control
+  the engine reads them as its paint JSON, so `run_command`, `kligma-cli run` and the control
   channel take them too. Effects passed through the MCP tools may use hex `color` strings as well.
 - **Blend modes**: `blend` on a layer (`node.set`) or a paint (`fill.set` / `stroke.set`) is a
   menu label or CSS keyword (`"Normal"`, `"pass through"`, `"multiply"`, `"plusDarker"`, ...;
@@ -843,7 +843,7 @@ the file. Clients that take a remote server by URL in a configuration file use t
   and in the browser version, which has no video encoder. In the desktop window the export runs
   on a background thread, so the window stays responsive and the call answers when the file is
   done. File ▸ Export animation as MP4… exports
-  the current page the same way on a background thread, its toast counting the frames drawn, and `figcraft-cli export --format mp4` does too (`docs/cli.md`).
+  the current page the same way on a background thread, its toast counting the frames drawn, and `kligma-cli export --format mp4` does too (`docs/cli.md`).
 - **Variables**: `variable.bind` refuses a variable of a type the field doesn't take (a colour on
   `width`); scopes only filter pickers. `variable.delete` / `variable.deleteCollection` unbind the
   layers using them (they keep their last value) and give aliases to them their values. An
@@ -2137,7 +2137,7 @@ most when it can't be reached).
   skipped: [{id, name, error}] (libraries that couldn't be read)}`; `unlinked` counts the frames
   still waiting once the libraries it ran on are done, so with one library named it includes frames
   another enabled library has. Refused while no library is enabled. A build pipeline does it in one step:
-  `figcraft-cli run relink.json --in screen.json --out screen.figcraft`, the script holding a
+  `kligma-cli run relink.json --in screen.json --out screen.figcraft`, the script holding a
   `library.add {path}` step and a `library.relink` step.
 
 ### Overrides and variants

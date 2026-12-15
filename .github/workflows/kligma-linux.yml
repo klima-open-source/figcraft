@@ -110,13 +110,14 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(dist/figcraft-*-linux-*.{AppImage,AppImage.zsync,deb,rpm,tar.gz})
+          files=(dist/{kligma,figcraft}-*-linux-*.{AppImage,AppImage.zsync,deb,rpm,tar.gz})
           [ ${#files[@]} -gt 0 ] || { echo "package.sh left no Linux packages" >&2; exit 1; }
           # The release's SHA256SUMS.txt gets these files' lines (replacing older ones for them).
           sums="$RUNNER_TEMP/SHA256SUMS.txt"
           gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP" --clobber 2>/dev/null || : >"$sums"
           printf '%s\n' "${files[@]##*/}" >"$RUNNER_TEMP/names"
-          awk 'NR == FNR { skip[$0] = 1; next } NF && !($2 in skip)' "$RUNNER_TEMP/names" "$sums" >"$sums.new"
+          # A CR (a line written on Windows) would read as part of the file name.
+          awk 'NR == FNR { skip[$0] = 1; next } { sub(/\r$/, "") } NF && !($2 in skip)' "$RUNNER_TEMP/names" "$sums" >"$sums.new"
           (cd dist && sha256sum "${files[@]##*/}") >>"$sums.new"
           mv "$sums.new" "$sums"
           gh release upload "$TAG" "${files[@]}" "$sums" --clobber

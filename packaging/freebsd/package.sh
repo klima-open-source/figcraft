@@ -99,7 +99,7 @@ if [[ "$DRY_RUN" = 1 ]]; then
   cat >"$BIN/examples/man-and-completions" <<'STUB'
 #!/bin/sh
 mkdir -p "$1"
-for f in figcraft-cli.bash _figcraft-cli figcraft-cli.fish figcraft-cli.elv _figcraft-cli.ps1 figcraft-cli.1 figcraft-cli-info.1; do
+for f in kligma-cli.bash _kligma-cli kligma-cli.fish kligma-cli.elv _kligma-cli.ps1 kligma-cli.1 kligma-cli-info.1; do
   echo "dry-run stub" >"$1/$f"
 done
 STUB
@@ -114,6 +114,11 @@ for b in "${BINS[@]}"; do
   install -m 755 "$BIN/$b" "$STAGE/bin/"
   strip "$STAGE/bin/$b" 2>/dev/null || true
 done
+# The CLI is kligma-cli; figcraft-cli, its name before, stays as a link.
+if [[ "$HAS_CLI" = 1 ]]; then
+  mv "$STAGE/bin/figcraft-cli" "$STAGE/bin/$CLI_NAME"
+  ln -s "$CLI_NAME" "$STAGE/bin/figcraft-cli"
+fi
 # The desktop entry, MIME type, metainfo and icons are the freedesktop files Linux ships. The
 # window's X11 class is the binary's name here (egui-winit names the window after the app id on
 # Linux only), so the entry matches that.
@@ -140,11 +145,11 @@ if [[ "$HAS_CLI" = 1 ]]; then
   mkdir -p "$STAGE/man/man1" "$STAGE/share/bash-completion/completions" \
     "$STAGE/share/zsh/site-functions" "$STAGE/share/fish/vendor_completions.d"
   install -m 644 "$WORK"/cli-docs/*.1 "$STAGE/man/man1/"
-  install -m 644 "$WORK/cli-docs/figcraft-cli.bash" "$STAGE/share/bash-completion/completions/figcraft-cli"
-  install -m 644 "$WORK/cli-docs/_figcraft-cli" "$STAGE/share/zsh/site-functions/_figcraft-cli"
-  install -m 644 "$WORK/cli-docs/figcraft-cli.fish" "$STAGE/share/fish/vendor_completions.d/figcraft-cli.fish"
-  CLI_FILES=(man/man1/figcraft-cli.1 share/bash-completion/completions/figcraft-cli share/zsh/site-functions/_figcraft-cli
-    share/fish/vendor_completions.d/figcraft-cli.fish)
+  install -m 644 "$WORK/cli-docs/$CLI_NAME.bash" "$STAGE/share/bash-completion/completions/$CLI_NAME"
+  install -m 644 "$WORK/cli-docs/_$CLI_NAME" "$STAGE/share/zsh/site-functions/_$CLI_NAME"
+  install -m 644 "$WORK/cli-docs/$CLI_NAME.fish" "$STAGE/share/fish/vendor_completions.d/$CLI_NAME.fish"
+  CLI_FILES=("bin/$CLI_NAME" "man/man1/$CLI_NAME.1" "share/bash-completion/completions/$CLI_NAME" "share/zsh/site-functions/_$CLI_NAME"
+    "share/fish/vendor_completions.d/$CLI_NAME.fish")
 fi
 
 for f in "${BINS[@]/#/bin/}" "share/applications/$APP_ID.desktop" \

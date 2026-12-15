@@ -181,7 +181,7 @@ fn refuse_dropping_images(ds: &DocState, path: &str) -> Result<()> {
 fn refuse_overwriting_changes(on_disk: Option<&crate::library::Stamp>, path: &str) -> Result<()> {
     match (on_disk, crate::library::stat(path)) {
         (Some(was), Ok(now)) if now != *was => Err(EngineError::Other(format!(
-            "{} wasn't saved: the file changed on disk since it was opened or saved here (another app or figcraft-cli wrote to it), and saving would replace those changes. Revert to saved to load them, or Save as to keep this version as well.",
+            "{} wasn't saved: the file changed on disk since it was opened or saved here (another app or kligma-cli wrote to it), and saving would replace those changes. Revert to saved to load them, or Save as to keep this version as well.",
             file_stem(path)
         ))),
         _ => Ok(()),

@@ -1079,7 +1079,7 @@ fn motion_css(s: &mut Session, p: &Value) -> Result<Value> {
         #[cfg(target_arch = "wasm32")]
         return Err(bad(
             CMD,
-            format!("{} export needs the desktop app or figcraft-cli: the browser version has no video encoder", kind.to_ascii_uppercase()),
+            format!("{} export needs the desktop app or kligma-cli: the browser version has no video encoder", kind.to_ascii_uppercase()),
         ));
     }
     if !as_json && !format.trim().eq_ignore_ascii_case("css") {

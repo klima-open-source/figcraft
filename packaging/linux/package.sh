@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Build and package FigCraft for Linux (<arch> is x86_64 or aarch64, or riscv64 when cross-compiling):
 #
-#   $DIST/figcraft-<version>-linux-<arch>.AppImage  any distro with glibc >= the build host's
-#   $DIST/figcraft-<version>-linux-<arch>.AppImage.zsync  delta updates (needs zsyncmake)
-#   $DIST/figcraft-<version>-linux-<arch>.deb       Debian, Ubuntu, Mint, Pop!_OS, ...
-#   $DIST/figcraft-<version>-linux-<arch>.rpm       Fedora, openSUSE, RHEL, ...
-#   $DIST/figcraft-<version>-linux-<arch>.tar.gz    plain FHS-style tree (bin/, share/)
+#   $DIST/kligma-<version>-linux-<arch>.AppImage  any distro with glibc >= the build host's
+#   $DIST/kligma-<version>-linux-<arch>.AppImage.zsync  delta updates (needs zsyncmake)
+#   $DIST/kligma-<version>-linux-<arch>.deb       Debian, Ubuntu, Mint, Pop!_OS, ...
+#   $DIST/kligma-<version>-linux-<arch>.rpm       Fedora, openSUSE, RHEL, ...
+#   $DIST/kligma-<version>-linux-<arch>.tar.gz    plain FHS-style tree (bin/, share/)
+# (A Nightly keeps the figcraft-<version>-… names.)
 #
 # figcraft-cli is built and shipped next to figcraft once apps/figcraft-cli exists.
 #
@@ -62,7 +63,8 @@ if [[ "${FIGCRAFT_BUILD_CHANNEL:-}" == nightly-v1 || "$VERSION" == *-nightly* ]]
   export FIGCRAFT_BUILD_CHANNEL=nightly-v1
   export FIGCRAFT_OVERRIDE_VERSION="$VERSION"
 fi
-BASENAME="figcraft-$VERSION-linux-$ARCH"
+if [[ "$IS_NIGHTLY" = 1 ]]; then STEM=figcraft; else STEM="$DIST_STEM"; fi
+BASENAME="$STEM-$VERSION-linux-$ARCH"
 
 if [[ -n "$ARCH_TAR_DIR" && "$IS_NIGHTLY" != 1 ]]; then
   echo "error: --arch-tar-dir is only for Nightly builds" >&2
@@ -93,6 +95,15 @@ for bin in "${BINS[@]}"; do
   install -Dm755 "$BIN/$bin" "$STAGE/usr/bin/$bin"
   "${CROSS_COMPILE:-}strip" "$STAGE/usr/bin/$bin" 2>/dev/null || true
 done
+# Stable: the commands are kligma and kligma-cli; figcraft (the app, which the desktop entry starts)
+# and figcraft-cli, the CLI's name before, stay so agent configurations made then still start.
+if [[ "$IS_NIGHTLY" = 0 ]]; then
+  ln -s figcraft "$STAGE/usr/bin/$DIST_STEM"
+  if [[ "$HAS_CLI" = 1 ]]; then
+    mv "$STAGE/usr/bin/figcraft-cli" "$STAGE/usr/bin/$CLI_NAME"
+    ln -s "$CLI_NAME" "$STAGE/usr/bin/figcraft-cli"
+  fi
+fi
 # figcraft-cli's man pages and shell completions (RFC-0018 rule 1.9), from its clap definition,
 # written by the example built above (a --skip-build run needs it built too). zsh reads
 # site-functions on Fedora and openSUSE; the deb also links the completion into Debian's
@@ -105,9 +116,9 @@ if [[ "$HAS_CLI" = 1 && "$IS_NIGHTLY" = 0 ]]; then
   fi
   "$CLI_DOCS" "$WORK/cli-docs"
   install -Dm644 -t "$STAGE/usr/share/man/man1" "$WORK"/cli-docs/*.1
-  install -Dm644 "$WORK/cli-docs/figcraft-cli.bash" "$STAGE/usr/share/bash-completion/completions/figcraft-cli"
-  install -Dm644 "$WORK/cli-docs/_figcraft-cli" "$STAGE/usr/share/zsh/site-functions/_figcraft-cli"
-  install -Dm644 "$WORK/cli-docs/figcraft-cli.fish" "$STAGE/usr/share/fish/vendor_completions.d/figcraft-cli.fish"
+  install -Dm644 "$WORK/cli-docs/$CLI_NAME.bash" "$STAGE/usr/share/bash-completion/completions/$CLI_NAME"
+  install -Dm644 "$WORK/cli-docs/_$CLI_NAME" "$STAGE/usr/share/zsh/site-functions/_$CLI_NAME"
+  install -Dm644 "$WORK/cli-docs/$CLI_NAME.fish" "$STAGE/usr/share/fish/vendor_completions.d/$CLI_NAME.fish"
 fi
 install -Dm644 "$HERE/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
 if [[ "$IS_NIGHTLY" = 1 ]]; then
@@ -185,9 +196,9 @@ if has deb || has rpm; then
   export VERSION
   export NFPM_ARCH="$DEB_ARCH"
   NFPM_STAGE="$STAGE"
-  export NFPM_NAME="figcraft"
+  export NFPM_NAME="$DIST_STEM"
   export NFPM_BIN="figcraft"
-  export NFPM_CLI="figcraft-cli"
+  export NFPM_CLI="$CLI_NAME"
   if [[ "$IS_NIGHTLY" = 1 ]]; then
     NIGHTLY_DESK_ID="$APP_ID.nightly-v1"
     NIGHTLY_ICON="$ROOT/assets/app-icon/figcraft-nightly.png"
@@ -239,8 +250,12 @@ if has deb || has rpm; then
   # The zsh link into Debian's vendor-completions is for the stable CLI's completion: a Nightly has none.
   stable_filter='s/ #stable-cli$//'
   [[ "$HAS_CLI" = 1 && "$IS_NIGHTLY" = 0 ]] || stable_filter='/#stable-cli$/d'
+  # The stable package is kligma, in place of the figcraft package it was before (a Nightly is
+  # its own package).
+  stable_only='s/ #stable$//'
+  [[ "$IS_NIGHTLY" = 0 ]] || stable_only='/#stable$/d'
   # shellcheck disable=SC2016
-  sed -e "${DROP_LIB_TREE}s|\${STAGE}|$NFPM_STAGE|g;s|\${NFPM_BIN}|$NFPM_BIN|g;s|\${NFPM_CLI}|$NFPM_CLI|g" -e "$cli_filter" -e "$stable_filter" "$HERE/nfpm.yaml" >"$WORK/nfpm.yaml"
+  sed -e "${DROP_LIB_TREE}s|\${STAGE}|$NFPM_STAGE|g;s|\${NFPM_BIN}|$NFPM_BIN|g;s|\${NFPM_CLI}|$NFPM_CLI|g;s|\${DIST_STEM}|$DIST_STEM|g" -e "$cli_filter" -e "$stable_filter" -e "$stable_only" "$HERE/nfpm.yaml" >"$WORK/nfpm.yaml"
   for fmt in deb rpm; do
     if has "$fmt"; then (cd "$ROOT" && nfpm package -f "$WORK/nfpm.yaml" -p "$fmt" -t "$DIST/$BASENAME.$fmt"); fi
   done

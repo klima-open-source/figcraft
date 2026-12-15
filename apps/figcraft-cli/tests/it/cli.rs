@@ -109,7 +109,7 @@ fn bad_arguments_exit_2_without_panicking() {
         let out = bin().args(args).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("Usage: figcraft-cli") || err.contains("try '--help'"), "{args:?}: {err}");
+        assert!(err.contains("Usage: kligma-cli") || err.contains("try '--help'"), "{args:?}: {err}");
         assert!(!err.contains("panicked"));
     }
     let out = bin().args(["info", "/no/such/file.figcraft"]).output().unwrap();
@@ -157,7 +157,7 @@ fn help_after_a_subcommand_prints_the_usage() {
         let out = bin().args(args).stdin(Stdio::null()).output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         let text = String::from_utf8_lossy(&out.stdout);
-        assert!(text.contains("Usage: figcraft-cli"), "{args:?}: {text}");
+        assert!(text.contains("Usage: kligma-cli"), "{args:?}: {text}");
         assert!(out.stderr.is_empty(), "{args:?}: nothing on stderr, got {}", String::from_utf8_lossy(&out.stderr));
     }
     // A value that happens to be `--help` is still a value, not a request for help.
@@ -342,7 +342,7 @@ fn mcp_takes_the_window_route_once_agents_are_allowed_in_the_app() {
     let window_route = |out: &std::process::Output| {
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{stderr}");
-        stderr.contains("open FigCraft window")
+        stderr.contains("open Kligma window")
     };
     assert!(!window_route(&serve(&d, true)), "nothing allowed: a headless session");
     std::fs::write(d.join("state.json"), r#"{"prefs":{"agents":{"controlPort":7979}}}"#).unwrap();

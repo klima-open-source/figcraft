@@ -1,4 +1,4 @@
-//! `figcraft-cli`: FigCraft without a window. Inspect, export, convert and render documents, run
+//! `kligma-cli` (built as `figcraft-cli`; packages keep that name as an alias): Kligma without a window. Inspect, export, convert and render documents, run
 //! command scripts, list commands, serve MCP on stdio, publish plugins to a server's plugin
 //! directory, publish code connect mappings to a design file and measure performance. `run` is the
 //! whole program, so it can be tested in-process as well as through the binary. The conventions are
@@ -222,9 +222,9 @@ fn mcp(plan: McpPlan, io: &mut Io) -> CliResult<i32> {
         McpPlan::Attach { addr, timeout } => {
             errln!(
                 io,
-                "figcraft-cli: `mcp --attach` is deprecated and goes in a future release: `figcraft-cli mcp` with the automation roots finds the open FigCraft window while agents may use it"
+                "kligma-cli: `mcp --attach` is deprecated and goes in a future release: `kligma-cli mcp` with the automation roots finds the open Kligma window while agents may use it"
             );
-            let no_app = |e: std::io::Error| format!("can't reach the FigCraft app at {addr}: {e} (start it with `figcraft --control PORT`)");
+            let no_app = |e: std::io::Error| format!("can't reach the Kligma app at {addr}: {e} (start it with `figcraft --control PORT`)");
             let mut b = figcraft_mcp::Attached::connect(&addr).map_err(no_app)?;
             if let Some(token) = attach_token(&addr, &live::control_app()) {
                 b = b.with_token(token);
@@ -357,7 +357,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
 {
-    let argv: Vec<OsString> = std::iter::once(OsString::from("figcraft-cli")).chain(args.into_iter().map(Into::into)).collect();
+    let argv: Vec<OsString> = std::iter::once(OsString::from("kligma-cli")).chain(args.into_iter().map(Into::into)).collect();
     let cli = match args::parse(argv) {
         Ok(cli) => cli,
         Err(e) => {
@@ -446,13 +446,13 @@ mod mcp_roots_tests {
             .map(|rest| serde_json::Deserializer::from_str(rest).into_iter::<Vec<String>>().next().unwrap().unwrap())
             .chain(
                 docs.lines()
-                    .filter_map(|l| l.split_once("figcraft-cli mcp").filter(|_| l.starts_with("claude mcp add")))
+                    .filter_map(|l| l.split_once("kligma-cli mcp").filter(|_| l.starts_with("claude mcp add")))
                     .map(|(_, rest)| std::iter::once("mcp").chain(rest.split_whitespace()).map(str::to_string).collect()),
             )
             .collect();
         assert!(configs.len() >= 5, "{configs:?}");
         for args in configs {
-            let argv = std::iter::once("figcraft-cli".to_string()).chain(args.iter().cloned()).map(Into::into).collect();
+            let argv = std::iter::once("kligma-cli".to_string()).chain(args.iter().cloned()).map(Into::into).collect();
             let Ok(crate::args::Cli { command: crate::args::Command::Mcp(a), .. }) = crate::args::parse(argv) else { panic!("{args:?}") };
             assert!(!matches!(mcp_plan(&a, &|_| false), Err(CliError::Usage(_))), "{args:?}");
             assert!(!matches!(mcp_plan(&a, &|_| true), Err(CliError::Usage(_))), "{args:?} with agents on in FigCraft");

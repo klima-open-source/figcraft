@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build, sign and (optionally) notarize the macOS release artifacts:
 #
-#   $DIST/figcraft-<version>-macos-<arch>.dmg          Kligma.app on a drag-to-Applications DMG
-#   $DIST/figcraft-cli-<version>-macos-<arch>.zip      the headless CLI (when apps/figcraft-cli exists)
+#   $DIST/kligma-<version>-macos-<arch>.dmg          Kligma.app on a drag-to-Applications DMG
+#   $DIST/kligma-cli-<version>-macos-<arch>.zip      the headless CLI, kligma-cli (when apps/figcraft-cli exists)
 #
 # Usage: packaging/macos/package.sh [--arch universal|aarch64|x86_64] [--skip-build]
 #
@@ -44,8 +44,8 @@ IDENTITY="${MACOS_SIGN_IDENTITY:--}"
 SHORT_VERSION="${VERSION%%-*}"
 WORK="$CARGO_TARGET_DIR/macos-package"
 APP="$WORK/Kligma.app"
-DMG="$DIST/figcraft-$VERSION-macos-$ARCH.dmg"
-CLI_ZIP="$DIST/figcraft-cli-$VERSION-macos-$ARCH.zip"
+DMG="$DIST/$DIST_STEM-$VERSION-macos-$ARCH.dmg"
+CLI_ZIP="$DIST/$DIST_STEM-cli-$VERSION-macos-$ARCH.zip"
 
 NOTARIZE=0
 if [[ "$IDENTITY" = "-" ]]; then
@@ -147,8 +147,10 @@ cp "$WORK/bin/figcraft" "$APP/Contents/MacOS/FigCraft"
 # The CLI beside the main executable: Klima Hub registers `<stem>-cli` from there with the
 # craft-ai-mcp gateway, so Claude Code and Claude Desktop reach Kligma over MCP (the ArtCraft
 # Launcher finds it there too).
+# It is kligma-cli; figcraft-cli, its name before, stays as a link for configurations made then.
 if [[ "$HAS_CLI" = 1 ]]; then
-  cp "$WORK/bin/figcraft-cli" "$APP/Contents/MacOS/figcraft-cli"
+  cp "$WORK/bin/figcraft-cli" "$APP/Contents/MacOS/$CLI_NAME"
+  ln -s "$CLI_NAME" "$APP/Contents/MacOS/figcraft-cli"
 fi
 cp "$WORK/FigCraft.icns" "$APP/Contents/Resources/FigCraft.icns"
 # The licences, the notice and the asset credits, as the nightly app has them (nightly_copy_notices).
@@ -168,7 +170,7 @@ printf 'APPL????' >"$APP/Contents/PkgInfo"
 # Sign inside-out: nested code first, then the bundle itself (no --deep on the final signature).
 # The bundled CLI is nested executable code, signed like the CLI zip's copy before the bundle is sealed.
 if [[ "$HAS_CLI" = 1 ]]; then
-  sign --options runtime --identifier ai.storyteller.figcraft-cli "$APP/Contents/MacOS/figcraft-cli"
+  sign --options runtime --identifier ai.storyteller.figcraft-cli "$APP/Contents/MacOS/$CLI_NAME"
 fi
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP/Contents/MacOS/FigCraft"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP"
@@ -203,14 +205,15 @@ verify_dmg_app "$DMG" "$NOTARIZE" "$ARCH"
 # ---- CLI ---------------------------------------------------------------------------------------
 if [[ "$HAS_CLI" = 1 ]]; then
   echo "==> building $CLI_ZIP"
-  CLI_DIR="$WORK/figcraft-cli-$VERSION-macos-$ARCH"
+  CLI_DIR="$WORK/$DIST_STEM-cli-$VERSION-macos-$ARCH"
   mkdir -p "$CLI_DIR"
-  cp "$WORK/bin/figcraft-cli" "$CLI_DIR/"
+  cp "$WORK/bin/figcraft-cli" "$CLI_DIR/$CLI_NAME"
+  ln -s "$CLI_NAME" "$CLI_DIR/figcraft-cli"
   copy_docs "$CLI_DIR"
   # Same Developer ID and hardened runtime as the app, with an explicit reverse-DNS identifier
   # (codesign would otherwise use the bare file name).
-  sign --options runtime --identifier ai.storyteller.figcraft-cli "$CLI_DIR/figcraft-cli"
-  codesign --verify --strict --verbose=2 "$CLI_DIR/figcraft-cli"
+  sign --options runtime --identifier ai.storyteller.figcraft-cli "$CLI_DIR/$CLI_NAME"
+  codesign --verify --strict --verbose=2 "$CLI_DIR/$CLI_NAME"
   rm -f "$CLI_ZIP"
   ditto -c -k --keepParent "$CLI_DIR" "$CLI_ZIP"
   # notarytool accepts a zip of the bare binary. A bare Mach-O can't carry a stapled ticket, so
@@ -224,4 +227,4 @@ fi
 
 smoke_version "$WORK/bin/figcraft" "$ARCH"
 echo "==> done (check the artifacts as shipped with packaging/macos/verify.sh --arch $ARCH)"
-ls -lh "$DIST"/figcraft*-"$VERSION"-macos-"$ARCH".*
+ls -lh "$DIST"/"$DIST_STEM"*-"$VERSION"-macos-"$ARCH".*

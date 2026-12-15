@@ -4,8 +4,9 @@
 
 .DESCRIPTION
   Produces, in $env:DIST (default: dist/release):
-    figcraft-<version>-windows-<arch>.msi            per-machine installer (WiX v5)
-    figcraft-<version>-windows-<arch>-portable.zip   figcraft.exe (+ figcraft-cli.exe) and the licences
+    kligma-<version>-windows-<arch>.msi            per-machine installer (WiX v5)
+    kligma-<version>-windows-<arch>-portable.zip   figcraft.exe (+ kligma-cli.exe, and figcraft-cli.exe,
+                                                   its name before) and the licences
 
   figcraft-cli.exe is built and shipped once apps/figcraft-cli exists in the workspace.
 
@@ -117,6 +118,9 @@ New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 Copy-Item -LiteralPath (Join-Path $Root 'NOTICE') -Destination $Stage
 $Exes = $Bins | ForEach-Object { "$_.exe" }
 foreach ($exe in $Exes) { Copy-Item (Join-Path $Bin $exe) $Stage }
+# The CLI is kligma-cli; figcraft-cli.exe, its name before, is kept beside it (a copy: Windows has
+# no links an installer and a zip both keep) so agent configurations made then still start.
+if ($HasCli) { Copy-Item (Join-Path $Bin 'figcraft-cli.exe') (Join-Path $Stage 'kligma-cli.exe') }
 
 $SignFiles = @($Exes | ForEach-Object { Join-Path $Stage $_ })
 & (Join-Path $PSScriptRoot 'sign.ps1') @SignFiles
@@ -172,7 +176,7 @@ $Banner = Join-Path $Stage 'installer-banner.bmp'
 $Dialog = Join-Path $Stage 'installer-dialog.bmp'
 New-InstallerArt (Join-Path $Root 'assets\app-icon\hicolor\256x256\apps\ai.storyteller.figcraft.png') $Banner $Dialog
 
-$Msi = Join-Path $Dist "figcraft-$Version-windows-$Arch.msi"
+$Msi = Join-Path $Dist "kligma-$Version-windows-$Arch.msi"
 & (Join-Path $PSScriptRoot 'check-icons.ps1')
 Invoke-Native 'wix build' {
   wix build (Join-Path $PSScriptRoot 'figcraft.wxs') -arch $Arch `
@@ -193,7 +197,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue ([IO.Path]::ChangeExtension($Ms
 & (Join-Path $PSScriptRoot 'sign.ps1') $Msi
 
 # ---- portable zip ------------------------------------------------------------------------------
-$Portable = Join-Path $TargetDir "windows-package\figcraft-$Version-windows-$Arch-portable"
+$Portable = Join-Path $TargetDir "windows-package\kligma-$Version-windows-$Arch-portable"
 Remove-Item -Recurse -Force $Portable -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Portable | Out-Null
 Copy-Item (Join-Path $Stage '*.exe') $Portable
@@ -213,14 +217,14 @@ if ($env:CRAFT_FONTS_DIR) {
 # config\ beside it instead of %APPDATA%\FigCraft (#1320). The first start copies the
 # preferences an installed FigCraft kept there, if any.
 New-Item -ItemType File -Force -Path (Join-Path $Portable 'portable') | Out-Null
-$Zip = Join-Path $Dist "figcraft-$Version-windows-$Arch-portable.zip"
+$Zip = Join-Path $Dist "kligma-$Version-windows-$Arch-portable.zip"
 Remove-Item -Force $Zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $Portable -DestinationPath $Zip
 
 # Smoke-test the CLI when this machine can run it. An ARM64 build made on an x64 runner can't run
 # here; .github/workflows/windows-arm64.yml installs and runs it on ARM64 instead.
 $HostArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
-$Smoke = if ($HasCli) { 'figcraft-cli.exe' } else { 'figcraft.exe' }
+$Smoke = if ($HasCli) { 'kligma-cli.exe' } else { 'figcraft.exe' }
 if ($Arch -ne 'arm64' -or $HostArch -eq 'arm64') {
   # figcraft.exe is a GUI-subsystem exe: pipe it so PowerShell waits and shows its --version output.
   Invoke-Native "$Smoke --version" { & (Join-Path $Stage $Smoke) --version | Out-Host }

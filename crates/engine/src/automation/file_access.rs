@@ -178,7 +178,7 @@ pub fn unwrap_within(params: serde_json::Value) -> (serde_json::Value, Option<se
 /// (a lookup of a network path would contact that computer, #1094): each must be absolute, without
 /// `.` or `..`, as the sender's own resolved roots are, and anything else is refused.
 pub fn lies_within(roots: Option<&Roots>, within: &serde_json::Value) -> std::result::Result<(), String> {
-    let refuse = |why: String| Err(format!("this request may reach files outside the folders `figcraft-cli mcp` was given: {why}"));
+    let refuse = |why: String| Err(format!("this request may reach files outside the folders `kligma-cli mcp` was given: {why}"));
     let Some(roots) = roots else {
         return refuse("the window doesn't confine it to any folder".into());
     };

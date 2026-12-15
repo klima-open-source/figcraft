@@ -1,15 +1,15 @@
-# figcraft-cli
+# kligma-cli
 
 FigCraft without a window: inspect, export, convert and render documents, run command scripts, list
 commands, serve MCP, publish plugins and code connect mappings, and measure performance. Build it with
-`cargo build --release -p figcraft-cli` (binary `target/release/figcraft-cli`).
+`cargo build --release -p figcraft-cli` (binary `target/release/figcraft-cli`; the Kligma packages install it as `kligma-cli`, with `figcraft-cli` kept as an alias).
 
 Follows [RFC-0018](https://github.com/storytold/craft-contrib/blob/main/rfcs/0018-cli-conventions.md),
-the command-line conventions the Craft apps share. `figcraft-cli --help` is the source of truth for
+the command-line conventions the Craft apps share. `kligma-cli --help` is the source of truth for
 the flags; this page explains what they do.
 
-`figcraft-cli --help` (or `-h`, `help`, `help <subcommand>`) prints help on stdout and exits with
-0. So does `--help` or `-h` after a subcommand (`figcraft-cli mcp --help`), even after a mistake on
+`kligma-cli --help` (or `-h`, `help`, `help <subcommand>`) prints help on stdout and exits with
+0. So does `--help` or `-h` after a subcommand (`kligma-cli mcp --help`), even after a mistake on
 the same line. `--version` (or `-V`, also after a subcommand) prints the version. Bad arguments are usage errors, caught
 before any work starts: an option the subcommand doesn't take, an option given twice (only the
 automation roots and `convert --library` repeat), a missing or bad value (`--scale 0`, `--format bmp`, `--attach nope`)
@@ -18,12 +18,12 @@ Failures exit with 1. The CLI never panics on input.
 
 A value that starts with `-` is written with `=`, for example `--filter=--json`, so an option never
 takes the next option as its value. Put options before `--` to pass a filename beginning with a
-dash, for example `figcraft-cli info --json -- --drawing.figcraft`. Every argument after `--` is
+dash, for example `kligma-cli info --json -- --drawing.figcraft`. Every argument after `--` is
 literal, including a filename named `--no-system-fonts`.
 
 Exit codes: 0 for success, 1 for a failure, 2 for a usage error, and 128 plus the signal number
 when a signal ends the process. Output goes to stdout and diagnostics to stderr; a closed stdout
-(`figcraft-cli commands | head -1`) ends the run quietly instead of with a panic.
+(`kligma-cli commands | head -1`) ends the run quietly instead of with a panic.
 
 Writing over the input is refused: `convert` and `run` with an output that is the input file
 (`--out` the same file as `--in`), and `export -o` or `render -o` naming the file they read, exit
@@ -58,14 +58,14 @@ The directory contains completions for five shells:
 
 | Shell | File |
 |---|---|
-| Bash | `figcraft-cli.bash` |
-| Elvish | `figcraft-cli.elv` |
-| Fish | `figcraft-cli.fish` |
-| PowerShell | `_figcraft-cli.ps1` |
-| Zsh | `_figcraft-cli` |
+| Bash | `kligma-cli.bash` |
+| Elvish | `kligma-cli.elv` |
+| Fish | `kligma-cli.fish` |
+| PowerShell | `_kligma-cli.ps1` |
+| Zsh | `_kligma-cli` |
 
-It also contains `figcraft-cli.1` and one man page per subcommand, including nested commands such
-as `figcraft-cli-plugin-publish.1`. For example, `man target/cli-docs/figcraft-cli-export.1` shows
+It also contains `kligma-cli.1` and one man page per subcommand, including nested commands such
+as `kligma-cli-plugin-publish.1`. For example, `man target/cli-docs/kligma-cli-export.1` shows
 the export subcommand's options. Generating these files doesn't install them: the Linux packages (tar, deb, rpm) put the man pages
 in `/usr/share/man/man1` and the Bash, Zsh and Fish completions in the shells' system directories
 (the deb also links the Zsh one into Debian's `vendor-completions`), and the FreeBSD package
@@ -87,7 +87,7 @@ face. `FIGCRAFT_FONT_STAND_INS` names stand-ins of your own, checked before the 
 is read once, when fonts are first indexed, by the CLI, the MCP server and the desktop app alike:
 
 ```sh
-FIGCRAFT_FONT_STAND_INS="SF Pro=Pretendard,Inter;Menlo=JetBrains Mono" figcraft-cli render design.fig -o out.png
+FIGCRAFT_FONT_STAND_INS="SF Pro=Pretendard,Inter;Menlo=JetBrains Mono" kligma-cli render design.fig -o out.png
 ```
 
 Each `;`-separated entry is a missing family, `=`, then the installed families to draw it with, best
@@ -146,7 +146,7 @@ so are `.sketch` files saved by Sketch 48 or newer;
 `info` lists what wasn't imported as `note:` lines.
 
 ```text
-$ figcraft-cli info app.figcraft
+$ kligma-cli info app.figcraft
 app.figcraft — App (412 nodes, 6 styles, 12 variables, 3 images)
 page 1 "Screens": 380 nodes, 4 top-level
   2 FRAME "Home" 393.0×852.0
@@ -162,8 +162,8 @@ and comments. Prints the counts that differ (`interactions: 120 → 98 (-22)`), 
 exits 1 when a count differs, so a CI job can check a round trip:
 
 ```text
-$ figcraft-cli convert design.fig roundtrip.fig
-$ figcraft-cli diff design.fig roundtrip.fig
+$ kligma-cli convert design.fig roundtrip.fig
+$ kligma-cli diff design.fig roundtrip.fig
 ```
 
 `--json` prints both files' counts and loader notes, `same`, and `changed: {kind: {a, b}}`. Counts
@@ -215,7 +215,7 @@ are identical.
   of its own (an image or shape put inside it) keeps them as a plain frame, with a `note:` line too. A design file is refused (export it as `.fig`). Checked by
   opening the file again in FigCraft; not yet checked in FigJam.
 - `--format xml` (or an `<out>` ending in `.xml`) writes an Android Vector Drawable, e.g.
-  `figcraft-cli export app.figcraft --node Icon -o ic_icon.xml`. What the format can't draw is
+  `kligma-cli export app.figcraft --node Icon -o ic_icon.xml`. What the format can't draw is
   printed as `note:` lines; `--vd-compat` picks how it's handled: `bestEffort` (default:
   approximated), `exact` (left out) or `ignore` (no notes: overlapping layer opacity is dropped,
   even-odd fills keep `fillType="evenOdd"`, diamond gradients are left out). See
@@ -228,7 +228,7 @@ are identical.
   and tokens are written back from the original. What Penpot cannot represent is printed as
   `note:` lines.
 - `--format mp4` (or an `<out>` ending in `.mp4`) writes the page's Motion timeline as an H.264
-  video, e.g. `figcraft-cli export promo.figcraft --page Intro -o intro.mp4 --scale 2`: one frame
+  video, e.g. `kligma-cli export promo.figcraft --page Intro -o intro.mp4 --scale 2`: one frame
   per frame of the timeline at its frame rate, for its duration, drawn as a PNG export draws the
   page's top-level layers (or `--node`) over an area that holds every frame, on white. `--node`
   plays its own page's timeline (with `--page`, it must be on that page). A page with
@@ -276,12 +276,12 @@ case-sensitive exact match on the chosen page, then an exact match elsewhere in 
 If neither exists, it uses the first case-insensitive substring match on the chosen page.
 
 ```sh
-figcraft-cli export app.figcraft -o exports/ --scale 2
-figcraft-cli export app.figcraft -o hero.svg --node "Hero"
-figcraft-cli export app.figcraft -o screens.pdf --page "Screens"
-figcraft-cli export app.figcraft -o poster.pdf --node "Poster" --bleed 3mm --crop-marks --cmyk
-figcraft-cli export app.figcraft -o handoff.fig
-figcraft-cli export retro.figcraft -o retro.jam
+kligma-cli export app.figcraft -o exports/ --scale 2
+kligma-cli export app.figcraft -o hero.svg --node "Hero"
+kligma-cli export app.figcraft -o screens.pdf --page "Screens"
+kligma-cli export app.figcraft -o poster.pdf --node "Poster" --bleed 3mm --crop-marks --cmyk
+kligma-cli export app.figcraft -o handoff.fig
+kligma-cli export retro.figcraft -o retro.jam
 ```
 
 ### `convert <in> <out> [--in-place] [--strict] [--library <path>]…`
@@ -314,7 +314,7 @@ is written, whatever the output format. An `<out>` that is one of the `--library
 error, even with `--in-place`: a library other files link to is never replaced by a conversion.
 
 ```sh
-figcraft-cli convert screen.json screen.figcraft --library kit.figcraft --library icons.figcraft
+kligma-cli convert screen.json screen.figcraft --library kit.figcraft --library icons.figcraft
 ```
 
 ### `render <file> -o <out.png> [--scale N] [--page NAME]`
@@ -332,7 +332,7 @@ Runs commands in a headless session (a new document, or `--in`), printing one JS
 
 The script groups document edits into **one undo step**, like running the same commands through
 `command.batch` (the MCP tool `batch`, the control channel, and plugins). A step key
-other than `command`, `params` and `as`, or a parameter the command's doc (`figcraft-cli commands`)
+other than `command`, `params` and `as`, or a parameter the command's doc (`kligma-cli commands`)
 doesn't list, fails the script with an error naming it (`ids` and `id` are always taken). A step named
 with `"as"` can be used by later steps: `{"$ref": "name"}` in a step's params is the `id` in that
 step's result (`{"$step": n}` does the same by zero-based position), and `"field"` takes another key
@@ -386,8 +386,8 @@ them and `file.newFromTemplate` opens one as the document the following steps (a
 
 ```sh
 echo '[{"command": "file.newFromTemplate", "params": {"template": "dashboard"}}]' > start.json
-figcraft-cli run start.json --out dashboard.figcraft
-figcraft-cli export dashboard.figcraft -o dashboard.png
+kligma-cli run start.json --out dashboard.figcraft
+kligma-cli export dashboard.figcraft -o dashboard.png
 ```
 
 A step can export too. This writes the first page's Motion timeline as JSON for developers (the
@@ -395,7 +395,7 @@ format is under Motion as JSON in [MCP server](mcp.md)):
 
 ```sh
 echo '[{"command": "motion.export", "params": {"format": "json", "path": "motion.json"}}]' > export-motion.json
-figcraft-cli run export-motion.json --in app.figcraft
+kligma-cli run export-motion.json --in app.figcraft
 ```
 
 ### Confining a run: `--automation-read-root DIR` / `--automation-write-root DIR`
@@ -409,10 +409,10 @@ reads and writes as the user who started it.
 
 ```sh
 # Renders in/doc.figcraft to out/ok.png and can touch nothing else.
-figcraft-cli render in/doc.figcraft -o out/ok.png \
+kligma-cli render in/doc.figcraft -o out/ok.png \
   --automation-read-root in --automation-write-root out
 
-figcraft-cli render in/doc.figcraft -o ./escaped.png \
+kligma-cli render in/doc.figcraft -o ./escaped.png \
   --automation-read-root in --automation-write-root out
 # error: automation path rejected: . is outside the folders that may be written: …/out
 ```
@@ -430,11 +430,11 @@ machines.
 Serve MCP on stdio, in one of two setups ([mcp.md › Set up](mcp.md#set-up)). In the open window:
 turn on agents for FigCraft (Preferences › AI agents… › Let AI agents use this window; with the
 Craft suite's `AI-MCP` flag, the ArtCraft Launcher's *Settings › AI agents* switch instead) and
-register `figcraft-cli mcp --automation-read-root DIR --automation-write-root DIR`, with roots that
+register `kligma-cli mcp --automation-read-root DIR --automation-write-root DIR`, with roots that
 hold FigCraft's agent folders (a call reaches the window only while they do), which finds the window
 through the `agent-connection.json` it publishes in its settings folder; while FigCraft is closed it follows the saved *When FigCraft is
 closed* setting (start it by default), which `--when-closed` overrides. Without a window:
-`figcraft-cli mcp --headless --automation-read-root DIR --automation-write-root DIR`, a session
+`kligma-cli mcp --headless --automation-read-root DIR --automation-write-root DIR`, a session
 confined to those folders; `mcp` without `--headless` runs this way too when agents are off as it
 starts (it picks its route once, at start). Every route but `--attach` refuses to start without both
 roots. `--attach` (deprecated, still works for now) drives a running app
@@ -483,7 +483,7 @@ is linked, nothing is saved and the exit code is 1. `--dry-run` reports what wou
 without saving. Run it from the repository, for example in CI after the mappings change:
 
 ```sh
-figcraft-cli connect publish ../design/ui.figcraft --mappings figcraft.connect.json
+kligma-cli connect publish ../design/ui.figcraft --mappings figcraft.connect.json
 ```
 
 It takes the automation roots like the other file subcommands. See

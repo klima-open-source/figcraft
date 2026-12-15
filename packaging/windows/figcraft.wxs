@@ -115,6 +115,11 @@
       <Component Id="FigcraftCli">
         <File Id="FigcraftCliExe" Source="$(var.BinDir)\figcraft-cli.exe" KeyPath="yes" />
       </Component>
+      <!-- The CLI as kligma-cli; figcraft-cli.exe, its name before, stays for agent
+           configurations made then. -->
+      <Component Id="KligmaCli">
+        <File Id="KligmaCliExe" Source="$(var.BinDir)\kligma-cli.exe" KeyPath="yes" />
+      </Component>
 <?endif?>
     </ComponentGroup>
   </Fragment>
