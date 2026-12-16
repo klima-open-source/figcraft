@@ -3234,6 +3234,7 @@ dependencies = [
  "tungstenite",
  "ureq",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "web-time",
  "webbrowser",
