@@ -57,8 +57,10 @@ Releases also ship it ready-built for Linux (`figcraft-server-<version>-linux-x8
 figcraft-server --data /srv/figcraft key
 ```
 
-prints the address to publish to, `ws://<host>:47900/?key=<server key>`. In the desktop app,
-**File ▸ Publish to server…** (or **Share ▸ Advanced ▸ Publish to another server…**) asks for that address and the
+prints the address to publish to, `ws://<host>:47900/?key=<server key>`, for scripts and the
+server's operator (`collab.publish {server, name?}`). The desktop app doesn't ask for a server or a
+key: Kligma shares through its own server (`wss://kligma.unergy.io/`, not a preference), and your
+sign-in there is what lets you publish and share. **File ▸ Publish to server…** asks only for the
 file's name. The open file is uploaded as a new file and the tab keeps syncing through the
 server; until the upload is done the tab is read-only ("Publishing…" in the toolbar). The Share
 popover then shows an **edit link** and a **view link** to copy (sharing with a join code also makes a
@@ -81,11 +83,10 @@ and the date the server deletes the file unless someone opens it.
 ## Sharing with a join code
 
 **Share ▸ Online ▸ Start sharing** in the app (`collab.share`) is the short way to do all of the
-above on a server open to the public: it publishes the open file to the server in **Preferences ▸
-Server for online sharing** (the FigCraft server unless you put yours there; Reset goes back; empty
-turns online sharing off), then shows a **join code** such as `K7M-2QX-9TD` in place of the links.
+above: it publishes the open file to Kligma's server as your account there (**Preferences** shows
+the server; it isn't a choice, and signed out the popover asks you to sign in), then shows a **join code** such as `K7M-2QX-9TD` in place of the links.
 Someone else types it under **Share ▸ Join with a code** (or on the home screen, or
-`collab.join {code}`) with the same server in their Preferences, and is in the file. The popover
+`collab.join {code}`) and is in the file. The popover
 switches between the code that lets people edit and the one that only lets them view.
 
 Before **Start sharing**, **Links and codes stop working after** picks how long they open: never
@@ -103,10 +104,8 @@ copy they have), and the owner stays in the file, which stays on the server, ope
 **Start sharing** again gives the same file new links and codes. **Share ▸ Advanced ▸ Remove from
 server…** (it asks first) takes the file off the server; closing the tab or quitting changes
 nothing on the server, and the file is still yours afterwards: see
-[Your online files](#your-online-files). To use **your** server for this, set its address
-(`wss://figcraft.example.com/`) in Preferences on every machine that shares or joins; a server
-that needs its key is reached under **Advanced ▸ Publish to another server…**, or with
-`collab.share {server: "wss://…/?key=…"}`, and gets codes too.
+[Your online files](#your-online-files). Scripts can still reach a server with its key with
+`collab.share {server: "wss://…/?key=…"}`, and get codes too.
 
 - **A code is a name for one share link**: nine symbols, 45 random bits, from an alphabet without
   look-alike characters (typing ignores case, spaces and dashes). The server hands one out when
@@ -195,7 +194,7 @@ someone in, so keep it off on a server open to anyone.
   does the time those links expire (its team link stops opening then too). Files
   only published, or shared with links that have no code, aren't listed. The list names each file,
   when it last changed and how many people are in it, most recently changed first (at most 500).
-- **In the app.** Home ▸ Online asks the server in **Preferences ▸ Server for online sharing** for
+- **In the app.** Home ▸ Online asks Kligma's server for
   its list each time it opens (not the public server FigCraft ships with, which keeps none) and
   shows it below your own online files, under **Shared by your team on …**. Clicking a row joins
   the file. Scripts and agents read it from `collab.files {refresh: true}` (`team`).

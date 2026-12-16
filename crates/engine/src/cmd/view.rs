@@ -705,7 +705,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "pref.publishServer",
             "Server for online sharing",
-            "{url?: ws://host:port/ or wss://host/path/ (no key; empty: online sharing off; omit: back to the built-in server)} → {url, default (the built-in server)}: where Share ▸ Online keeps files and where join codes are asked",
+            "{url?: ws://host:port/ or wss://host/path/ (no key; empty: online sharing off; omit: back to the built-in server)} → {url, default (the built-in server)}: where Share ▸ Online keeps files and where join codes are asked, for this run only: the desktop app goes back to the built-in server at every start and doesn't offer to change it",
             false,
             |s, p| {
                 const CMD: &str = "pref.publishServer";

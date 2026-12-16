@@ -209,15 +209,15 @@ fn the_built_in_server_is_the_default_and_can_be_changed_or_turned_off() {
     // Preferences saved before there was a default get it.
     let old: crate::Prefs = serde_json::from_value(json!({"theme": "dark"})).unwrap();
     assert_eq!(old.publish_server, DEFAULT_SERVER);
-    // Preferences that kept FigCraft's public server move to Kligma's; a chosen one and off stay.
+    // Kligma's server is the only one: saved preferences naming another one, or none, move to it.
     let moved = |server: &str| {
         let mut p: crate::Prefs = serde_json::from_value(json!({"publish_server": server})).unwrap();
         p.upgrade_server();
         p.publish_server
     };
     assert_eq!(moved(crate::live::UPSTREAM_SERVER), DEFAULT_SERVER);
-    assert_eq!(moved("wss://share.example/"), "wss://share.example/");
-    assert_eq!(moved(""), "");
+    assert_eq!(moved("wss://share.example/"), DEFAULT_SERVER);
+    assert_eq!(moved(""), DEFAULT_SERVER);
 }
 
 /// The middle of the online-sharing test: re-asking switches codes, and an offline stop stops nothing.

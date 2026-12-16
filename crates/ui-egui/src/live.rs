@@ -132,11 +132,6 @@ pub struct LiveUi {
     pub embed: bool,
     pub this_computer: bool,
     pub port: String,
-    /// The server key for online sharing, and the server address it was entered for (a server
-    /// that needs one; `None`: none). Passed to `collab.share` so a keyed server can be used
-    /// from the Share popover without the Publish dialog. The key goes out only to the server it
-    /// belongs to: switching the server in Preferences must not leak the old one to it.
-    pub share_key: Option<(String, String)>,
     /// What is typed in the join field of the Share popover and the home screen.
     pub code: String,
     /// The join started from the home screen: what it is doing shows under the field, and its
@@ -154,8 +149,6 @@ pub struct LiveUi {
     pub publish: Option<PublishForm>,
     /// Put the keyboard in the Publish dialog's first field on its next frame.
     focus_publish: bool,
-    /// The last server address published to (kept for this run only: it carries the server key).
-    last_server: String,
     /// The session of a file published from the dialog without the key: its owner token shows
     /// once it arrives (whichever tab is in front then).
     owner: Option<SessionId>,
@@ -919,7 +912,7 @@ fn people_count(others: usize) -> String {
 }
 
 /// The host a server address names (`wss://share.example/` is `share.example`).
-fn server_host(server: &str) -> &str {
+pub(crate) fn server_host(server: &str) -> &str {
     server.split_once("://").map_or(server, |(_, rest)| rest).trim_end_matches('/')
 }
 
@@ -941,9 +934,17 @@ fn online_note(app: &mut FigApp, ui: &mut Ui, t: &Tokens, server: &str) {
         &trf("People join from anywhere with a code. The file is kept on {server} while you share it.", &[("server", &server_host(server))]),
         t.text_secondary,
     );
+    // Your account is your way in: the server takes your files as yours.
+    if app.session.signed_in(server).is_none() {
+        widgets::label(ui, tr("Sign in to share online: the server keeps the files you share as yours."), t.danger);
+        if widgets::button(ui, tr("Sign in…"), false, !app.session.waiting_for("account.signIn")).clicked() {
+            let ctx = ui.ctx().clone();
+            crate::dialogs::sign_in::open(app, &ctx, server);
+        }
+        return;
+    }
     match app.ui.live.server_info.as_ref().filter(|(at, _)| at == server) {
-        Some((_, info)) if info["open"] == true => hosting_lines(ui, t, info),
-        Some(_) => widgets::label(ui, tr("This server takes files only with its key: see Advanced."), t.danger),
+        Some((_, info)) => hosting_lines(ui, t, info),
         None if app.session.waiting_for(SERVER_INFO) => widgets::label(ui, tr("Asking the server…"), t.text_secondary),
         None => {
             let about = egui::Link::new(egui::RichText::new(tr("About this server")).font(regular(11.0)));
@@ -1112,9 +1113,9 @@ fn start_ui(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
         expiry_choice(app, ui, t);
     }
     if widgets::button(ui, tr("Start sharing"), true, true).clicked() {
-        start_sharing(app, local, &server);
+        start_sharing(app, local);
     }
-    join_and_advanced(app, ui, t, |app, ui, t| share_advanced(app, ui, t, local, &server));
+    join_and_advanced(app, ui, t, |app, ui, t| share_advanced(app, ui, t, local));
 }
 
 /// What the code of a local network share lets people do, picked before it starts: edit the file,
@@ -1146,9 +1147,9 @@ fn online_share_params(app: &FigApp) -> Value {
     params
 }
 
-/// Start sharing the open file on the local network, or online on `server` (the one in
-/// Preferences).
-fn start_sharing(app: &mut FigApp, local: bool, server: &str) {
+/// Start sharing the open file on the local network, or online on Kligma's server (as your
+/// account there).
+fn start_sharing(app: &mut FigApp, local: bool) {
     let mut params = if local { json!({"via": "local", "access": app.ui.live.local_access.id()}) } else { online_share_params(app) };
     if local && app.ui.live.this_computer {
         params["bind"] = json!("local");
@@ -1156,21 +1157,12 @@ fn start_sharing(app: &mut FigApp, local: bool, server: &str) {
     if let (true, Ok(port)) = (local, app.ui.live.port.trim().parse::<u16>()) {
         params["port"] = json!(port);
     }
-    // The key goes out only to the server it belongs to (the server in Preferences): changing
-    // the server must not send the old server's key to a new one.
-    if !local
-        && let Some((at, key)) = app.ui.live.share_key.as_ref()
-        && at == server
-        && !key.is_empty()
-    {
-        params["key"] = json!(key);
-    }
     app.run("collab.share", params);
 }
 
-/// The Advanced part of starting a share: where on this computer (the local network), or the
-/// server's key and another server (online).
-fn share_advanced(app: &mut FigApp, ui: &mut Ui, t: &Tokens, local: bool, server: &str) {
+/// The Advanced part of starting a share on the local network: where on this computer. Online
+/// there is nothing to choose: Kligma's server, as your account there.
+fn share_advanced(app: &mut FigApp, ui: &mut Ui, t: &Tokens, local: bool) {
     if local {
         if widgets::checkbox(ui, app.ui.live.this_computer, tr("This computer only")) {
             app.ui.live.this_computer = !app.ui.live.this_computer;
@@ -1182,22 +1174,6 @@ fn share_advanced(app: &mut FigApp, ui: &mut Ui, t: &Tokens, local: bool, server
                 app.ui.live.port = port.trim().parse::<u16>().map(|p| p.to_string()).unwrap_or_default();
             }
         });
-        return;
-    }
-    widgets::label(ui, tr("Another server, or one that needs its key. The usual server is set in Preferences."), t.text_secondary);
-    // The server key (a server that needs one; the address in Preferences is without it).
-    // It is remembered for the server it was typed for, so it never leaks to another one.
-    ui.horizontal(|ui| {
-        widgets::label(ui, tr("Server key"), t.text);
-        let shown = app.ui.live.share_key.as_ref().and_then(|(at, key)| (at == server).then_some(key.as_str())).unwrap_or_default();
-        if let Some(key) = widgets::secret_field_named(ui, egui::Id::unique("live_share_key"), shown, 200.0, tr("Server key")) {
-            let key: String = key.trim().chars().filter(|c| !c.is_whitespace() && !c.is_control()).take(128).collect();
-            app.ui.live.share_key = if key.is_empty() { None } else { Some((server.trim().to_string(), key)) };
-        }
-    });
-    if widgets::button(ui, tr("Publish to another server…"), false, true).clicked() {
-        open_publish(app);
-        ui.close();
     }
 }
 
@@ -1629,10 +1605,10 @@ pub fn join_dialog(app: &mut FigApp, ctx: &egui::Context) {
     }
 }
 
-/// Open the Publish to server dialog for the open file, with the last address used this run in
-/// it (the server in Preferences is what Share ▸ Online uses: this dialog is for another one).
+/// Open the Publish to server dialog for the open file: it goes to Kligma's server, as your
+/// account there.
 pub fn open_publish(app: &mut FigApp) {
-    let server = app.ui.live.last_server.clone();
+    let server = app.session.prefs.publish_server.trim().to_string();
     open_publish_to(app, server, "");
 }
 
@@ -1669,8 +1645,8 @@ fn ask_server(app: &mut FigApp, ctx: &egui::Context, server: String) {
 
 const SERVER_INFO: &str = "collab.serverInfo";
 
-/// Share ▸ Publish to server…: the server's address (with its key, unless the server is open to
-/// the public: it is asked first) and the file's name.
+/// Share ▸ Publish to server…: the file's name; it goes to Kligma's server as your account there
+/// (or, signed out, to a server open to the public: it is asked first).
 pub fn publish_dialog(app: &mut FigApp, ctx: &egui::Context) {
     published_dialog(app, ctx);
     let Some(mut form) = app.ui.live.publish.take() else { return };
@@ -1685,8 +1661,10 @@ pub fn publish_dialog(app: &mut FigApp, ctx: &egui::Context) {
     let info = form.info.as_ref().filter(|(at, _)| *at == address).map(|(_, v)| v.clone());
     let asking = app.session.waiting_for(SERVER_INFO);
     let open_server = info.as_ref().is_some_and(|v| v["open"] == true);
-    // A first look at an address already filled in.
-    ask |= focus && !address.is_empty() && !keyed && info.is_none();
+    let signed_in = app.session.signed_in(&address).is_some();
+    let ready = keyed || signed_in || open_server;
+    // Not signed in: whether the server takes files without an account.
+    ask |= focus && !address.is_empty() && !keyed && !signed_in && info.is_none() && !asking;
     crate::dialogs::window(tr("Publish to server"), ctx).id(egui::Id::unique("Publish to server")).open(&mut open).show(ctx, |ui| {
         ui.set_width(380.0);
         widgets::label(
@@ -1694,50 +1672,33 @@ pub fn publish_dialog(app: &mut FigApp, ctx: &egui::Context) {
             tr("Uploads this file to a Kligma server and keeps this tab in sync with it. You get a link to edit and a link to view."),
             t.text,
         );
-        widgets::label(ui, tr("Server address"), t.text_secondary);
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut form.server)
-                .hint_text("wss://server/ or ws://server:47900/?key=…")
-                .desired_width(380.0)
-                .id(egui::Id::unique("live_publish_server")),
-        );
-        // The address may carry the server key: it isn't read out.
-        a11y::text(&resp, tr("Server address"), "");
-        crate::widgets::select_all_on_focus(ui, &resp, &form.server);
-        if focus {
-            resp.request_focus();
-        }
+        widgets::label(ui, &trf("Server: {server}", &[("server", &server_host(&address))]), t.text_secondary);
         let enter = |ui: &Ui| ui.input(|i| i.key_pressed(egui::Key::Enter));
-        // Leaving the field (or Enter) asks a server without a key whether it is open.
-        let left = resp.lost_focus() && !address.is_empty() && !keyed && info.is_none() && !asking;
-        go = resp.lost_focus() && enter(ui) && (keyed || open_server);
-        ask |= left;
         match &info {
-            _ if keyed => widgets::label(ui, tr("Publishing with the server's key."), t.text_secondary),
+            _ if keyed || signed_in => {}
             _ if asking => widgets::label(ui, tr("Asking the server…"), t.text_secondary),
             Some(v) if open_server => {
-                widgets::label(ui, tr("This server is open to the public: no key needed."), t.success);
+                widgets::label(ui, tr("This server is open to the public: no account needed."), t.success);
                 hosting_lines(ui, &t, v);
             }
-            Some(_) => widgets::label(
-                ui,
-                tr("This server needs its key: add ?key=… to the address (`figcraft-server key` prints it on the server's machine)."),
-                t.danger,
-            ),
-            None => widgets::label(
-                ui,
-                tr("Give the address of a server open to the public, or a server's address with its key (`figcraft-server key` prints it)."),
-                t.text_secondary,
-            ),
+            _ => {
+                widgets::label(ui, tr("Sign in to publish: the server keeps the files you publish as yours."), t.danger);
+                if widgets::button(ui, tr("Sign in…"), false, !app.session.waiting_for("account.signIn")).clicked() {
+                    crate::dialogs::sign_in::open(app, ctx, &address);
+                }
+            }
         }
         widgets::label(ui, tr("File name"), t.text_secondary);
         let nresp = ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(380.0).id(egui::Id::unique("live_publish_name")));
         a11y::text(&nresp, tr("File name"), &form.name);
         crate::widgets::select_all_on_focus(ui, &nresp, &form.name);
-        go |= nresp.lost_focus() && enter(ui) && (keyed || open_server);
+        if focus {
+            nresp.request_focus();
+        }
+        go |= nresp.lost_focus() && enter(ui) && ready;
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            go |= widgets::button(ui, tr("Publish"), true, keyed || open_server).clicked();
+            go |= widgets::button(ui, tr("Publish"), true, ready).clicked();
             cancel = widgets::button(ui, tr("Cancel"), false, true).clicked();
         });
     });
@@ -1745,9 +1706,8 @@ pub fn publish_dialog(app: &mut FigApp, ctx: &egui::Context) {
         ask_server(app, ctx, address.clone());
     }
     if go && app.run("collab.publish", json!({"server": address, "name": form.name.trim()})).is_some() {
-        app.ui.live.last_server = address;
         // The owner token shows once the file is on the server.
-        app.ui.live.owner = (!keyed).then(|| app.session.live().id);
+        app.ui.live.owner = (!keyed && !signed_in).then(|| app.session.live().id);
         app.cancel_background(SERVER_INFO);
         return;
     }

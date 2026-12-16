@@ -156,9 +156,10 @@ pub struct Prefs {
     /// rating per plugin from it, a later one replacing the earlier. Made at the first rating.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin_rater: Option<String>,
-    /// The server files are shared through online (Share ▸ Online, join codes; Publish to server
-    /// suggests it too): `wss://host/`, never with a key. [`live::DEFAULT_SERVER`] unless the user
-    /// chose another; empty: online sharing is off (saved as empty, so it stays off).
+    /// The server files are shared through online (Share ▸ Online, join codes, Publish to server):
+    /// `wss://host/`, never with a key. The desktop app sets it to [`live::DEFAULT_SERVER`] at every
+    /// start ([`Self::upgrade_server`]) and doesn't offer to change it; `pref.publishServer` changes it
+    /// for this run only (tests, a build without a built-in server). Empty: online sharing is off.
     pub publish_server: String,
     /// Recently opened or saved files, newest first (File ▸ Open recent; at most
     /// [`cmd::file::MAX_RECENT`]).
@@ -322,11 +323,12 @@ fn read_agents<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Ag
 pub const MAX_RECENT_ACTIONS: usize = 5;
 
 impl Prefs {
-    /// Preferences saved by Kligma 0.20.1 or older name FigCraft's public server as the default;
-    /// everyone shares through Kligma's own server now, so that one moves to [`live::DEFAULT_SERVER`].
-    /// A server the person chose, or online sharing turned off, stays as it is.
+    /// Kligma shares through its own server only: whatever server saved preferences name (FigCraft's
+    /// public one from 0.20.1 and older, another one typed in Preferences before it was fixed, or
+    /// online sharing turned off) becomes [`live::DEFAULT_SERVER`]. People get their rights there from
+    /// their sign-in, never from a server key. A build without a built-in server keeps what was saved.
     pub fn upgrade_server(&mut self) {
-        if self.publish_server.trim() == live::UPSTREAM_SERVER && !live::DEFAULT_SERVER.is_empty() {
+        if !live::DEFAULT_SERVER.is_empty() {
             self.publish_server = live::DEFAULT_SERVER.to_string();
         }
     }
