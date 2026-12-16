@@ -616,3 +616,27 @@ fn a_library_check_hands_each_fetch_over_as_it_comes() {
     assert_eq!(fetched(&inbox.drain()), 1);
     assert!(!fetching.load(Ordering::SeqCst) && d.done());
 }
+
+/// Signed in from the browser: the account connection asks where people sign in (with the
+/// password service, to a client that reads it), then, with a token, who you are and a request as
+/// you, as the desktop's `manage::account` does; a token never goes where the network could read it.
+#[test]
+fn the_browser_opens_account_connections() {
+    let ask = |server: &str, token: &str, req| NetRequest::Account { server: server.into(), token: token.into(), req };
+    let service = message::PasswordAccounts { password: "https://auth.example".into(), ..Default::default() };
+    let (reply, sent) = background(ask(SERVER, "", None), &[ServerMsg::AccountsWithPassword(Box::new(service))]);
+    assert!(matches!(&reply, NetReply::Account(Ok((info, None))) if info.password == "https://auth.example" && info.me.is_none()), "{reply:?}");
+    assert!(matches!(sent.as_slice(), [ClientMsg::OpenAccount(o)] if o.token.is_empty() && message::reads_password_sign_in(&o.client_version)));
+    let me = message::Account { id: "sub-1".into(), email: "ada@example.com".into(), name: "Ada".into() };
+    let info = message::Accounts { me: Some(me), ..Default::default() };
+    let (reply, sent) =
+        background(ask(SERVER, "t0k3n", Some(Admin::Mine)), &[ServerMsg::Accounts(Box::new(info)), admin(AdminReply::Mine(Vec::new()))]);
+    assert!(
+        matches!(&reply, NetReply::Account(Ok((info, Some(AdminReply::Mine(files))))) if info.me.as_ref().is_some_and(|m| m.email == "ada@example.com") && files.is_empty()),
+        "{reply:?}"
+    );
+    assert!(matches!(sent.as_slice(), [ClientMsg::OpenAccount(o), ClientMsg::Admin(Admin::Mine)] if o.token == "t0k3n"));
+    // Over ws:// to another machine the token isn't sent: answered at once.
+    let Some(Next::Done(events, None)) = exchange::background(1, ask("ws://10.0.0.9:47910/", "t0k3n", None)) else { panic!("not answered at once") };
+    assert!(matches!(events.as_slice(), [Event::Net { reply, .. }] if matches!(**reply, NetReply::Account(Err(_)))));
+}

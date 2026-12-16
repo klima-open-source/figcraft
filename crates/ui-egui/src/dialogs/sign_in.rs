@@ -216,12 +216,15 @@ pub(crate) fn dialog(app: &mut FigApp, ctx: &Context) {
             // Enter in the password field signs in.
             submit = enter && !state.email.trim().is_empty() && (!state.password.is_empty() || state.using_saved());
         }
-        ui.add_space(8.0);
-        let label = tr("Remember my password on this computer");
-        if crate::widgets::checkbox(ui, state.remember, label) {
-            state.remember = !state.remember;
+        // The browser has no password store of the system's to keep it in: nothing is offered.
+        if !cfg!(target_arch = "wasm32") {
+            ui.add_space(8.0);
+            let label = tr("Remember my password on this computer");
+            if crate::widgets::checkbox(ui, state.remember, label) {
+                state.remember = !state.remember;
+            }
+            crate::widgets::label(ui, store_note(), t.text_secondary);
         }
-        crate::widgets::label(ui, store_note(), t.text_secondary);
         if state.sent && !waiting && last_error.is_some() && last_error != state.error_before {
             let why = last_error.clone().unwrap_or_default();
             ui.add_space(6.0);
