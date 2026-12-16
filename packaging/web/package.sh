@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build the browser version and zip it:  $DIST/figcraft-web-<version>.zip
+# Build the browser version and zip it:  $DIST/kligma-web-<version>.zip
 #
 # Usage: packaging/web/package.sh [--skip-build]
 #
 # Needs: trunk (brew install trunk / cargo install trunk --locked) and the wasm32-unknown-unknown
-# target. The zip holds a self-contained static site in figcraft-web-<version>/ that works
+# target. The zip holds a self-contained static site in kligma-web-<version>/ that works
 # from any URL path and inside an <iframe>. Hosting notes: packaging/web/README.md.
 set -euo pipefail
 # shellcheck source=../env.sh
@@ -49,7 +49,9 @@ for wasm in "$SITE"/*.wasm; do
 done
 [[ "$WASM_COUNT" -gt 0 ]] || { echo "error: no .wasm in $SITE" >&2; exit 1; }
 
-NAME="figcraft-web-$VERSION"
+# Named like the other downloads (DIST_STEM). The files inside keep the crate's name
+# (figcraft-web-<hash>.js/.wasm), which server configs match.
+NAME="$DIST_STEM-web-$VERSION"
 WORK="$CARGO_TARGET_DIR/web-package"
 rm -rf "$WORK"
 mkdir -p "$WORK/$NAME"

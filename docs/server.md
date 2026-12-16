@@ -1358,7 +1358,7 @@ the `figcraft` user with `--config /etc/figcraft-server/server.toml`.
 
 **Browser editor on the same hostname (optional).** The steps above install the collaboration
 server. To also serve the editor, copy the complete contents of the matching
-`figcraft-web-<version>/` release directory into `/srv/figcraft-web`, with `index.html` directly
+`kligma-web-<version>/` release directory into `/srv/figcraft-web`, with `index.html` directly
 inside it; keep subdirectories such as `snippets/`. Use the commented browser-and-server block
 in [`packaging/server/Caddyfile`](../packaging/server/Caddyfile) in place of its active server-only
 block. Keep the loopback `listen`, `public_url` and `trusted_proxy` settings from steps 2 and 4.
