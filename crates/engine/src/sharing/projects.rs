@@ -232,6 +232,9 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         Ok((_, Some(AdminReply::Failed { reason }))) => Err(EngineError::Other(reason)),
         Ok((_, None)) => Err(EngineError::Other(format!("{server} didn't answer"))),
         Ok(_) => Err(bad(CMD, format!("{server} doesn't keep projects (update the server)"))),
+        // Asked in the background: the answer is on its way, so the copy must not open meanwhile
+        // (the live file opens when it arrives, in a tab of its own).
+        Err(EngineError::Waiting) => Err(EngineError::Waiting),
         // The server couldn't be reached: the copy kept on this computer opens, if there is one.
         Err(e) => s.open_offline_copy(&OrgFile { server: server.clone(), file: file.clone() }, &e.to_string()).ok_or(e),
     }
