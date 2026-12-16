@@ -12,8 +12,8 @@ use egui::{Event, Key, Shape};
 use figcraft_engine::figcraft_collab::code::{self, Local};
 use figcraft_engine::figcraft_collab::message::ClientMsg;
 use figcraft_engine::live::{
-    Access, DEFAULT_SERVER, Event as LiveEvent, HostOptions, LiveLink, NetReply, NetRequest, Peer, Presence, PublishOptions, Published, Role,
-    SessionInfo, Shared as SharedLinks, SharedLink, Status, WayIn,
+    Access, Event as LiveEvent, HostOptions, LiveLink, NetReply, NetRequest, Peer, Presence, PublishOptions, Published, Role, SessionInfo,
+    Shared as SharedLinks, SharedLink, Status, WayIn,
 };
 use serde_json::json;
 
@@ -225,10 +225,16 @@ fn document_arrives(h: &mut Harness, script: &Shared) {
 }
 
 /// Not sharing: one way to start (online or the local network, which also offers Can edit / Can
-/// comment / Can view) and one to join, with addresses, keys and ports under Advanced.
+/// comment / Can view) and one to join, with the local network's port under Advanced; online
+/// there is no server or key to choose.
 #[test]
 fn not_sharing_the_popover_offers_one_way_to_start_and_one_to_join() {
     let (mut h, script) = harness();
+    h.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
+        server: "wss://share.example/".into(),
+        email: "ada@example.com".into(),
+        ..Default::default()
+    });
     let shapes = open(&mut h);
     for t in ["Share this file", "Online", "Local network", "Start sharing", "Join with a code", "Join", "Advanced", "About this server", "Export…"]
     {
@@ -240,7 +246,7 @@ fn not_sharing_the_popover_offers_one_way_to_start_and_one_to_join() {
         assert!(!has_text(&shapes, t), "not in the main flow: {t:?}");
     }
     let shapes = click(&mut h, &shapes, "Advanced");
-    assert!(has_text(&shapes, "Publish to another server…") && !has_text(&shapes, "Port"));
+    assert!(!has_text(&shapes, "Publish to another server…") && !has_text(&shapes, "Server key") && !has_text(&shapes, "Port"));
     assert!(!has_text(&shapes, "Can view"), "online, what the code lets people do is picked once shared");
     // The local network: what it means, what the code lets people do, and its own advanced part.
     let shapes = click(&mut h, &shapes, "Local network");
@@ -278,20 +284,6 @@ fn an_online_share_stops_working_after_the_time_picked() {
     let shapes = shared_on_the_server(&mut h, &script, SharedLinks { expires: Some(asked), ..links(0, Some(("K7M2QX9TD", "4FHJ8R2WN"))) });
     let date = figcraft_engine::live::utc_date(asked);
     assert!(has_text(&shapes, &format!("These codes and links stop working on {date}.")));
-}
-
-#[test]
-fn the_server_key_shows_as_dots_while_shown_and_typed() {
-    let (mut h, _) = harness();
-    let shapes = open(&mut h);
-    click(&mut h, &shapes, "Advanced");
-    h.app.ui.live.share_key = Some(("wss://share.example/".to_string(), "s3cret-key".to_string()));
-    let shapes = h.frames(2);
-    let dots = "•".repeat(10);
-    assert!(has_text(&shapes, &dots) && !has_text(&shapes, "s3cret-key"));
-    // Editing it keeps it hidden.
-    let shapes = click(&mut h, &shapes, &dots);
-    assert!(!has_text(&shapes, "s3cret-key"));
 }
 
 #[test]
@@ -657,14 +649,14 @@ fn the_join_dialog_is_the_same_field() {
 }
 
 #[test]
-fn the_server_preference_resets_and_turns_online_sharing_off() {
+fn the_server_shows_in_preferences_without_a_way_to_change_it() {
     let (mut h, script) = harness();
     h.app.ui.preferences = true;
     let shapes = h.frames(2);
-    assert!(has_text(&shapes, "Server for online sharing") && has_text(&shapes, "Reset"));
-    click(&mut h, &shapes, "Reset");
-    assert_eq!(h.app.session.prefs.publish_server, DEFAULT_SERVER);
-    // Off: Preferences say what that means, and the popover offers the local network only.
+    assert!(has_text(&shapes, "Server for online sharing") && has_text(&shapes, "share.example"));
+    assert!(!has_text(&shapes, "Reset"), "nothing to reset: it isn't a preference");
+    // Off (a build without a server): Preferences say what that means, and the popover offers
+    // the local network only.
     h.app.session.execute("pref.publishServer", &json!({"url": ""})).unwrap();
     let shapes = h.frames(2);
     assert!(has_text(&shapes, "Online sharing is off: files are shared on the local network only."));
@@ -679,19 +671,19 @@ fn the_server_preference_resets_and_turns_online_sharing_off() {
 }
 
 #[test]
-fn a_key_typed_for_one_server_is_not_sent_to_another() {
-    // The Server key field remembers the server it was typed for: it goes out only to that
-    // server. Changing the server in Preferences must not send the old server's key to the new
-    // one. (The key is set as the field editor would, bound to the server it was typed for.)
-    let (mut h, script) = harness();
-    h.app.ui.live.share_key = Some(("wss://share.example/".to_string(), "KeyKeyKeyKeyKeyKeyKey0".to_string()));
-    h.frames(2);
-    // Change the server in Preferences to another one, then share: the old key must not go to it.
-    h.app.session.execute("pref.publishServer", &json!({"url": "wss://other.example/"})).unwrap();
-    h.frames(2);
+fn sharing_online_asks_for_the_sign_in_not_a_key() {
+    let (mut h, _) = harness();
     let shapes = open(&mut h);
-    click(&mut h, &shapes, "Start sharing");
-    assert_eq!(script.lock().unwrap().published.last().unwrap().key, None, "the old server's key is not sent to the new server");
+    let ask = "Sign in to share online: the server keeps the files you share as yours.";
+    assert!(has_text(&shapes, ask) && has_text(&shapes, "Sign in…"));
+    click(&mut h, &shapes, "Advanced");
+    assert!(!has_text(&h.frames(2), "Server key"), "no key to type");
+    h.app.session.prefs.accounts.push(figcraft_engine::account::SignedIn {
+        server: "wss://share.example/".into(),
+        email: "ada@example.com".into(),
+        ..Default::default()
+    });
+    assert!(!has_text(&h.frames(2), ask), "signed in: nothing to ask");
 }
 
 #[test]

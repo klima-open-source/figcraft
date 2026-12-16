@@ -5,8 +5,8 @@ use super::{
     PluginReq, Presence, Resume, Serialize, ServerMsg, Signal, code,
 };
 
-/// The server files are shared through online unless Preferences name another: the only place
-/// its address is written.
+/// The server files are shared through online, the only one the desktop app uses (it isn't
+/// offered as a preference: [`crate::Prefs::upgrade_server`]); the only place its address is written.
 ///
 /// A build can ship another one, or none: set `FIGCRAFT_DEFAULT_SERVER` when compiling to a
 /// server's address (`wss://host/`), or to nothing (`FIGCRAFT_DEFAULT_SERVER=`) for a build whose

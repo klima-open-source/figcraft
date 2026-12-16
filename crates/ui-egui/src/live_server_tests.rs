@@ -56,33 +56,17 @@ pub(crate) fn joined(h: &mut Harness, access: Access) {
 fn the_publish_dialog() {
     let (mut h, _) = Harness::new();
     crate::menus::invoke(&mut h.app, "collab.publish");
-    h.frames(2);
+    let shapes = h.frames(2);
     assert_eq!(h.app.ui.live.publish.as_ref().map(|f| f.name.as_str()), Some("Untitled"), "the file's name to start with");
-    assert!(focused(&h, "live_publish_server"), "the address field takes the keyboard");
+    assert!(focused(&h, "live_publish_name"), "the name field takes the keyboard");
+    // Kligma's server, not one to type, and the account is the way in.
+    let host = crate::live::server_host(figcraft_engine::live::DEFAULT_SERVER);
+    assert!(has_text(&shapes, &format!("Server: {host}")) && !has_text(&shapes, "Server address"));
+    assert!(has_text(&shapes, "Sign in to publish: the server keeps the files you publish as yours."));
+    h.click(text_center(&shapes, "Publish"));
+    assert!(h.app.ui.live.publish.is_some(), "signed out, nothing is sent");
     key(&mut h, Key::Escape);
     assert!(h.app.ui.live.publish.is_none(), "Escape closes it");
-    // From the Share popover, then publish.
-    let shapes = h.frames(2);
-    h.click(text_center(&shapes, "Share"));
-    let shapes = h.frames(2);
-    h.click(text_center(&shapes, "Advanced"));
-    let shapes = h.frames(2);
-    assert!(has_text(&shapes, "Another server, or one that needs its key. The usual server is set in Preferences."));
-    h.click(text_center(&shapes, "Publish to another server…"));
-    let shapes = h.frames(2);
-    assert!(has_text(
-        &shapes,
-        "Give the address of a server open to the public, or a server's address with its key (`figcraft-server key` prints it)."
-    ));
-    h.frame(vec![Event::Text("ws://127.0.0.1:47900/?key=KeyKeyKeyKeyKeyKeyKey0".into())]);
-    let shapes = h.frames(1);
-    assert!(has_text(&shapes, "Publishing with the server's key."));
-    h.click(text_center(&shapes, "Publish"));
-    let shapes = h.frames(2);
-    assert!(h.app.ui.live.publish.is_none(), "it closes once publishing starts");
-    assert_eq!(h.app.session.live().status, Status::Connecting);
-    assert!(has_text(&shapes, "Publishing…"), "the toolbar says why the file can't be edited yet");
-    assert_eq!(crate::live::inspect(&h.app)["readOnly"], figcraft_engine::live::PUBLISHING);
 }
 
 fn hosting(expires: Option<u64>) -> HostInfo {
@@ -99,12 +83,11 @@ fn hosting(expires: Option<u64>) -> HostInfo {
 #[test]
 fn a_server_open_to_the_public_takes_a_file_without_a_key() {
     let (mut h, _) = Harness::new();
+    h.app.session.prefs.publish_server = "wss://figcraft.example.com/".into();
     crate::menus::invoke(&mut h.app, "collab.publish");
-    h.frames(2);
-    h.frame(vec![Event::Text("wss://figcraft.example.com/".into())]);
-    let shapes = h.frames(1);
+    let shapes = h.frames(2);
     assert!(!crate::live::inspect(&h.app)["publishDialog"].is_null());
-    // Without a key and before the server said it is open, Publish waits.
+    // Signed out and before the server said it is open, Publish waits.
     h.click(text_center(&shapes, "Publish"));
     assert!(h.app.ui.live.publish.is_some(), "nothing is sent yet");
     // The server's answer (collab.serverInfo).
@@ -113,7 +96,7 @@ fn a_server_open_to_the_public_takes_a_file_without_a_key() {
         json!({"open": true, "operator": "abuse@example.com", "terms": "https://example.com/terms", "idleDays": 30.0}),
     ));
     let shapes = h.frames(2);
-    assert!(has_text(&shapes, "This server is open to the public: no key needed."));
+    assert!(has_text(&shapes, "This server is open to the public: no account needed."));
     assert!(has_text(&shapes, "Hosted by abuse@example.com") && has_text(&shapes, "Terms"));
     assert!(has_text(&shapes, "Files nobody opens for 30 days are deleted."));
     assert!(has_text(&shapes, "Files aren't end-to-end encrypted: the server's operator can read them."));
