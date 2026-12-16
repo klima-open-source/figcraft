@@ -89,6 +89,33 @@ fn an_org_file_lives_on_the_server_and_its_offline_copy_syncs_when_it_is_back() 
 }
 
 #[test]
+fn opening_in_the_background_with_a_copy_kept_opens_only_the_live_file() {
+    let (issuer, idp) = provider();
+    let (data, copies) = (TempDir::new("online-first-once"), TempDir::new("online-first-once-copies"));
+    let server = crate::start_with(&config(data.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = app(&idp, &copies);
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let project = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Plantas"}))["projects"][0]["project"].clone();
+    let made = ex(&mut a, "project.newFile", json!({"server": url, "org": org, "project": project, "name": "Plano"}));
+    pump(&mut [&mut a], "the new file", |s| live(s[0]));
+    ex(&mut a, "shape.rectangle", json!({"x": 10, "y": 10, "width": 40, "height": 30}));
+    pump(&mut [&mut a], "the rectangle on the server", |s| confirmed(s[0]));
+    assert_eq!(a.keep_offline_copies(), 1);
+    ex(&mut a, "collab.leave", json!({}));
+
+    // A later run opens it from Home, as the app does: in the background, the server reachable.
+    let mut b = app(&idp, &copies);
+    b.prefs = a.prefs.clone();
+    let tabs = b.docs.len();
+    assert_eq!(b.start_background("project.open", json!({"server": url, "file": made["file"]})).unwrap(), None);
+    assert_eq!(b.docs.len(), tabs, "the offline copy doesn't open while the server's answer is on its way");
+    pump(&mut [&mut b], "the file from the server", |s| live(s[0]));
+    assert_eq!(b.docs.len(), tabs + 1, "one tab more: the live file");
+}
+
+#[test]
 fn without_a_copy_an_unreachable_server_is_an_error() {
     let (issuer, idp) = provider();
     let (data, copies) = (TempDir::new("online-first-none"), TempDir::new("online-first-none-copies"));
