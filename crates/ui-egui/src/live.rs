@@ -1189,6 +1189,13 @@ fn name_row(app: &mut FigApp, ui: &mut Ui, t: &Tokens, id: egui::Id) {
 /// see you as in live sessions: empty while it is the default. A new name is kept at once (the
 /// browser has no quitting to keep it at).
 pub fn name_field(app: &mut FigApp, ui: &mut Ui, id: egui::Id, width: f32) {
+    // Signed in, the name is the account's: shown, not edited (sign out to choose another).
+    if let Some(name) = app.session.account_name() {
+        let t = Tokens::get(ui.ctx());
+        widgets::label(ui, &name, t.text);
+        widgets::label(ui, tr("from your account"), t.text_secondary);
+        return;
+    }
     let shown = figcraft_engine::live::display_name(&app.session.prefs);
     if let Some(name) = widgets::text_field(ui, id, &shown, width, tr("Your name")) {
         app.run("pref.userName", json!({"name": name}));

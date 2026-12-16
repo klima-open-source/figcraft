@@ -171,6 +171,32 @@ impl Session {
         self.prefs.accounts.insert(0, record);
         self.prefs.accounts.truncate(MAX_ACCOUNTS);
         self.prefs_unsaved = true;
+        self.use_account_name();
+    }
+
+    /// The name of the account you are signed in with on the server in Preferences (its email
+    /// address when the provider gave no name): the name your work is signed with and others see you
+    /// as. None when you aren't signed in there.
+    pub fn account_name(&self) -> Option<String> {
+        let a = self.signed_in(&self.prefs.publish_server)?;
+        let name = if a.name.trim().is_empty() { a.email.trim() } else { a.name.trim() };
+        let name: String = name.chars().filter(|c| !c.is_control()).take(crate::live::MAX_NAME).collect();
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// Sign work with the account's name ([`Session::account_name`]) while you are signed in: it
+    /// replaces the name from Preferences, and the live sessions you are in show it at once. Called
+    /// on signing in and when the app starts. Nothing changes when you aren't signed in.
+    pub fn use_account_name(&mut self) {
+        let Some(name) = self.account_name() else { return };
+        if self.prefs.user_name == name {
+            return;
+        }
+        let was_default = crate::cmd::comment::user_name(self) == crate::cmd::comment::DEFAULT_AUTHOR;
+        self.prefs.user_name = name;
+        self.prefs.was_default_name |= was_default;
+        self.prefs_unsaved = true;
+        self.live_rename();
     }
 
     /// The user name whose password is kept for `server`, if any.
