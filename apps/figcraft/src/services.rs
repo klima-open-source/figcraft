@@ -1055,7 +1055,7 @@ pub fn window_icon(dark: bool) -> Option<egui::IconData> {
     // macOS wants Apple's padded grid; the other platforms the rounded tile edge to edge.
     #[cfg(target_os = "macos")]
     let bytes: &[u8] = if dark {
-        include_bytes!("../../../assets/app-icon/kligma-dark-256.png")
+        include_bytes!("../../../assets/app-icon/kligma-dark-mac-256.png")
     } else {
         include_bytes!("../../../assets/app-icon/figcraft-256.png")
     };
