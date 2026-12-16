@@ -46,6 +46,12 @@ pub fn generate(root: &Path) -> bool {
             ok &= render(&tile, size, &hd.join("ai.storyteller.figcraft.png"));
         }
     }
+    // The dark tile the app shows in the Dock when it starts dark: on the same macOS grid as the
+    // light one, so both sit at the size of every other app.
+    let dark_mac = tmp.join("dark-mac.svg");
+    ok &= std::fs::read_to_string(dir.join("kligma-dark.svg"))
+        .is_ok_and(|dark| dark.contains(VIEW_BOX) && std::fs::write(&dark_mac, dark.replacen(VIEW_BOX, MAC_VIEW_BOX, 1)).is_ok());
+    ok &= render(&dark_mac, 256, &dir.join("kligma-dark-mac-256.png"));
     // Windows .ico (PNG-compressed entries).
     let sizes = [16u32, 20, 24, 32, 40, 48, 64, 128, 256];
     let pngs: Vec<Vec<u8>> = sizes
