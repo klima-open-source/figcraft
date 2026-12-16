@@ -105,7 +105,7 @@ fn sign_in(s: &mut Session, server: &str, email: Option<String>) -> CliResult<St
     let login = email
         .or(remembered_login)
         .or(app_email)
-        .ok_or_else(|| CliError::Usage(format!("no user name for {server}: pass --email (sign in to Kligma once, or set {PASSWORD_VAR} too)")))?;
+        .ok_or_else(|| CliError::Usage(format!("no user name for {server}: pass --user (your user name at the sign-in service)")))?;
     s.prefs.remembered_logins = remembered;
     let password = std::env::var(PASSWORD_VAR).unwrap_or_default();
     let r = ex(s, "account.signInPassword", json!({"server": server, "email": login, "password": password})).map_err(|e| {

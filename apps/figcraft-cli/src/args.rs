@@ -369,9 +369,10 @@ pub struct MigrateArgs {
     /// Make the project when the organization has none of that name
     #[arg(long)]
     pub create_project: bool,
-    /// Your user name (default: the one Kligma signed in with)
-    #[arg(long)]
-    pub email: Option<String>,
+    /// Your user name at the sign-in service, or your email address when that is how you sign in
+    /// (default: the one Kligma remembered)
+    #[arg(long, alias = "email", value_name = "USER")]
+    pub user: Option<String>,
     /// The server (default: Kligma's)
     #[arg(long, value_name = "URL")]
     pub server: Option<String>,

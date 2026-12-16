@@ -129,7 +129,7 @@ fn dispatch(cli: Cli, io: &mut Io) -> CliResult<i32> {
                 org: a.org,
                 project: a.project,
                 create_project: a.create_project,
-                email: a.email,
+                email: a.user,
                 server: a.server,
                 dry_run: a.dry_run,
             },

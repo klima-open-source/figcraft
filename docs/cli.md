@@ -489,7 +489,7 @@ kligma-cli connect publish ../design/ui.figcraft --mappings figcraft.connect.jso
 It takes the automation roots like the other file subcommands. See
 [dev-mode-parity.md](dev-mode-parity.md) for code connect itself.
 
-### `migrate <path>… --org ORG --project PROJECT [--create-project] [--email EMAIL] [--server URL] [--dry-run]`
+### `migrate <path>… --org ORG --project PROJECT [--create-project] [--user USER] [--server URL] [--dry-run]`
 
 Brings design files from other apps into a project of your organization on the server, as your
 account: `.fig`, REST API file JSON (with `<name>.variables.json` and an `images/` folder beside
@@ -502,7 +502,7 @@ failed).
 
 `--org` and `--project` take a name (case doesn't matter) or an id; `--create-project` makes the
 project when the organization has none of that name. The server is Kligma's unless `--server`
-names another. It signs in with your user name (`--email`, else the one Kligma signed in with) and
+names another. It signs in with your user name at the sign-in service (`--user`, which may be your email address when that is how you sign in; else the one Kligma remembered or signed in with) and
 a password from `KLIGMA_PASSWORD`, else the one Kligma keeps in this computer's password store when
 you signed in with **Remember** on. The run signs in on its own: the desktop app's sign-in is read
 for the user name only, never renewed or changed. `--dry-run` only opens each file and lists its
