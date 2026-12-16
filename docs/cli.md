@@ -489,6 +489,29 @@ kligma-cli connect publish ../design/ui.figcraft --mappings figcraft.connect.jso
 It takes the automation roots like the other file subcommands. See
 [dev-mode-parity.md](dev-mode-parity.md) for code connect itself.
 
+### `migrate <path>… --org ORG --project PROJECT [--create-project] [--email EMAIL] [--server URL] [--dry-run]`
+
+Brings design files from other apps into a project of your organization on the server, as your
+account: `.fig`, REST API file JSON (with `<name>.variables.json` and an `images/` folder beside
+it, as `file.open` reads them), `.sketch`, `.xd`, `.penpot` and `.figcraft`. Folders are searched
+(`images/` folders and hidden files left out), at most 2,000 files a run. Each file is opened as
+**File ▸ Open** opens it, kept on the server as yours and put in the project, as
+**File ▸ Move to project…** does; a line per file says where it went, with the notes its import
+left (what was left out or changed), and a file that fails doesn't stop the others (exit 1 when any
+failed).
+
+`--org` and `--project` take a name (case doesn't matter) or an id; `--create-project` makes the
+project when the organization has none of that name. The server is Kligma's unless `--server`
+names another. It signs in with your user name (`--email`, else the one Kligma signed in with) and
+a password from `KLIGMA_PASSWORD`, else the one Kligma keeps in this computer's password store when
+you signed in with **Remember** on. The run signs in on its own: the desktop app's sign-in is read
+for the user name only, never renewed or changed. `--dry-run` only opens each file and lists its
+notes; nothing is signed in or uploaded.
+
+```sh
+KLIGMA_PASSWORD=… kligma-cli migrate ~/Exports --org Unergy --project "Design" --create-project
+```
+
 ### `perf [--layers N[,N...]] [--instances N[,N...]]`
 
 Builds synthetic documents of each size (default `1000,10000` layers: screens with an auto layout

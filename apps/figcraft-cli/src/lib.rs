@@ -28,6 +28,7 @@ mod args;
 mod diff;
 mod files;
 mod live;
+mod migrate;
 mod perf;
 
 use std::ffi::OsString;
@@ -122,6 +123,18 @@ fn dispatch(cli: Cli, io: &mut Io) -> CliResult<i32> {
         Command::Connect { command: ConnectCommand::Publish(a) } => {
             confined(&a.roots, || files::connect_publish(&a.file, &a.mappings, a.dry_run, io))
         }
+        Command::Migrate(a) => migrate::run(
+            &migrate::Plan {
+                paths: a.paths,
+                org: a.org,
+                project: a.project,
+                create_project: a.create_project,
+                email: a.email,
+                server: a.server,
+                dry_run: a.dry_run,
+            },
+            io,
+        ),
         Command::Perf(a) => {
             let sizes: Vec<usize> = a.layers.into_iter().map(|n| n.clamp(10, 2_000_000)).collect();
             let instances: Vec<usize> = a.instances.into_iter().filter(|n| *n > 0).map(|n| n.min(100_000)).collect();
