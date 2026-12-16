@@ -200,10 +200,11 @@ pub(crate) fn upload_file(
     // there is no such answer, so the upload strips them.
     let (replies, hosting) = match (key, account) {
         (Some(key), _) => (manage::request_capable(server, key, |reads| Ok(vec![requests::upload(name, doc, reads)?]), limits, timeout)?.0, None),
-        // Signed in: the account answer says nothing of what the server reads, so the upload
-        // carries only what every server reads.
+        // Signed in: the account answer says nothing of what the server reads, so its hosting
+        // answer is asked first (asking nothing else), and the upload carries what it reads.
         (None, Some(token)) => {
-            let publish = vec![requests::upload(name, doc, figcraft_collab::message::ServerReads::default())?];
+            let (_, _, reads) = manage::hosting_capable(server, "", "", |_| Ok(Vec::new()), limits, timeout)?;
+            let publish = vec![requests::upload(name, doc, reads)?];
             (manage::account(server, token, publish, limits, timeout)?.1, None)
         }
         (None, None) => {

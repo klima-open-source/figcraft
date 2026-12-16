@@ -88,6 +88,43 @@ fn an_org_file_lives_on_the_server_and_its_offline_copy_syncs_when_it_is_back() 
     assert_eq!(x_of(&mut c, &rect), 200.0, "the offline change is on the server");
 }
 
+/// Signed in and without the server's key, a file shared online is the account's: links that
+/// expire, a drawing with a repeat, renaming it and removing someone all go as the account.
+#[test]
+fn a_signed_in_account_shares_and_manages_its_file_without_the_key() {
+    let (issuer, idp) = provider();
+    let (data, copies) = (TempDir::new("account-share"), TempDir::new("account-share-copies"));
+    let server = crate::start_with(&config(data.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = app(&idp, &copies);
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    ex(&mut a, "pref.publishServer", json!({"url": url}));
+    {
+        let doc = a.doc_mut().unwrap();
+        let page = doc.first_page().unwrap();
+        let g = doc.create(page, figcraft_doc::NodeKind::Group, "Petals", 0.0, 0.0, 10.0, 10.0).unwrap();
+        doc.node_mut(g).unwrap().repeat = Some(Box::new(figcraft_doc::Repeat { kind: figcraft_doc::RepeatKind::Radial, count: 8, offset: 20.0 }));
+    }
+    let week = crate::store::now() + 7 * 86_400;
+    ex(&mut a, "collab.share", json!({"expires": week}));
+    pump(&mut [&mut a], "the share", |s| live(s[0]) && s[0].live().share.as_ref().is_some_and(|sh| sh.links.is_some()));
+    let shared = a.live_summary()["share"].clone();
+    assert_eq!(shared["expires"], week, "the links others get expire");
+    let published = a.live().published.clone().unwrap();
+    assert!(published.owner.is_none(), "the account's file: no owner token");
+    // Renaming it, as the account (no owner token, nothing recorded for it here).
+    ex(&mut a, "collab.manageFile", json!({"file": published.file, "action": "rename", "name": "Flor"}));
+    let links = ex(&mut a, "collab.manageFile", json!({"file": published.file, "action": "links"}));
+    assert!(links["links"].as_array().is_some_and(|l| l.len() > 1), "{links}");
+    // Someone who joined with the code is removed by the account.
+    let mut b = crate::test_util::join(shared["editLink"].as_str().unwrap(), "Bea");
+    pump(&mut [&mut a, &mut b], "Bea in the file", |s| live(s[1]) && !s[0].live().peers.is_empty());
+    assert!(figcraft_engine::live::can_remove_people(&a));
+    let client = *a.live().peers.keys().next().unwrap();
+    ex(&mut a, "collab.removePerson", json!({"client": client}));
+    pump(&mut [&mut a, &mut b], "Bea out", |s| s[0].live().peers.is_empty());
+}
+
 #[test]
 fn opening_in_the_background_with_a_copy_kept_opens_only_the_live_file() {
     let (issuer, idp) = provider();

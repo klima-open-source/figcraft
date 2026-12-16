@@ -277,6 +277,26 @@ pub(crate) fn share_answer(s: &mut Session, mut req: NetRequest) -> Result<Optio
 
 /// What the server at `server` says about its hosting, and its answer to `req` about `file` with
 /// its owner token (`collab.serverInfo`, `collab.manageFile`).
+/// The server `file` is on when it is a file of your account there: no owner token given, none
+/// recorded for it on this computer, and you are signed in to the server (`server`, else the one
+/// in Preferences).
+fn account_file(s: &Session, p: &Value, file: &str) -> Option<String> {
+    if string(p, "owner").is_some() || keyed_server(p).is_some() {
+        return None;
+    }
+    let server = string(p, "server").unwrap_or_else(|| s.prefs.publish_server.clone()).trim().to_string();
+    (s.signed_in(&server).is_some() && s.online_index(&server, file).is_none()).then_some(server)
+}
+
+/// Ask `server` for `req` as your account there: its answer (a refusal says why).
+pub(super) fn account_request(s: &mut Session, cmd: &str, server: &str, req: Admin) -> Result<Option<AdminReply>> {
+    let token = s.account_access(cmd, server)?;
+    match crate::account::ask(s, server, &token, Some(req))?.1 {
+        Some(AdminReply::Failed { reason }) => Err(EngineError::Other(reason)),
+        reply => Ok(reply),
+    }
+}
+
 pub(super) fn hosting_request(
     s: &mut Session,
     cmd: &str,
@@ -332,10 +352,13 @@ pub(super) fn server_files(s: &mut Session, p: &Value) -> Result<Value> {
 pub(super) fn manage_file(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "collab.manageFile";
     let file = req_string(CMD, p, "file")?.trim().to_string();
-    // With the server's key and no owner token: as the server's operator, any file on it.
-    let (server, owner) = match keyed_server(p).filter(|_| string(p, "owner").is_none()) {
-        Some(server) => (server, String::new()),
-        None => crate::online::manager(s, CMD, p, &file)?,
+    // With the server's key and no owner token: as the server's operator, any file on it. A
+    // file your account published has no owner token and isn't recorded here: as your account.
+    let as_account = account_file(s, p, &file);
+    let (server, owner) = match (keyed_server(p).filter(|_| string(p, "owner").is_none()), as_account.clone()) {
+        (Some(server), _) => (server, String::new()),
+        (None, Some(server)) => (server, String::new()),
+        (None, None) => crate::online::manager(s, CMD, p, &file)?,
     };
     let action = req_string(CMD, p, "action")?;
     let mut renamed = None;
@@ -357,7 +380,10 @@ pub(super) fn manage_file(s: &mut Session, p: &Value) -> Result<Value> {
         _ => return Err(bad(CMD, "`action` must be links, createLink, revoke, share, unshare, rename or remove")),
     };
     let changes = matches!(req, Admin::Rename { .. } | Admin::Remove { .. });
-    let reply = hosting_request(s, CMD, &server, &file, &owner, Some(req))?.1;
+    let reply = match as_account {
+        Some(_) => account_request(s, CMD, &server, req)?,
+        None => hosting_request(s, CMD, &server, &file, &owner, Some(req))?.1,
+    };
     // The record follows what the server did.
     if changes && reply == Some(AdminReply::Done) {
         crate::online::managed(s, &server, &file, renamed.as_deref());

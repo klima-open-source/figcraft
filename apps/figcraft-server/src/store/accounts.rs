@@ -299,6 +299,7 @@ impl Store {
             Admin::Owned { files } => return self.owned(files).into(),
             Admin::Links { file }
             | Admin::CreateLink { file, .. }
+            | Admin::CreateExpiringLink { file, .. }
             | Admin::Revoke { file, .. }
             | Admin::Rename { file, .. }
             | Admin::Code { file, .. }

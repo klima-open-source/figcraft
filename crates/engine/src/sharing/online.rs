@@ -210,7 +210,7 @@ impl Live {
 
 impl Session {
     /// Where the recorded file `file` on `server` is in the list.
-    fn online_index(&self, server: &str, file: &str) -> Option<usize> {
+    pub(crate) fn online_index(&self, server: &str, file: &str) -> Option<usize> {
         self.prefs.online_files.iter().position(|f| f.is(server, file))
     }
 
@@ -601,6 +601,8 @@ pub(crate) fn removed(s: &mut Session, server: &str, file: &str) {
 /// `collab.manageFile {action: "share" | "unshare"}`: give others new links and codes for `file`,
 /// or take away the ones they have; new links stop opening at `expires`. The file itself stays
 /// where it is, its owner's.
+/// Share or unshare `file` on `server`: with its owner token `owner`, or (empty) as your account
+/// there, for a file your account published (it has no owner token).
 pub(crate) fn set_shared(s: &mut Session, cmd: &str, server: &str, file: &str, owner: &str, on: bool, expires: Option<u64>) -> Result<Value> {
     let shared = s.online_index(server, file).and_then(|i| s.prefs.online_files.get(i)).and_then(|f| f.shared.clone());
     let result = |links: Option<&Shared>| {
@@ -628,15 +630,9 @@ pub(crate) fn set_shared(s: &mut Session, cmd: &str, server: &str, file: &str, o
         return Err(bad(cmd, "the links others got aren't recorded on this computer: revoke them by id (action: links, then revoke)"));
     }
     let revoke: Vec<String> = shared.iter().flat_map(Shared::all).map(|l| l.id.clone()).collect();
-    let req = NetRequest::Share {
-        server: server.to_string(),
-        file: file.to_string(),
-        owner: owner.to_string(),
-        revoke,
-        create: on,
-        account: None,
-        expires,
-    };
+    let account = if owner.is_empty() && s.signed_in(server).is_some() { Some(s.account_access(cmd, server)?) } else { None };
+    let req =
+        NetRequest::Share { server: server.to_string(), file: file.to_string(), owner: owner.to_string(), revoke, create: on, account, expires };
     let links = crate::live::share_answer(s, req)?.map(clean_shared);
     if on && links.is_none() {
         return Err(crate::EngineError::Other("the server made no links".into()));

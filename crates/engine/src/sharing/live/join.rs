@@ -138,10 +138,15 @@ fn remove_person(s: &mut Session, p: &Value) -> Result<Value> {
         (Some(Role::Guest), Some((server, file))) => {
             let owner =
                 s.live().published.as_ref().and_then(|p| p.owner.clone()).or_else(|| s.online_owner(&server, &file)).filter(|o| !o.is_empty());
-            let owner = owner.ok_or_else(|| bad(CMD, "only the file's owner can remove people from it"))?;
-            let req = Some(Admin::RemovePeer { file: file.clone(), client });
-            match hosting_request(s, CMD, &server, &file, &owner, req) {
-                Ok((_, Some(AdminReply::Done))) => {}
+            let req = Admin::RemovePeer { file: file.clone(), client };
+            // Without an owner token, a file your account published: as your account.
+            let asked = match owner {
+                Some(owner) => hosting_request(s, CMD, &server, &file, &owner, Some(req)).map(|(_, r)| r),
+                None if s.signed_in(&server).is_some() => super::host::account_request(s, CMD, &server, req),
+                None => return Err(bad(CMD, "only the file's owner can remove people from it")),
+            };
+            match asked {
+                Ok(Some(AdminReply::Done)) => {}
                 Ok(_) => return Err(EngineError::Other(format!("couldn't remove {name}: the server answered something else"))),
                 // A server older than this request can't read it.
                 Err(e) => return Err(EngineError::Other(format!("couldn't remove {name}: {e} (the server may be older than removing people)"))),
@@ -154,7 +159,7 @@ fn remove_person(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// You may remove others from the open file's session: you host it, or it is your file on a
-/// server.
+/// server (by its owner token, or published from here as your account).
 pub fn can_remove_people(s: &Session) -> bool {
     let live = s.live();
     live.status == Status::Live
@@ -163,6 +168,8 @@ pub fn can_remove_people(s: &Session) -> bool {
             Some(Role::Guest) => live.server_file().is_some_and(|(server, file)| {
                 live.published.as_ref().and_then(|p| p.owner.as_deref()).is_some_and(|o| !o.is_empty())
                     || s.online_owner(&server, &file).is_some_and(|o| !o.is_empty())
+                    // Published from here as your account (no owner token): the account is its owner.
+                    || (live.published.is_some() && s.signed_in(&server).is_some())
             }),
             None => false,
         }
