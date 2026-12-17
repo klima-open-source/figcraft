@@ -81,6 +81,9 @@ jobs:
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
           CRAFT_FONTS_REQUIRED: '1'
+          # The gate's 25 MiB is Cloudflare's per-file cap. Kligma's site is served by its own
+          # nginx (no such cap, and gzip on the way), so it only guards against runaway growth here.
+          FIGCRAFT_WASM_MAX_BYTES: '41943040'
         run: packaging/web/package.sh
       - name: Check the zip
         run: |
