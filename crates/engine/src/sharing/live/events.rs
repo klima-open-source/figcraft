@@ -4,8 +4,8 @@ use figcraft_collab::merge::{self, Side};
 
 use super::types::{Event, MAX_PEERS, PageInfo, Role, SessionId, SessionInfo, Status};
 use super::{
-    Access, Arc, Client, ClientMsg, DocState, Document, EngineError, Live, NodeId, PUBLISHING, Peer, Presence, Result, Resume, ServerMsg, Session,
-    Signal, ToolId, display_name, editing_hint, editing_of, limited_by, sanitize, tool_left,
+    Access, Arc, Client, ClientMsg, DocState, Document, EngineError, EngineRecompute, Live, NodeId, PUBLISHING, Peer, Presence, Result, Resume,
+    ServerMsg, Session, Signal, ToolId, display_name, editing_hint, editing_of, limited_by, sanitize, tool_left,
 };
 
 /// What a live session's document holding components that contain each other's instances shows
@@ -519,10 +519,26 @@ impl Session {
     /// shared, a guest opens the host's file as a new tab (or gets it again in that tab after a
     /// reconnect).
     pub(super) fn live_welcome(&mut self, id: SessionId, welcome: ServerMsg) {
-        let mut client = match Client::join(welcome) {
+        // Joined again from a kept copy whose confirmed state is the server's (an offline copy of an
+        // organization file, see `crate::offline`): the server sent only the batches since.
+        let kept = self
+            .live
+            .sessions
+            .get(&id)
+            .and_then(|l| l.stranded.as_ref())
+            .filter(|_| matches!(&welcome, ServerMsg::Welcome { catch_up: figcraft_collab::CatchUp::Delta(_), .. }))
+            .map(|h| ((*h.confirmed).clone(), h.resume));
+        let joined = match kept {
+            Some((confirmed, resume)) => Client::resume_from(confirmed, resume, welcome, &EngineRecompute),
+            None => Client::join(welcome).map(|c| (c, Vec::new())),
+        };
+        let (mut client, caught_up) = match joined {
             Ok(c) => c,
             Err(e) => return self.live_fail(id, format!("Couldn't open the shared file: {e}")),
         };
+        if !caught_up.is_empty() {
+            self.live.send(id, caught_up);
+        }
         // This connection already proved it reads layer tokens (a signal from this poll or an
         // earlier one): hand that to the fresh client now, before anything it sends — including
         // offline work merged below, whose first flush would otherwise strip the tokens and let
@@ -676,6 +692,13 @@ impl Session {
     /// Join session `id` again in its tab (see [`Live::strand`]): nothing is needed from the
     /// connection that was lost.
     pub(super) fn live_rejoin(&mut self, cmd: &str, id: SessionId) -> Result<()> {
+        self.live_rejoin_from(cmd, id, false)
+    }
+
+    /// [`live_rejoin`](Self::live_rejoin), asking only for the batches since the kept state when
+    /// `since_kept` (that state is the server's own, positions included: an offline copy that kept
+    /// its replica), else for the whole document.
+    pub(crate) fn live_rejoin_from(&mut self, cmd: &str, id: SessionId, since_kept: bool) -> Result<()> {
         let name = display_name(&self.prefs);
         let Some((link, resume)) = self.live.sessions.get(&id).and_then(|l| l.stranded.as_ref()).map(|s| (s.link.clone(), s.resume)) else {
             return Err(crate::bad(cmd, "this file has no live session to join again"));
@@ -684,7 +707,8 @@ impl Session {
         let net = self.live.reach(cmd, Some(&link))?;
         // As the client you were when the server still knows it, so the layers you made are yours to
         // send; the whole document is asked for (no change is "after" this number).
-        net.join_resuming(id, &link, &name, Some(Resume { seq: u64::MAX, ..resume })).map_err(|e| crate::bad(cmd, e))?;
+        let seq = if since_kept { resume.seq } else { u64::MAX };
+        net.join_resuming(id, &link, &name, Some(Resume { seq, ..resume })).map_err(|e| crate::bad(cmd, e))?;
         if let Some(live) = self.live.sessions.get_mut(&id) {
             live.status = Status::Connecting;
         }

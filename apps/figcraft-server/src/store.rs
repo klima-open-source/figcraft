@@ -364,8 +364,9 @@ struct Parked {
     at: Instant,
 }
 
-/// How long a file everyone left stays loaded.
-const PARK_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long a file everyone left stays loaded: opened again meanwhile, it isn't read from disk and
+/// its compressed welcome is ready (a large file took seconds to load and compress on each open).
+pub(crate) const PARK_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Most files kept loaded after everyone left (the one parked longest goes first).
 const MAX_PARKED: usize = 16;
 /// Most bytes of the files kept loaded after everyone left, counted on disk (their snapshots and

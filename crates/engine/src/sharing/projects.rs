@@ -205,8 +205,18 @@ fn move_file(s: &mut Session, p: &Value) -> Result<Value> {
 /// file so its offline copy is kept ([`crate::offline`]).
 fn join_org_file(s: &mut Session, cmd: &str, server: &str, file: &str, org: Option<&str>, link: &NewLink) -> Result<Value> {
     let invite = format!("figcraft://join?server={server}&file={file}&token={}", link.token);
+    let org_file = OrgFile { server: server.to_string(), file: file.to_string() };
+    // Opened here before: its copy shows at once, and only what changed since comes over.
+    if let Some(opened) = s.open_from_kept_copy(cmd, &org_file, &invite) {
+        let mut out = opened?;
+        if let (Some(org), Some(id)) = (org, out["session"].as_u64()) {
+            s.org_design_pending.push((id, server.to_string(), org.to_string()));
+        }
+        out["access"] = json!(link.link.access.id());
+        return Ok(out);
+    }
     let id = crate::live::start_join(s, cmd, &invite, None, None, None)?;
-    s.live.mark_org_file(id, OrgFile { server: server.to_string(), file: file.to_string() });
+    s.live.mark_org_file(id, org_file);
     // Once it arrives, it follows its organization's design system.
     if let Some(org) = org {
         s.org_design_pending.push((id, server.to_string(), org.to_string()));

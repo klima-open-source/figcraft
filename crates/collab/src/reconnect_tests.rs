@@ -436,3 +436,48 @@ fn a_legacy_client_without_delta_snapshot_catches_up_with_a_legacy_snapshot() {
     assert_eq!(tokenless(a.view().document()), tokenless(s.replica().document()));
     assert_eq!(a.view().positions(), s.replica().positions());
 }
+
+/// An app that kept a client's confirmed state (an offline copy) and its resume opens the file
+/// again in a new connection: only the batches since cross the network, and the client it starts
+/// matches the server; one the server no longer knows gets the whole document instead.
+#[test]
+fn a_kept_copy_catches_up_with_only_the_batches_since() {
+    let mut s = Server::new(base(), "tok", Limits::default());
+    let mut a = join(&mut s);
+    let page = s.document().first_page().unwrap();
+    let msg = edit(&mut a, |d| {
+        d.create(page, NodeKind::Rectangle, "Mine", 0.0, 0.0, 5.0, 5.0).unwrap();
+    })
+    .unwrap();
+    let out = s.receive(a.id(), msg);
+    deliver(&mut a, &out);
+    // The app quits: it keeps what the server confirmed and who it was.
+    let (kept, resume) = (a.confirmed().clone(), a.resume());
+    s.leave(a.id());
+    drop(a);
+    // Someone else edits meanwhile.
+    let mut b = join(&mut s);
+    let msg = edit(&mut b, |d| {
+        d.create(page, NodeKind::Rectangle, "Theirs", 10.0, 0.0, 5.0, 5.0).unwrap();
+    })
+    .unwrap();
+    s.receive(b.id(), msg);
+    // A later run joins with the kept resume: the welcome carries only the missed batch.
+    let mut h = hello();
+    h.resume = Some(resume);
+    let (id, out) = s.join(h).unwrap();
+    assert_eq!(id, resume.client_id, "it comes back as the client it was");
+    let Some(Outgoing::To(_, welcome)) = out.into_iter().next() else { panic!("no welcome") };
+    assert!(matches!(&welcome, ServerMsg::Welcome { catch_up: CatchUp::Delta(batches), .. } if batches.len() == 1), "only the missed batch");
+    let (c, sent) = Client::resume_from(kept.clone(), resume, welcome, &NoRecompute).unwrap();
+    assert!(sent.is_empty(), "nothing to send");
+    assert_eq!(c.view(), s.replica(), "in step with the server");
+    // A session that doesn't know that client any more welcomes a new one with the whole document.
+    let mut fresh = Server::new(s.document().clone(), "tok", Limits::default());
+    let mut h = hello();
+    h.resume = Some(resume);
+    let (_, out) = fresh.join(h).unwrap();
+    let Some(Outgoing::To(_, welcome)) = out.into_iter().next() else { panic!("no welcome") };
+    let (c, _) = Client::resume_from(kept, resume, welcome, &NoRecompute).unwrap();
+    assert_eq!(c.view(), fresh.replica(), "the whole document stands");
+}
