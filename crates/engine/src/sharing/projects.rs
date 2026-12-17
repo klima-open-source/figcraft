@@ -231,6 +231,10 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "project.open";
     let file = req_string(CMD, p, "file")?;
     let server = crate::account::server_param(CMD, s, p)?;
+    // Open already in a tab: that tab comes to the front, and nothing opens twice.
+    if let Some(out) = bring_open_tab(s, &OrgFile { server: server.clone(), file: file.trim().to_string() }) {
+        return Ok(out);
+    }
     let token = s.account_access(CMD, &server)?;
     match crate::account::ask(s, &server, &token, Some(Admin::OpenProjectFile { file: file.clone() })) {
         Ok((_, Some(AdminReply::Link(link)))) => {
@@ -248,6 +252,18 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         // The server couldn't be reached: the copy kept on this computer opens, if there is one.
         Err(e) => s.open_offline_copy(&OrgFile { server: server.clone(), file: file.clone() }, &e.to_string()).ok_or(e),
     }
+}
+
+/// The tab organization file `file` is open in, brought to the front: its session as `project.open`
+/// gives it, with `alreadyOpen: true` and the tab's `document` index; `None` when it isn't open.
+fn bring_open_tab(s: &mut Session, file: &OrgFile) -> Option<Value> {
+    let (id, uid) = s.live.iter().find(|l| l.org_file.as_ref() == Some(file)).and_then(|l| Some((l.id, l.doc_uid?)))?;
+    let index = s.docs.iter().position(|d| d.uid == uid)?;
+    s.active = index;
+    let mut out = s.live.get(id).map_or(Value::Null, |l| s.summary(l));
+    out["alreadyOpen"] = json!(true);
+    out["document"] = json!(index);
+    Some(out)
 }
 
 /// Keep `snapshot` on the server as a new file of yours named `name`, and put it in `org`'s
@@ -435,7 +451,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "project.open",
             "Open project file",
-            "{file, org? (the organization whose project holds it: once the file arrives it follows the organization's design system, as `org.applyDesignSystem`), project? (the project it is in), name? (its name; both for the recent files: `project.recent`), server?} → the new session (as `collab.join`) with access: edit|comment|view, what you may do there by your role, and offline: false. When the server can't be reached and this computer keeps an offline copy of the file, the copy opens instead, not connected: {session, offline: true, file, server, name, saved (when it was last in step with the server, seconds since 1970)}; `collab.reconnect` syncs it",
+            "{file, org? (the organization whose project holds it: once the file arrives it follows the organization's design system, as `org.applyDesignSystem`), project? (the project it is in), name? (its name; both for the recent files: `project.recent`), server?} → the new session (as `collab.join`) with access: edit|comment|view, what you may do there by your role, and offline: false. A file open already in a tab isn't opened again: its tab comes to the front (alreadyOpen: true, document: the tab's index). When the server can't be reached and this computer keeps an offline copy of the file, the copy opens instead, not connected: {session, offline: true, file, server, name, saved (when it was last in step with the server, seconds since 1970)}; `collab.reconnect` syncs it",
             false,
             open
         ),
