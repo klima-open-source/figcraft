@@ -2,6 +2,10 @@
 //! names for it (`https://auth.example.com`): `POST /auth/login/` gives an access token and a
 //! refresh token, `POST /auth/token/refresh/` a new access token. The password goes to that
 //! service only, never to the collaboration server, and appears in no log, error or result.
+//!
+//! What is asked ([`sign_in_request`], [`refresh_request`]) and what an answer means
+//! ([`sign_in_answer`], [`refresh_answer`]) are the same everywhere; the desktop sends the request
+//! itself ([`sign_in`], [`refresh`]) and the browser build with the page's `fetch` (`web.rs`).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -9,6 +13,7 @@ use figcraft_engine::live::Tokens;
 use serde::Deserialize;
 use serde_json::json;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::http;
 
 /// An access token's lifetime when it doesn't say (seconds): renewed after a minute, at worst.
@@ -48,7 +53,7 @@ impl Answer {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// How long the JWT `access` has left at `now`, from its own `exp` (read, not checked: the server
@@ -68,15 +73,16 @@ fn base(service: &str) -> &str {
     service.trim().trim_end_matches('/')
 }
 
-/// The answer's body as tokens, or why not.
-fn tokens(r: &http::Response, refresh_kept: &str) -> Result<Tokens, String> {
-    serde_json::from_slice::<Answer>(&r.body)
+/// An answer's body as tokens, or why not.
+fn tokens(body: &[u8], refresh_kept: &str) -> Result<Tokens, String> {
+    serde_json::from_slice::<Answer>(body)
         .map_err(|_| "the sign-in service answered something that isn't a sign-in".to_string())?
         .tokens(refresh_kept)
 }
 
-/// Sign in at `service` as `login` (an email address or a user name) with `password`.
-pub fn sign_in(service: &str, login: &str, password: &str) -> Result<Tokens, String> {
+/// Where to `POST` signing in at `service` as `login` (an email address or a user name) with
+/// `password`, and the JSON body.
+pub fn sign_in_request(service: &str, login: &str, password: &str) -> Result<(String, serde_json::Value), String> {
     let login = login.trim();
     if login.is_empty() || password.is_empty() {
         return Err("give your email address and your password".into());
@@ -85,9 +91,13 @@ pub fn sign_in(service: &str, login: &str, password: &str) -> Result<Tokens, Str
     if login.contains('@') {
         body["email"] = json!(login);
     }
-    let r = http::send("POST", &format!("{}/auth/login/", base(service)), &[], Some(&body))?;
-    match r.status {
-        200..=299 => tokens(&r, ""),
+    Ok((format!("{}/auth/login/", base(service)), body))
+}
+
+/// What the sign-in service's answer (`status`, `body`) to [`sign_in_request`] means.
+pub fn sign_in_answer(status: u16, body: &[u8]) -> Result<Tokens, String> {
+    match status {
+        200..=299 => tokens(body, ""),
         // A wrong password and an unknown address get the same answer, as the service gives them.
         400 | 401 | 403 => Err(format!("{WRONG}: check them, or choose your password first")),
         429 => Err("too many sign-in attempts: wait a few minutes and try again".into()),
@@ -95,14 +105,34 @@ pub fn sign_in(service: &str, login: &str, password: &str) -> Result<Tokens, Str
     }
 }
 
-/// A new access token from refresh token `refresh`.
-pub fn refresh(service: &str, refresh: &str) -> Result<Tokens, String> {
-    let r = http::send("POST", &format!("{}/auth/token/refresh/", base(service)), &[], Some(&json!({"refresh": refresh})))?;
-    match r.status {
-        200..=299 => tokens(&r, refresh),
+/// Where to `POST` for a new access token from refresh token `refresh`, and the JSON body.
+pub fn refresh_request(service: &str, refresh: &str) -> (String, serde_json::Value) {
+    (format!("{}/auth/token/refresh/", base(service)), json!({"refresh": refresh}))
+}
+
+/// What the answer (`status`, `body`) to [`refresh_request`] with `refresh` means.
+pub fn refresh_answer(status: u16, body: &[u8], refresh: &str) -> Result<Tokens, String> {
+    match status {
+        200..=299 => tokens(body, refresh),
         400 | 401 | 403 => Err("your sign-in has expired".into()),
         s => Err(format!("the sign-in service answered {s}")),
     }
+}
+
+/// Sign in at `service` as `login` (an email address or a user name) with `password`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign_in(service: &str, login: &str, password: &str) -> Result<Tokens, String> {
+    let (url, body) = sign_in_request(service, login, password)?;
+    let r = http::send("POST", &url, &[], Some(&body))?;
+    sign_in_answer(r.status, &r.body)
+}
+
+/// A new access token from refresh token `refresh`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn refresh(service: &str, refresh: &str) -> Result<Tokens, String> {
+    let (url, body) = refresh_request(service, refresh);
+    let r = http::send("POST", &url, &[], Some(&body))?;
+    refresh_answer(r.status, &r.body, refresh)
 }
 
 /// Where someone chooses (or resets) their password at `service`: the page it serves for that.

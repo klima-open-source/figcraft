@@ -164,8 +164,9 @@ No alpha blockers: the alpha gate in [`roadmap.md`](roadmap.md#alpha-gate) passe
 - **Estimate:** 5–10 h for the read tail (real-file fixes, table cells, connectors without a saved path); checking the export against real files a further 5–15 h (with gap 3). Unchanged on 2026-10-17: most of the read tail is real-file fixes, which nothing has measured yet.
 
 ### 2. Multiplayer and sharing are a preview, without accounts
-- **Missing:** signing in from the browser build, a Share dialog on the file itself (sharing is in the Organizations window), signing in from the
-  browser build, audio, shared comments and version history. Comments and versions are local to
+- **Missing:** signing in with the identity provider's page from the browser build (it signs in with
+  a password), a Share dialog on the file itself (sharing is in the Organizations window), audio,
+  shared comments and version history. Comments and versions are local to
   the file.
 - **Evidence:** the core landed in #103 (`crates/collab`: client-scoped ids, change sets, server
   ordering and validation, client reconciliation, binary messages, randomized convergence tests over
