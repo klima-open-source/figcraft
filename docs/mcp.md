@@ -2812,6 +2812,12 @@ only: a host stops hosting it, a guest leaves it.
   browser build (its `web_url`) at `embed`, with the file's view link in the fragment. Refused
   when the file has no view link on a server, the server names no browser build, or is older
   than embed codes ([`server.md`](server.md#embedding-a-file-in-another-page)).
+- `collab.browserLink {link}` → `{link, url, why}`: the address that opens `link` (a server's
+  invite link, `figcraft://join?server=…`) in the server's browser build (its `web_url`), with the
+  link in the address's fragment; the page offers to open it in the app. Share ▸ Copy link copies
+  it. `url` is null (and `why` says why) when the server names no browser build, is older than
+  browser addresses or can't be reached, or the link is for the local network. `collab.join` takes
+  such an address as the link inside it.
 - `collab.files {refresh?}` → `{files: [{server, host, file, name, created, opened, shared, code,
   viewCode, state, expires, session, document, hasOwnerToken}], problems: [{server, host, state,
   reason}], max}`: **your online files**, the files this session (or, attached, the app with its

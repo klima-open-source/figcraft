@@ -134,6 +134,16 @@ then a set of prototype links.
 - The fragment isn't sent to the web host, but the address bar and history keep it. In host mode
   (`?host=parent`, `data-host="page"`) the entry is ignored: the host sends the files.
 
+## Opening a shared file from a link (`#join=`)
+
+The page with `#join=<invite link, escaped>` (what Share ▸ Copy link copies when the server's
+`web_url` names this site) opens the Join dialog with that link. The dialog also offers **Open in
+the Kligma app**, which hands the link itself (`figcraft://join?…`) to the system: with the app
+installed, it opens there; without it nothing happens, and the dialog says to join in the browser.
+A browser can't tell whether the app is installed, so the page asks instead of trying on its own.
+**Always open links in the app** makes the page open such links in the app at once from then on
+(kept in the site's local storage as `figcraft.linksInApp`; unticking it in the dialog undoes it).
+
 ## Showing a shared file read-only (`embed`)
 
 The page at `embed` beside `index.html` (`https://example.com/app/embed`, served as

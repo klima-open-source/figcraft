@@ -19,6 +19,9 @@ const SHORTCUTS_KEY: &str = "figcraft.shortcuts";
 /// The local storage key whether a spotlight takes your view along is kept under
 /// ([`crate::kept`]): `"true"` or `"false"`.
 const FOLLOW_SPOTLIGHT_KEY: &str = "figcraft.followSpotlight";
+/// The local storage key whether a page opened with a link opens it in the Kligma app at once is
+/// kept under (`"true"`; anything else asks): the Join dialog's "Always open links in the app".
+const LINKS_IN_APP_KEY: &str = "figcraft.linksInApp";
 /// The local storage key the recovery copies are kept under ([`crate::recovery`]): a JSON list of
 /// base64 `.figcraft` files.
 const RECOVERY_KEY: &str = "figcraft.recovery";
@@ -65,6 +68,7 @@ pub fn start() {
             .filter(|_| !embed_page && bridge.is_none() && page_meta("figcraft-workspace").is_some_and(|c| c.trim().eq_ignore_ascii_case("on")))
             .map(crate::workspace::Workspace::new);
         let app_bridge = bridge.clone();
+        let links_in_app = local_storage().and_then(|s| s.get_item(LINKS_IN_APP_KEY).ok().flatten()).as_deref() == Some("true");
         HOST_MODE.with(|h| h.set(bridge.is_some()));
         let mut options = eframe::WebOptions::default();
         // `?webgl`: force the WebGL2 backend (troubleshooting, and headless browsers whose WebGPU
@@ -173,7 +177,8 @@ pub fn start() {
                         let (name, read) = fetch_prototype(&file);
                         figcraft_ui_egui::view_only::open(&mut fig, &name, read, start);
                     } else if let Some(link) = crate::query::join_link(&hash) {
-                        figcraft_ui_egui::live::open_invite(&mut fig, &decoded(link));
+                        // The Join dialog also offers the Kligma app, at once when the page was told to.
+                        figcraft_ui_egui::live::open_invite_in_browser(&mut fig, &decoded(link), links_in_app);
                     }
                     // `?control` (or `data-control` on the canvas): `window.figcraft`, the page's control channel
                     // (crate::api), opt-in.
@@ -187,7 +192,7 @@ pub fn start() {
                     if let Some(bridge) = &app_bridge {
                         bridge.listen(cc.egui_ctx.clone());
                     }
-                    Ok(Box::new(WebShell { fig, host: app_bridge, prototype, workspace }))
+                    Ok(Box::new(WebShell { fig, host: app_bridge, prototype, workspace, links_in_app }))
                 }),
             )
             .await;
@@ -318,6 +323,9 @@ struct WebShell {
     prototype: Option<crate::embed_messages::Bridge>,
     /// Workspace mode: new files go to the page's server (`crate::workspace`).
     workspace: Option<crate::workspace::Workspace>,
+    /// Links open in the Kligma app at once, as the storage holds it as far as this page knows:
+    /// only a change here is written.
+    links_in_app: bool,
 }
 
 impl eframe::App for WebShell {
@@ -377,6 +385,14 @@ impl eframe::App for WebShell {
             bridge.navigate(self.fig.ui.present.as_mut(), ui.ctx());
         }
         self.fig.ui(ui);
+        if let Some(always) = self.fig.ui.live.app_offer.as_ref().map(|o| o.always)
+            && always != self.links_in_app
+        {
+            self.links_in_app = always;
+            if let Some(storage) = local_storage() {
+                let _ = if always { storage.set_item(LINKS_IN_APP_KEY, "true") } else { storage.remove_item(LINKS_IN_APP_KEY) };
+            }
+        }
         if !ui.ctx().will_discard()
             && let Some(bridge) = &mut self.prototype
         {
@@ -501,7 +517,9 @@ impl Services for WebServices {
         }
     }
     /// The page itself goes to `url` (an Open link action that doesn't open a new tab). Only web
-    /// and mail links reach here ([`figcraft_engine::doc_urls::openable`]).
+    /// and mail links reach here ([`figcraft_engine::doc_urls::openable`]), and the invite link the
+    /// Join dialog opens in the Kligma app (`figcraft://`), which the browser hands to the system
+    /// and the page stays.
     fn open_url_here(&mut self, url: &str) {
         let Some(window) = web_sys::window() else { return };
         if let Err(e) = window.location().set_href(url) {
