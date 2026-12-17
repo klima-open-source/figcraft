@@ -107,14 +107,9 @@ pub(crate) fn row(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
             ui.ctx(),
             "project.open",
             params,
-            Box::new(|app, _, v| {
-                // Shown now when its tab is there; else once it is live (`home::opened_join`).
-                if v["alreadyOpen"] == true || v["fromCopy"] == true {
-                    app.ui.home = false;
-                } else {
-                    app.ui.live.home_join = v["session"].as_u64();
-                }
-            }),
+            // Its tab is there now (open already, from its kept copy, or standing in for it until
+            // it arrives): it shows at once.
+            Box::new(|app, _, _| app.ui.home = false),
         );
     }
     if let Some(file) = forget {

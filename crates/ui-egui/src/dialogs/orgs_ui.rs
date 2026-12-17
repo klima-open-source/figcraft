@@ -269,12 +269,10 @@ pub(crate) fn project_change(app: &mut FigApp, ctx: &Context, cmd: &str, mut par
         params,
         Box::new(move |app, ctx, v| {
             if opens {
-                // Open already, or opened from its kept copy: its tab shows now. A file that is
-                // on its way leaves Home once it is live (`home::opened_join`).
-                if v["alreadyOpen"] == true || v["fromCopy"] == true {
+                // Its tab is there now (open already, from its kept copy, or standing in for it
+                // until it arrives): it shows at once.
+                if !v.is_null() {
                     app.ui.home = false;
-                } else {
-                    app.ui.live.home_join = v["session"].as_u64();
                 }
                 return;
             }

@@ -583,6 +583,16 @@ impl Session {
                         ds.mark_saved();
                     }
                 }
+                // The tab stood in for the file: it opens on the file's opening page, all of it in view.
+                if self.live.sessions.get_mut(&id).is_some_and(|l| std::mem::take(&mut l.opening))
+                    && let Some(ds) = self.docs.iter_mut().find(|d| d.uid == uid)
+                {
+                    if let Some(page) = joined_opening_page(&ds.doc) {
+                        ds.page = page;
+                    }
+                    ds.zoom_to_fit();
+                    self.message = Some(format!("Joined {}", ds.doc.name));
+                }
                 (uid, Some(doc))
             }
             (Some(Role::Guest), None) => {
@@ -738,6 +748,7 @@ impl Session {
         let live = self.live.doc(uid)?;
         match &live.client {
             Some(c) => limited_by(c.access()),
+            None if live.opening && live.status.active() => Some(super::OPENING),
             None if live.status.active() && live.role() != Some(Role::Host) && !live.disconnected() => Some(PUBLISHING),
             None => None,
         }
