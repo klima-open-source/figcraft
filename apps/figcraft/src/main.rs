@@ -503,6 +503,9 @@ fn main() -> eframe::Result {
     // what this run is stays known: whether it has a settings folder to keep a name in, and whether
     // an agent started it. Nothing has been commented or drawn yet, so the name is in place before
     // anything can be signed.
+    // Signed in to the server, you are your account's name: it comes first, so the system's
+    // name below is never asked for then.
+    session.use_account_name();
     use_system_user_name(&mut session, asks_for_user_name(svc.has_settings(), port.is_some()), user_name::system);
     if svc.prefs.is_none() {
         // A first start never signed anything as "You", so no "You" message is this profile's.

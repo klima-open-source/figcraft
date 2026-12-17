@@ -690,10 +690,16 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "pref.userName",
             "Your name",
-            "{name (blank: the default: \"You\" on comments, \"Guest N\" in live sessions)} → {name}: what your comments are signed with and others see you as in live sessions; the live sessions you're in show the new name at once (blank keeps the name they gave you until you join again)",
+            "{name (blank: the default: \"You\" on comments, \"Guest N\" in live sessions)} → {name}: what your comments are signed with and others see you as in live sessions; the live sessions you're in show the new name at once (blank keeps the name they gave you until you join again). Signed in to the server, your name is your account's and this is refused",
             false,
             |s, p| {
                 let name = req_string("pref.userName", p, "name")?;
+                if let Some(account) = s.account_name() {
+                    return Err(bad(
+                        "pref.userName",
+                        format!("you are signed in as {account}: your name comes from your account (sign out to choose another)"),
+                    ));
+                }
                 let name: String = name.trim().chars().filter(|c| !c.is_control()).take(crate::live::MAX_NAME).collect();
                 let was_default = super::comment::user_name(s) == super::comment::DEFAULT_AUTHOR;
                 s.prefs.user_name = if name.is_empty() { super::comment::DEFAULT_AUTHOR.into() } else { name };
