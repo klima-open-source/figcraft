@@ -57,6 +57,7 @@ pub enum Command {
         command: ConnectCommand,
     },
     Perf(PerfArgs),
+    Migrate(MigrateArgs),
 }
 
 /// The folders a file subcommand may touch. Without either flag it reads and writes as the user
@@ -349,6 +350,35 @@ pub struct ConnectPublishArgs {
     pub dry_run: bool,
     #[command(flatten)]
     pub roots: RootArgs,
+}
+
+/// Bring design files from other apps (.fig, REST API file JSON, .sketch, .xd, .penpot, .figcraft)
+/// into a project of your organization on the server, as your account. The password comes from
+/// KLIGMA_PASSWORD, or from the password store when Kligma remembered it
+#[derive(Args)]
+pub struct MigrateArgs {
+    /// Files, or folders to search for them
+    #[arg(value_name = "PATH", required = true)]
+    pub paths: Vec<String>,
+    /// The organization, by name or id
+    #[arg(long)]
+    pub org: String,
+    /// The project, by name or id
+    #[arg(long)]
+    pub project: String,
+    /// Make the project when the organization has none of that name
+    #[arg(long)]
+    pub create_project: bool,
+    /// Your user name at the sign-in service, or your email address when that is how you sign in
+    /// (default: the one Kligma remembered)
+    #[arg(long, alias = "email", value_name = "USER")]
+    pub user: Option<String>,
+    /// The server (default: Kligma's)
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+    /// Only open each file and list what its import leaves out; nothing is signed in or uploaded
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 /// Measure the hot paths on synthetic documents and print Markdown tables
