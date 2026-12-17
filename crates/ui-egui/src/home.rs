@@ -172,6 +172,9 @@ pub(crate) fn listed(ui: &mut Ui, t: &Tokens, id: Id, height: f32, row: &FileRow
 
 pub fn show(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
+    // A file opened from here (a project's, an online one) leaves Home once it is live, whichever
+    // section opened it and whether or not other files were open.
+    opened_join(app);
     dropped(app, ui.ctx());
     org_admin::check(app, &ui.ctx().clone());
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.panel)).show(ui, |ui| {

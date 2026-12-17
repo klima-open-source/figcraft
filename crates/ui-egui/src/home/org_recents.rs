@@ -103,7 +103,19 @@ pub(crate) fn row(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     });
     if let Some(f) = open {
         let params = json!({"server": server, "file": f.file, "org": f.org, "project": f.project, "name": f.name});
-        app.run_background(ui.ctx(), "project.open", params, Box::new(|app, _, _| app.ui.home = false));
+        app.run_background(
+            ui.ctx(),
+            "project.open",
+            params,
+            Box::new(|app, _, v| {
+                // Shown now when its tab is there; else once it is live (`home::opened_join`).
+                if v["alreadyOpen"] == true || v["fromCopy"] == true {
+                    app.ui.home = false;
+                } else {
+                    app.ui.live.home_join = v["session"].as_u64();
+                }
+            }),
+        );
     }
     if let Some(file) = forget {
         app.run("project.forgetRecent", json!({"server": server, "file": file}));
