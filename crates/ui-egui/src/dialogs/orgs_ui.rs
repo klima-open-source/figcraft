@@ -267,8 +267,12 @@ pub(crate) fn project_change(app: &mut FigApp, ctx: &Context, cmd: &str, mut par
         ctx,
         cmd,
         params,
-        Box::new(move |app, ctx, _| {
+        Box::new(move |app, ctx, v| {
             if opens {
+                // Open already: its tab shows now (a new one shows once the file arrives).
+                if v["alreadyOpen"] == true {
+                    app.ui.home = false;
+                }
                 return;
             }
             if let Some(org) = app.ui.orgs.as_ref().and_then(|o| o.selected.clone()) {

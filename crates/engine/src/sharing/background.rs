@@ -91,12 +91,14 @@ impl Session {
         }
         let used = vec![false; job.answers.len()];
         self.background.run = Some(Run { job: job.id, answers: std::mem::take(&mut job.answers), used, out: None });
-        let tabs = self.docs.len();
+        let (tabs, before) = (self.docs.len(), self.active);
         let result = self.execute(&job.command, &job.params);
         let run = self.background.run.take();
         // Back to the tab in front, unless the command opened one of its own (a file that opens
-        // from its kept copy at once): that one shows, as a file opened in the foreground does.
+        // from its kept copy at once) or brought one forward (a file open already): that one
+        // shows, as it would from the foreground.
         let opened = self.docs.len() > tabs && self.active >= tabs && self.active < self.docs.len();
+        let opened = opened || (self.active != before && self.active < self.docs.len() && result.is_ok());
         if let Some(i) = shown.and_then(|uid| self.docs.iter().position(|d| d.uid == uid)).filter(|_| !opened) {
             self.active = i;
         }
