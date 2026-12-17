@@ -237,3 +237,68 @@ fn a_rename_shows_for_everyone_in_projects_and_in_recents() {
     let recent = ex(&mut c, "project.recent", json!({"server": url, "refresh": true}));
     assert_eq!(recent["files"][0]["name"], "Plano general", "{recent}");
 }
+
+/// Opened again on a computer that keeps its copy: the copy shows at once and only what changed
+/// since comes over (the server's batches on top of the kept replica); a copy from an earlier
+/// version, without the server's replica, still opens, with the whole document.
+#[test]
+fn a_kept_copy_opens_at_once_and_catches_up() {
+    let (issuer, idp) = provider();
+    let (data, copies) = (TempDir::new("online-first-reopen"), TempDir::new("online-first-reopen-copies"));
+    let server = crate::start_with(&config(data.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = app(&idp, &copies);
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let project = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Plantas"}))["projects"][0]["project"].clone();
+    let made = ex(&mut a, "project.newFile", json!({"server": url, "org": org, "project": project, "name": "Plano"}));
+    pump(&mut [&mut a], "the new file", |s| live(s[0]));
+    let mine = ex(&mut a, "shape.rectangle", json!({"x": 10, "y": 10, "width": 40, "height": 30}))["id"].clone();
+    pump(&mut [&mut a], "the rectangle on the server", |s| confirmed(s[0]));
+    assert_eq!(a.keep_offline_copies(), 1);
+    let prefs = a.prefs.clone();
+    ex(&mut a, "collab.leave", json!({}));
+    drop(a);
+
+    // Someone else changes the file meanwhile.
+    let mut b = app(&idp, &TempDir::new("online-first-reopen-other"));
+    b.prefs = prefs.clone();
+    ex(&mut b, "project.open", json!({"server": url, "file": made["file"]}));
+    pump(&mut [&mut b], "the other run in the file", |s| live(s[0]));
+    let theirs = ex(&mut b, "shape.rectangle", json!({"x": 300, "y": 10, "width": 20, "height": 20}))["id"].clone();
+    pump(&mut [&mut b], "their rectangle on the server", |s| confirmed(s[0]));
+    ex(&mut b, "collab.leave", json!({}));
+    // Sign-ins renew as they are used: the next run has the newest one.
+    let prefs = b.prefs.clone();
+
+    // This computer opens it again: its copy is in a tab before anything arrives.
+    let mut c = app(&idp, &copies);
+    c.prefs = prefs.clone();
+    let tabs = c.docs.len();
+    let opened = ex(&mut c, "project.open", json!({"server": url, "file": made["file"]}));
+    assert_eq!(opened["fromCopy"], true, "{opened}");
+    assert_eq!(c.docs.len(), tabs + 1, "the copy shows at once");
+    assert_eq!(x_of(&mut c, &mine), 10.0, "with what it had");
+    pump(&mut [&mut c], "caught up", |s| live(s[0]) && confirmed(s[0]));
+    assert_eq!(c.docs.len(), tabs + 1, "in the same tab");
+    assert_eq!(x_of(&mut c, &theirs), 300.0, "and what changed since");
+    assert_eq!(c.keep_offline_copies(), 1);
+    ex(&mut c, "collab.leave", json!({}));
+    let prefs = c.prefs.clone();
+    drop(c);
+
+    // A copy written before the server's replica was kept: opened with the whole document.
+    for entry in std::fs::read_dir(copies.path()).unwrap() {
+        let dir = entry.unwrap().path();
+        let doc = std::fs::read(dir.join("copy.figcraft")).unwrap();
+        std::fs::write(dir.join("confirmed.figcraft"), doc).unwrap();
+        std::fs::remove_file(dir.join("confirmed.sync")).unwrap();
+    }
+    let mut d = app(&idp, &copies);
+    d.prefs = prefs;
+    let opened = ex(&mut d, "project.open", json!({"server": url, "file": made["file"]}));
+    assert_eq!(opened["fromCopy"], true);
+    pump(&mut [&mut d], "caught up from an older copy", |s| live(s[0]) && confirmed(s[0]));
+    assert_eq!((x_of(&mut d, &mine), x_of(&mut d, &theirs)), (10.0, 300.0));
+    assert!(!d.docs.iter().any(|t| t.doc.name.ends_with("(offline copy)")), "nothing opened beside it");
+}

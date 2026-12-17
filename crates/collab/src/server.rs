@@ -309,8 +309,9 @@ pub(crate) const MAX_DELETED: usize = 1 << 18;
 
 /// The biggest compressed delta snapshot a server keeps for the next join (the whole document's,
 /// and the one without its content-addressed images): a bigger one is built again each time, so a
-/// room's memory stays bounded.
-const MAX_DELTA_CACHE_BYTES: usize = 16 << 20;
+/// room's memory stays bounded. Room for a design system of some 80,000 layers (about 17 MiB
+/// compressed), whose rebuilding took seconds of each open.
+const MAX_DELTA_CACHE_BYTES: usize = 32 << 20;
 
 /// What a session server needs to carry on after a restart: the document, the sequence number,
 /// the client-id counter (so ids are never handed out twice), the clients that can reconnect,

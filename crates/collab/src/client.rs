@@ -196,6 +196,49 @@ impl Client {
         })
     }
 
+    /// Start from `confirmed`, the server's state as of `resume` that this client kept (an offline
+    /// copy), and the `welcome` a join with `resume` got: the batches since come on top of it (only
+    /// they crossed the network), or, when the server no longer had them or no longer knew this
+    /// client, the welcome's whole document stands as with [`join`](Self::join). The messages to send
+    /// come back with the client.
+    pub fn resume_from(confirmed: Replica, resume: Resume, welcome: ServerMsg, recompute: &dyn Recompute) -> Result<(Client, Vec<ClientMsg>), Error> {
+        let ServerMsg::Welcome { session, client_id, catch_up: CatchUp::Delta(_), processed, .. } = &welcome else {
+            return Ok((Client::join(welcome)?, Vec::new()));
+        };
+        if (*session, *client_id) != (resume.session, resume.client_id) {
+            return Err(Error::Protocol("the missed batches are for another client".into()));
+        }
+        let mut confirmed = confirmed;
+        confirmed.document_mut().set_client_id(resume.client_id);
+        let next_id = confirmed.document().next_id();
+        let mut client = Client {
+            session: resume.session,
+            id: resume.client_id,
+            secret: resume.secret,
+            view: None,
+            confirmed,
+            seq: resume.seq,
+            pending: VecDeque::new(),
+            // After the batches the server already processed for this id, as for a fresh join.
+            next_batch: processed.last_batch.saturating_add(1),
+            next_id,
+            peers: BTreeMap::new(),
+            presence: BTreeMap::new(),
+            // Offline until this welcome: it catches up as a reconnect does.
+            online: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            next_step: 1,
+            history_limit: HISTORY_LIMIT,
+            notices: Vec::new(),
+            access: Access::Edit,
+            server_reads_guid: false,
+            server_reads_repeat: false,
+        };
+        let out = client.receive(welcome, recompute)?;
+        Ok((client, out))
+    }
+
     /// This client's id (its node ids are `id << 32 | counter`).
     pub fn id(&self) -> u32 {
         self.id
