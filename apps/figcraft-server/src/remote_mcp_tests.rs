@@ -406,3 +406,35 @@ fn redirect_addresses_are_https_or_this_machine() {
     assert_eq!(reg("https://user@claude.ai/cb"), 400);
     assert_eq!(reg("javascript:alert(1)"), 400);
 }
+
+/// A file of an organization's project opened by the assistant follows the organization's design
+/// system, as in the person's app: its official library is on and the agent is handed it.
+#[test]
+fn the_assistant_follows_the_organizations_design_system() {
+    let w = world("remote-mcp-standards");
+    let mut ada = session("Ada");
+    ada.execute("account.signInPassword", &json!({"server": w.hub_url, "email": "ada@ext.test", "password": "s3cret"})).unwrap();
+    let org = ada.execute("org.create", &json!({"server": w.hub_url, "name": "Aliados"})).unwrap()["org"].as_str().unwrap().to_string();
+    let projects = ada.execute("project.create", &json!({"server": w.hub_url, "org": org, "name": "App"})).unwrap();
+    let project = projects["projects"][0]["project"].as_str().unwrap().to_string();
+    // The official library: a file of the project with a component, published to the server.
+    let kit = ada.execute("project.newFile", &json!({"server": w.hub_url, "org": org, "project": project, "name": "Kit"})).unwrap();
+    pump(&mut [&mut ada], "the kit", |s| crate::test_util::live(s[0]));
+    let rect = ada.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 80, "height": 32})).unwrap()["id"].clone();
+    ada.execute("component.create", &json!({"ids": [rect]})).unwrap();
+    pump(&mut [&mut ada], "the component on the server", |s| s[0].live().client().is_some_and(|c| c.pending() == 0));
+    ada.execute("library.publishToServer", &json!({})).unwrap();
+    let set = ada.execute("org.setDesignSystem", &json!({"server": w.hub_url, "org": org, "library": kit["file"]})).unwrap();
+    assert_eq!(set["library"]["name"], "Kit", "{set}");
+    let screen = ada.execute("project.newFile", &json!({"server": w.hub_url, "org": org, "project": project, "name": "Inicio"})).unwrap();
+
+    let token = connect(&w.mcp, "ada@ext.test", "s3cret");
+    let sid = initialize(&w.mcp, &token);
+    let open = call(&w.mcp, &token, &sid, "open_file", json!({"file": screen["file"]}));
+    assert_ne!(open["isError"], true, "{open}");
+    let standards = text(&call(&w.mcp, &token, &sid, "run_command", json!({"command": "org.standards"})));
+    assert_eq!(standards["org"], org.as_str(), "the file is the organization's: {standards}");
+    assert_eq!((&standards["library"]["name"], &standards["library"]["enabled"]), (&json!("Kit"), &json!(true)), "{standards}");
+    assert!(standards["text"].as_str().is_some_and(|t| t.contains("Kit")), "and the agent is told: {standards}");
+    drop(w.server);
+}

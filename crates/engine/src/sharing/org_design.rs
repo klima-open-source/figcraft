@@ -210,13 +210,19 @@ fn org_and_server(s: &Session, p: &Value) -> Option<(String, String)> {
 }
 
 /// The design system of `org` on `server`, as last asked for when that was recently, else asked now.
+/// When it can't be asked now (an agent's work reaches no server, or the server is away), the one
+/// last asked for stands: an agent working in an organization's file keeps following it.
 fn design_of(s: &mut Session, cmd: &str, server: &str, org: &str) -> Result<OrgDesign> {
-    if let Some((at, d)) = s.org_designs.get(&(server.to_string(), org.to_string()))
+    let kept = s.org_designs.get(&(server.to_string(), org.to_string())).cloned();
+    if let Some((at, d)) = &kept
         && at.elapsed() < KEPT_FOR
     {
         return Ok(d.clone());
     }
-    fetch(s, cmd, &json!({"org": org, "server": server})).map(|(_, d)| d)
+    match fetch(s, cmd, &json!({"org": org, "server": server})) {
+        Ok((_, d)) => Ok(d),
+        Err(e) => kept.map(|(_, d)| d).ok_or(e),
+    }
 }
 
 /// The most assets of each kind the standards list for an agent.

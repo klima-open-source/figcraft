@@ -948,6 +948,12 @@ In a file opened from an organization's project, agents always work to its desig
   file's own design review (`design.audit` on those layers). The change is made either way; fix the
   findings before going on.
 - The in-app agent gets the same design system with each request.
+- The design system is asked of the server when the file opens and again after a minute. An
+  agent's work reaches no server, so when it can't be asked again the one last asked for stands:
+  agents keep following it for as long as the file is open.
+- The [remote MCP server](server.md#remote-mcp-server-ai-assistants-on-the-web) opens a project's
+  file as the person's app does (`project.open`, as them): the official library is on and its
+  agents get the same standards.
 
 Outside an organization's files none of this is added.
 

@@ -693,6 +693,8 @@ mod online_tests;
 #[cfg(test)]
 mod open_issues_tests;
 #[cfg(test)]
+mod org_standards_tests;
+#[cfg(test)]
 mod outline_options_tests;
 #[cfg(test)]
 mod page_background_variable_tests;

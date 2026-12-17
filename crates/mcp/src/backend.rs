@@ -21,6 +21,11 @@ pub trait Backend {
     /// Short human description ("headless", "attached to 127.0.0.1:7979").
     fn describe(&self) -> String;
 
+    /// Let the session act as the account whose access token at the sign-in service is `token`, on
+    /// `server`, for `secs` seconds: for a host that signs people in itself and runs a session for
+    /// them (the server's remote MCP). A backend without a session of its own ignores it.
+    fn act_as(&mut self, _server: &str, _token: &str, _secs: u64) {}
+
     /// PNG bytes of the document: `ids` (in page coordinates, their union) or, when empty, the
     /// current page's content. The default goes through `ui.render`, the PNG coming back as data.
     fn render_png(&mut self, ids: &[u64], scale: f64) -> Result<Vec<u8>, String> {
