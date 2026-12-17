@@ -236,8 +236,8 @@ fn not_sharing_the_popover_offers_one_way_to_start_and_one_to_join() {
         ..Default::default()
     });
     let shapes = open(&mut h);
-    for t in ["Share this file", "Online", "Local network", "Start sharing", "Join with a code", "Join", "Advanced", "About this server", "Export…"]
-    {
+    assert!(!has_text(&shapes, "Export…"), "exporting isn't one of the ways to share");
+    for t in ["Share this file", "Online", "Local network", "Start sharing", "Join with a code", "Join", "Advanced", "About this server"] {
         assert!(has_text(&shapes, t), "the popover shows {t:?}");
     }
     assert!(has_text(&shapes, "People join from anywhere with a code. The file is kept on share.example while you share it."));
