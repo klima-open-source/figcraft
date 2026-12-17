@@ -310,6 +310,14 @@ accounts_workspace_domains = "unergy.io"             # these sign in with the id
   (`{base}/accounts/password/reset/`). Scripts use `account.signInPassword {email, password}`; the
   password is in no result or log. The refresh token renews the sign-in (`/auth/token/refresh/`);
   signing out forgets it on the computer (the service can't be told; it expires by itself).
+- **In the browser build.** It signs in with an email address and a password only (continuing with
+  the identity provider's page needs the desktop app). The page sends them to the sign-in service
+  with `fetch`, so the service must let the page's site call it: add the site the build is served
+  from to its CORS origins (for `authentication-system`,
+  `CORS_ALLOWED_ORIGINS=…,https://<kligma server>`). Without that the browser refuses the answer
+  and the window says the service can't be reached. The browser has no password store, so there is
+  no "Remember my password", and the sign-in lasts as long as the page: its tokens are kept in
+  memory only, and opening the page again asks for the password again.
 - **What the server checks.** It can't check the service's tokens itself (they are signed with the
   service's own secret), so it asks the service who a token is (`GET /auth/user/`), on the
   connection's own thread before the hub sees it, and keeps the answer five minutes (a refused token

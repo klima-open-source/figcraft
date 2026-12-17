@@ -21,7 +21,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use figcraft_collab::message::{ClientMsg, LibraryReq, Presence};
-use figcraft_engine::live::{Event, HostOptions, LiveLink, NO_SESSION, NetRequest, PublishOptions, SessionId, SessionInfo};
+use figcraft_engine::live::{
+    Event, HostOptions, LiveLink, NO_SESSION, NetReply, NetRequest, PasswordGrant, PublishOptions, SessionId, SessionInfo, Tokens,
+};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::closure::Closure;
 use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
@@ -248,6 +250,15 @@ impl LiveLink for NetLink {
     }
 
     fn background(&mut self, job: u64, req: NetRequest) -> bool {
+        // Signing in with a password goes to the sign-in service over HTTP, not to the server.
+        if let NetRequest::PasswordToken { service, grant } = req {
+            let inbox = self.background.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let reply = NetReply::Tokens(password_token(&service, grant).await);
+                inbox.push(Event::Net { job, reply: Box::new(reply) });
+            });
+            return true;
+        }
         let Some(next) = exchange::background(job, req) else { return false };
         self.ask(next);
         true
@@ -295,4 +306,51 @@ impl Drop for NetLink {
             self.leave(id);
         }
     }
+}
+
+/// Tokens from the sign-in service at `service` for `grant`, asked with the page's `fetch` (the
+/// desktop's `link::password_token`). The password goes to that service only.
+async fn password_token(service: &str, grant: PasswordGrant) -> Result<Tokens, String> {
+    use crate::password;
+    match grant {
+        PasswordGrant::SignIn { login, password: secret } => {
+            let (url, body) = password::sign_in_request(service, &login, &secret)?;
+            let (status, answer) = post_json(&url, &body).await?;
+            password::sign_in_answer(status, &answer)
+        }
+        PasswordGrant::Refresh { refresh } => {
+            let (url, body) = password::refresh_request(service, &refresh);
+            let (status, answer) = post_json(&url, &body).await?;
+            password::refresh_answer(status, &answer, &refresh)
+        }
+    }
+}
+
+/// `POST` `body` as JSON to `url` (`https://`, or `http://` to this machine): the answer's status
+/// and body. No cookies go along. A service that doesn't let this page's site call it (CORS) is
+/// one the browser won't reach, and says nothing more: the error says what to do.
+async fn post_json(url: &str, body: &serde_json::Value) -> Result<(u16, Vec<u8>), String> {
+    use wasm_bindgen_futures::JsFuture;
+    let local = url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost") || url.starts_with("http://[::1]");
+    if !url.starts_with("https://") && !local {
+        return Err("the sign-in service isn't on https://: a password would be readable on the network".into());
+    }
+    let window = web_sys::window().ok_or_else(|| "no browser window to sign in from".to_string())?;
+    let js = |e: wasm_bindgen::JsValue| js_error(&e);
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_mode(web_sys::RequestMode::Cors);
+    init.set_credentials(web_sys::RequestCredentials::Omit);
+    let headers = web_sys::Headers::new().map_err(js)?;
+    headers.set("Content-Type", "application/json").map_err(js)?;
+    headers.set("Accept", "application/json").map_err(js)?;
+    init.set_headers(headers.as_ref());
+    init.set_body(&wasm_bindgen::JsValue::from_str(&body.to_string()));
+    let unreachable = |e: wasm_bindgen::JsValue| {
+        format!("couldn't reach the sign-in service ({}): it may not let this page's site sign in yet; the desktop app can", js_error(&e))
+    };
+    let response: web_sys::Response =
+        JsFuture::from(window.fetch_with_str_and_init(url, &init)).await.map_err(unreachable)?.dyn_into().map_err(js)?;
+    let buffer = JsFuture::from(response.array_buffer().map_err(js)?).await.map_err(js)?;
+    Ok((response.status(), js_sys::Uint8Array::new(&buffer).to_vec()))
 }
