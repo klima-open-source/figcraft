@@ -265,6 +265,14 @@ impl Session {
         Ok(tokens.access)
     }
 
+    /// Act as the account whose access token at the sign-in service is `token`, on `server`, for the
+    /// next `secs` seconds: for a host that signs people in itself and runs a session of its own for
+    /// them (the server's remote MCP), so the session's organization and project commands go as
+    /// that person. Nothing is saved, and no sign-in is recorded.
+    pub fn act_as(&mut self, server: &str, token: &str, secs: u64) {
+        self.access_tokens.0.insert(server.trim().to_string(), (token.to_string(), now().saturating_add(secs)));
+    }
+
     /// A valid access token for `server`, for command `cmd` (see [`Session::access_token`]).
     pub(crate) fn account_access(&mut self, cmd: &str, server: &str) -> Result<String> {
         self.access_token(cmd, server)

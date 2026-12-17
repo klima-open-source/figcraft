@@ -25,6 +25,10 @@ pub const IDLE: Duration = Duration::from_secs(30 * 60);
 const HUB_WAIT: Duration = Duration::from_secs(20);
 /// How long opening a file may take before the tool gives up waiting (it may still arrive).
 const OPEN_WAIT: Duration = Duration::from_secs(30);
+
+/// How long the session may act as the person with the token their request came with (seconds):
+/// each request hands it the token again.
+const ACT_AS: u64 = 600;
 /// Most organizations, projects and files `list_files` goes through.
 const MAX_ORGS: usize = 20;
 const MAX_PROJECTS: usize = 100;
@@ -140,6 +144,10 @@ fn rpc(id: Value, result: Value) -> Value {
 
 impl Remote<'_> {
     fn handle(&mut self, msg: Value, token: &str) -> Option<Value> {
+        // The session's own organization and project commands go as the person (their token now),
+        // as their app's would: a file opened from a project follows its organization's design system.
+        let hub = self.hub.url();
+        self.server.backend().act_as(&hub, token, ACT_AS);
         let method = msg.get("method").and_then(Value::as_str).unwrap_or_default().to_string();
         let id = msg.get("id").cloned();
         match method.as_str() {
@@ -252,18 +260,36 @@ impl Remote<'_> {
             }
             self.opened.remove(&file);
         }
-        let link = match self.hub.ask(token, vec![Admin::OpenFile { file: file.clone() }])?.pop() {
-            Some(AdminReply::Link(l)) => l,
-            Some(AdminReply::Failed { reason }) => return Err(reason),
-            _ => return Err("the server didn't give a way into that file".into()),
+        // A file of an organization's project opens as the person's app opens it (`project.open`):
+        // it follows the organization's design system, its official library on, and agents are
+        // handed its standards. Run by the session itself (not an agent's command), so it may reach
+        // this server as the person.
+        let (session, access) = match self.place(token, &file)? {
+            Some((org, project)) => {
+                let backend = self.server.backend();
+                let opened = backend.call(
+                    "engine.execute",
+                    json!({"command": "project.open", "params": {"server": self.hub.url(), "file": file, "org": org, "project": project}}),
+                )?;
+                let access = Access::parse(opened["access"].as_str().unwrap_or("view")).unwrap_or(Access::View);
+                (opened["session"].clone(), access)
+            }
+            None => {
+                let link = match self.hub.ask(token, vec![Admin::OpenFile { file: file.clone() }])?.pop() {
+                    Some(AdminReply::Link(l)) => l,
+                    Some(AdminReply::Failed { reason }) => return Err(reason),
+                    _ => return Err("the server didn't give a way into that file".into()),
+                };
+                let invite = format!("figcraft://join?server={}&file={file}&token={}", self.hub.url(), link.token);
+                let joined = self.exec("collab.join", json!({"link": invite}))?;
+                (joined["session"].clone(), link.link.access)
+            }
         };
-        let access = link.link.access;
-        let invite = format!("figcraft://join?server={}&file={file}&token={}", self.hub.url(), link.token);
-        let joined = self.exec("collab.join", json!({"link": invite}))?;
-        let session = joined["session"].clone();
         let until = Instant::now() + OPEN_WAIT;
         loop {
-            let peers = self.exec("collab.peers", json!({}))?;
+            // Waited for by the session itself: when the file arrives, it turns on the organization's
+            // library and keeps its design system, which needs this server.
+            let peers = self.server.backend().call("engine.execute", json!({"command": "collab.peers", "params": {}}))?;
             let me = peers["sessions"].as_array().and_then(|a| a.iter().find(|s| s["session"] == session)).cloned().unwrap_or(Value::Null);
             match me["status"].as_str() {
                 Some("live") => {
@@ -293,6 +319,35 @@ impl Remote<'_> {
                 _ => std::thread::sleep(Duration::from_millis(100)),
             }
         }
+    }
+
+    /// The organization and project `file` is in, among the person's ([`MAX_ORGS`] organizations,
+    /// [`MAX_PROJECTS`] projects); `None` for a file of no project of theirs.
+    fn place(&self, token: &str, file: &str) -> Result<Option<(String, String)>, String> {
+        let orgs = match self.hub.ask(token, vec![Admin::Orgs])?.pop() {
+            Some(AdminReply::Orgs(o)) => o,
+            _ => return Ok(None),
+        };
+        let orgs: Vec<_> = orgs.into_iter().take(MAX_ORGS).collect();
+        if orgs.is_empty() {
+            return Ok(None);
+        }
+        let projects: Vec<ProjectInfo> = self
+            .hub
+            .ask(token, orgs.iter().map(|o| Admin::Projects { org: o.id.clone() }).collect())?
+            .into_iter()
+            .flat_map(|r| if let AdminReply::Projects(p) = r { p } else { Vec::new() })
+            .take(MAX_PROJECTS)
+            .collect();
+        if projects.is_empty() {
+            return Ok(None);
+        }
+        let files = self.hub.ask(token, projects.iter().map(|p| Admin::ProjectFiles { org: p.org.clone(), project: p.id.clone() }).collect())?;
+        Ok(projects
+            .iter()
+            .zip(files)
+            .find(|(_, r)| matches!(r, AdminReply::Files(f) if f.iter().any(|f| f.id == file)))
+            .map(|(p, _)| (p.org.clone(), p.id.clone())))
     }
 
     fn new_file(&mut self, token: &str, args: &Value) -> Result<ToolResult, String> {

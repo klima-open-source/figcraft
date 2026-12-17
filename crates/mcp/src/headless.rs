@@ -309,6 +309,10 @@ impl Headless {
 }
 
 impl Backend for Headless {
+    fn act_as(&mut self, server: &str, token: &str, secs: u64) {
+        self.session.act_as(server, token, secs);
+    }
+
     /// With `document` (an `id` from `doc.list`, or an open file's path) the call acts on that
     /// file, and the file in front stays in front.
     fn call(&mut self, method: &str, p: Value) -> Result<Value, String> {
