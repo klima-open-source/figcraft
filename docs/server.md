@@ -204,8 +204,9 @@ someone in, so keep it off on a server open to anyone.
   and only for someone who reaches the server. Opening it asks the server for the file's **team
   link** (labelled `Team (edit)`, made the first time someone asks, then the same for everyone)
   and joins with that. With `web_url` set to where your browser build is served
-  (`https://figcraft.example.com/app/`), **Copy browser link** copies
-  `<web_url>#join=<the link, escaped>`, which opens the file in the browser.
+  (`https://figcraft.example.com/app/`), **Copy link** copies
+  `<web_url>#join=<the link, escaped>` instead, which opens the file in the browser (the page
+  offers to open it in the app), and **Copy app link** copies the link itself.
 - **Stopping.** When the last of a file's links with a code is revoked (Stop sharing does), its
   team link is revoked with it and whoever joined with it is disconnected, as with the other
   links. Turning the list off, or changing `team_files`, refuses the old team links at once, and
@@ -928,7 +929,7 @@ are errors):
 | `messages_per_second` | 200 | Open: messages an address may send a second (a burst of four seconds' worth) |
 | `team_files` | (none) | The [team list](#the-team-list): everyone who reaches the server sees the files shared from it now and opens them with this access, `edit`, `comment` or `view` |
 | `team_publish` | false | Everyone who reaches the server publishes without the key, straight to the team list, and those files never expire ([a workspace for the team](#a-workspace-for-the-team)); needs `team_files = "edit"`, refused with `open_publish` |
-| `web_url` | (none) | Where your browser build is served (`https://figcraft.example.com/app/`): the team list's browser links point there |
+| `web_url` | (none) | Where your browser build is served (`https://figcraft.example.com/app/`): the links Share ▸ Copy link and the team list copy point there |
 | `mail_smtp` | (none) | The SMTP server [invitation mails](#invitation-mails) go through: `smtps://host:465`, or `smtp://host:587?tls=required` (plain `smtp://` only to this machine) |
 | `mail_user`, `mail_password` | (none) | Its user and password, together (the password best as `FIGCRAFT_SERVER_MAIL_PASSWORD`; it is never logged or printed) |
 | `mail_from` | (none) | The sender, `Kligma <kligma@example.com>`; needed with `mail_smtp` |
@@ -945,7 +946,7 @@ are errors):
 | `mcp_listen` | (none) | Where the [remote MCP server](#remote-mcp-server-ai-assistants-on-the-web) listens (`127.0.0.1:8092`, behind the reverse proxy); needs `accounts_password_base` |
 | `mcp_url` | (none) | The remote MCP server's public address (`https://kligma.example.com/mcp`), what people give their assistant |
 | `mcp_max_sessions` | 16 | Most remote MCP sessions at once (each a design session in memory) |
-| `web_url` | (none) | Where your browser build is served (`https://figcraft.example.com/app/`): the team list's browser links and [embed codes](#embedding-a-file-in-another-page) point there |
+| `web_url` | (none) | Where your browser build is served (`https://figcraft.example.com/app/`): the links Share ▸ Copy link and the team list copy, and [embed codes](#embedding-a-file-in-another-page), point there |
 
 Each key can also come from the environment, as `FIGCRAFT_SERVER_` and the key in capitals
 (`public_url` is `FIGCRAFT_SERVER_PUBLIC_URL`, `max_file_mb` is `FIGCRAFT_SERVER_MAX_FILE_MB`):

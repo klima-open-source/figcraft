@@ -34,7 +34,7 @@ pub fn org_link(server: &str, file: &str, org: &str) -> String {
 }
 
 /// `key`'s value in `link`'s query.
-fn query<'a>(link: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn link_query<'a>(link: &'a str, key: &str) -> Option<&'a str> {
     let (_, q) = link.split_once('?')?;
     q.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
 }
@@ -42,7 +42,7 @@ fn query<'a>(link: &'a str, key: &str) -> Option<&'a str> {
 /// Whether `path` is an organization's library link ([`org_link`]): it names an organization and
 /// holds no token.
 pub fn is_org_link(path: &str) -> bool {
-    path.trim_start().to_ascii_lowercase().starts_with("figcraft://join?") && query(path, "org").is_some() && query(path, "token").is_none()
+    path.trim_start().to_ascii_lowercase().starts_with("figcraft://join?") && link_query(path, "org").is_some() && link_query(path, "token").is_none()
 }
 
 impl Session {
@@ -56,7 +56,7 @@ impl Session {
         if let Some(link) = self.libraries.org_links.get(path) {
             return Ok(link.clone());
         }
-        let (Some(server), Some(file)) = (query(path, "server"), query(path, "file")) else {
+        let (Some(server), Some(file)) = (link_query(path, "server"), link_query(path, "file")) else {
             return Err(bad(CMD, "the organization's library link names no server or file"));
         };
         let (server, file) = (server.to_string(), file.to_string());
