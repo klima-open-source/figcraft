@@ -35,6 +35,7 @@ impl Session {
             org_design_pending: Vec::new(),
             doc_orgs: std::collections::HashMap::new(),
             org_designs: std::collections::HashMap::new(),
+            thumbnails: Default::default(),
             libraries: library::Cache::default(),
             plugins: plugins::Runtime::default(),
             live: live::Lives::default(),

@@ -2802,6 +2802,7 @@ status = "draft — needs native review"
 "Sign in to publish: the server keeps the files you publish as yours." = "Inicia sesión para publicar: el servidor guarda a tu nombre los archivos que publicas."
 "Sign in to share online: the server keeps the files you share as yours." = "Inicia sesión para compartir en línea: el servidor guarda a tu nombre los archivos que compartes."
 "This server is open to the public: no account needed." = "Este servidor está abierto al público: no hace falta cuenta."
+"Set as thumbnail" = "Establecer como miniatura"
 
 [commands]
 "account.setPhoto" = "Cambiar foto de perfil"

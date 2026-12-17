@@ -151,6 +151,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
             }
             doc.get_mut(id)?.plugin_data.insert("figcraft.thumbnail".into(), "true".into());
+            // An organization file's cards show the new cover at once.
+            s.cover_changed();
             ok()
         }),
         spec!("object.rasterize", "Rasterize selection", "{ids?, scale? (default 2)}", true, rasterize),

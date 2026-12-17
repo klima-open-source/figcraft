@@ -949,6 +949,38 @@ pub enum Admin {
     /// served ([`AdminReply::Web`]), the page an embed code points at. Servers older than this
     /// request can't read it.
     Web,
+    /// Keep `png` as the picture of `file` that its cards show (its cover, or its first frame): at
+    /// most [`MAX_THUMBNAIL_BYTES`], a PNG at most [`MAX_THUMBNAIL_SIDE`] pixels a side. For those
+    /// who may edit the file ([`AdminReply::Done`]). Servers older than this request can't read it.
+    SetThumbnail { file: String, png: Vec<u8> },
+    /// The pictures of `files` the asker may open ([`AdminReply::Thumbnails`]), each with the hash
+    /// of the one the asker has already (empty: none): a picture comes back only when it changed.
+    /// At most [`MAX_THUMBNAILS_ASKED`] files. Servers older than this request can't read it.
+    Thumbnails { files: Vec<ThumbnailAsk> },
+}
+
+/// The largest file picture a server keeps ([`Admin::SetThumbnail`]).
+pub const MAX_THUMBNAIL_BYTES: usize = 512 << 10;
+/// The longest side of a file picture, in pixels.
+pub const MAX_THUMBNAIL_SIDE: u32 = 2048;
+/// The most files one [`Admin::Thumbnails`] asks about.
+pub const MAX_THUMBNAILS_ASKED: usize = 500;
+
+/// One file of an [`Admin::Thumbnails`] request: its id and the hash of the picture the asker has
+/// (empty: none).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThumbnailAsk {
+    pub file: String,
+    pub have: String,
+}
+
+/// A file's picture in [`AdminReply::Thumbnails`]: its hash (empty: the file has none) and, when
+/// it isn't the one the asker has, its PNG (empty otherwise).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileThumbnail {
+    pub file: String,
+    pub hash: String,
+    pub png: Vec<u8>,
 }
 
 impl Admin {
@@ -1616,6 +1648,9 @@ pub enum AdminReply {
     /// ([`ServerReads::words`]): sent only to clients that announce [`REPEAT`], so a publish upload
     /// from one carries what the server reads (an older server answers `Ready` or `ReadyGuid`).
     ReadyWith(Vec<String>),
+    /// The files' pictures ([`Admin::Thumbnails`]), for the files the asker may open, in the order
+    /// asked.
+    Thumbnails(Vec<FileThumbnail>),
 }
 
 /// The most files an [`AdminReply::Mine`] lists (the most recently changed ones).

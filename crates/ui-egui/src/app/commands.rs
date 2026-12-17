@@ -188,6 +188,20 @@ impl FigApp {
         }
     }
 
+    /// Send the picture of an open organization file you may edit when its content changed
+    /// (`figcraft_engine::sharing::thumbnails`), in the background and quietly: a server older than
+    /// files' pictures only logs it. Called every few seconds.
+    pub fn keep_org_thumbnails(&mut self, ctx: &egui::Context) {
+        const SET: &str = "project.setThumbnail";
+        if self.session.waiting_for(SET) {
+            return;
+        }
+        let now = figcraft_engine::cmd::comment::now_secs() as f64;
+        if let Some(params) = self.session.thumbnail_due(now) {
+            self.run_background_quiet(ctx, SET, params, Box::new(|_, _, _| {}));
+        }
+    }
+
     /// Stop waiting for command `id` (Cancel, or its window closed): its answer is dropped.
     pub fn cancel_background(&mut self, id: &str) {
         self.session.cancel_background(id);

@@ -17,3 +17,4 @@ pub mod skill_folder;
 #[cfg(test)]
 mod skill_folder_tests;
 pub mod team;
+pub mod thumbnails;

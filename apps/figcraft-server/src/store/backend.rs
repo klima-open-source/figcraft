@@ -325,6 +325,8 @@ impl Backend for Store {
             | Admin::ShareWith { .. }
             | Admin::SetGeneralAccess { .. }
             | Admin::OpenFile { .. }
+            | Admin::SetThumbnail { .. }
+            | Admin::Thumbnails { .. }
             | Admin::SharedWithMe
             | Admin::TransferFile { .. }
             | Admin::Audit { .. }

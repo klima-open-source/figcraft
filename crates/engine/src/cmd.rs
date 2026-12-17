@@ -137,6 +137,7 @@ fn registry() -> &'static Registry {
         list.extend(crate::org_design::specs());
         list.extend(crate::org_skills::specs());
         list.extend(crate::org_projects::specs());
+        list.extend(crate::sharing::thumbnails::specs());
         list.extend(crate::people::specs());
         list.extend(crate::invite_links::specs());
         list.extend(crate::templates::specs());

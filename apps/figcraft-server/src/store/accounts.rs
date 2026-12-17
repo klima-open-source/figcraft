@@ -277,6 +277,8 @@ impl Store {
             Admin::ShareWith { file, email, access } => return self.share_with(me, file, email, *access),
             Admin::SetGeneralAccess { file, access } => return self.set_general(me, file, *access),
             Admin::OpenFile { file } => return self.open_file(me, file),
+            Admin::SetThumbnail { file, png } => return self.set_thumbnail(me, file, png),
+            Admin::Thumbnails { files } => return self.thumbnails(me, files),
             Admin::SharedWithMe => return self.shared_with(me, open),
             Admin::TransferFile { file, email } => return self.transfer(me, file, email),
             Admin::Audit { org } => return self.audit(me, org),

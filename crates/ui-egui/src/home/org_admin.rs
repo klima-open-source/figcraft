@@ -152,6 +152,29 @@ impl OrgTab {
     ];
 }
 
+/// The files' pictures on their cards, by file id: the picture's hash and its texture.
+#[derive(Default)]
+pub(crate) struct Thumbs(std::collections::HashMap<String, (String, egui::TextureHandle)>);
+
+impl std::fmt::Debug for Thumbs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Thumbs").field("files", &self.0.len()).finish()
+    }
+}
+
+impl std::ops::Deref for Thumbs {
+    type Target = std::collections::HashMap<String, (String, egui::TextureHandle)>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Thumbs {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// What the page keeps between frames (the organization's data is in [`orgs_ui::OrgsUi`]).
 #[derive(Debug, Default)]
 pub struct OrgPage {
@@ -182,6 +205,9 @@ pub struct OrgPage {
     pub(crate) previews: std::collections::BTreeMap<String, Vec<Value>>,
     /// Each folder's file count when its files were asked for: a new count asks again.
     pub(crate) previewed: std::collections::BTreeMap<String, u64>,
+    /// The files' pictures shown on their cards (`project.thumbnails`), by file id: the picture's
+    /// hash and its texture.
+    pub(crate) thumbs: Thumbs,
     /// A folder's files are on their way (one request at a time: a second would replace it).
     loading: bool,
     previews_org: String,
@@ -798,14 +824,51 @@ fn apply(app: &mut FigApp, ctx: &egui::Context, server: &str, acts: Vec<Act>) {
                     ctx,
                     "project.files",
                     json!({"server": server, "org": org, "project": project}),
-                    Box::new(move |app, _, v| {
+                    Box::new(move |app, ctx, v| {
                         let files = v["files"].as_array().cloned().unwrap_or_default();
                         app.ui.home_view.org_page.previews.insert(pid, files);
+                        ask_thumbnails(app, ctx);
                     }),
                 );
             }
         }
     }
+}
+
+/// Ask for the pictures of the files the folders list (`project.thumbnails`: only the changed
+/// ones come back), quietly (a server older than files' pictures has none), and make the cards'
+/// textures of those that arrived.
+fn ask_thumbnails(app: &mut FigApp, ctx: &egui::Context) {
+    let Some(server) = app.ui.orgs.as_ref().map(|o| o.server.clone()) else { return };
+    let files: Vec<String> =
+        app.ui.home_view.org_page.previews.values().flatten().filter_map(|f| f["file"].as_str().map(str::to_string)).take(500).collect();
+    if files.is_empty() {
+        return;
+    }
+    app.run_background_quiet(
+        ctx,
+        "project.thumbnails",
+        json!({"server": server, "files": files}),
+        Box::new(move |app, ctx, v| {
+            let server = v["server"].as_str().unwrap_or_default().to_string();
+            for f in v["files"].as_array().into_iter().flatten() {
+                let (Some(file), Some(hash)) = (f["file"].as_str(), f["hash"].as_str()) else { continue };
+                let thumbs = &mut app.ui.home_view.org_page.thumbs;
+                if hash.is_empty() {
+                    thumbs.remove(file);
+                    continue;
+                }
+                if thumbs.get(file).is_some_and(|(h, _)| h == hash) {
+                    continue;
+                }
+                let Some((_, png)) = app.session.org_thumbnail(&server, file) else { continue };
+                let Some(pic) = figcraft_format::thumbnail::decode_thumbnail(&png, 512) else { continue };
+                let image = egui::ColorImage::from_rgba_unmultiplied([pic.width as usize, pic.height as usize], &pic.rgba);
+                let texture = ctx.load_texture(format!("org-file:{file}"), image, egui::TextureOptions::LINEAR);
+                app.ui.home_view.org_page.thumbs.insert(file.to_string(), (hash.to_string(), texture));
+            }
+        }),
+    );
 }
 
 /// The organizations a page lists: those where `keep` holds for your role, else every one; and
@@ -1930,7 +1993,16 @@ fn folder_view(
                 focus_ring(ui, t, r, &resp, 10);
                 let preview = Rect::from_min_max(r.min + vec2(12.0, 12.0), pos2(r.max.x - 12.0, r.max.y - 52.0));
                 ui.painter().rect_filled(preview, CornerRadius::same(6), t.field);
-                icons::paint(ui.painter(), Rect::from_center_size(preview.center(), vec2(22.0, 22.0)), Icon::Page, t.icon_secondary);
+                match page.thumbs.get(&file) {
+                    // The file's picture (its cover, or its first page), whole and centred.
+                    Some((_, texture)) => {
+                        let size = texture.size_vec2();
+                        let fit = (preview.width() / size.x).min(preview.height() / size.y).min(2.0);
+                        let shown = Rect::from_center_size(preview.center(), size * fit);
+                        ui.painter().image(texture.id(), shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+                    }
+                    None => icons::paint(ui.painter(), Rect::from_center_size(preview.center(), vec2(22.0, 22.0)), Icon::Page, t.icon_secondary),
+                }
                 let shown = widgets::elide_font(ui, &fname, r.width() - 24.0, semibold(12.0));
                 ui.painter().text(pos2(r.min.x + 12.0, r.max.y - 42.0), egui::Align2::LEFT_TOP, shown, semibold(12.0), t.text);
                 let at = f["updated"].as_u64().or_else(|| f["created"].as_u64()).unwrap_or_default();
