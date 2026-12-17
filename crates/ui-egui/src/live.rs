@@ -839,11 +839,8 @@ pub fn share_popover(app: &mut FigApp, anchor: &egui::Response) {
                 _ => guest_ui(app, ui, &t),
             }
         });
-        ui.separator();
-        if menu_item(ui, tr("Export…"), "") {
-            app.ui.export_preview = true;
-            ui.close();
-        }
+        // Exporting stays in the Design panel's Export section and File ▸ Export, not among the
+        // ways to share.
     });
 }
 
