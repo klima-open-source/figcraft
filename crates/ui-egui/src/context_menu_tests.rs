@@ -33,6 +33,8 @@ fn the_context_menu_groups_the_copy_commands_under_copy_as() {
     u.frame(vec![]);
     u.app.ui.context_menu = Some((Pos2::new(700.0, 300.0), vec![f]));
     u.frame(vec![]);
+    // A menu taller than the room under the pointer moves up once laid out: read it after that.
+    u.frame(vec![]);
     let shapes = flat(&u.frame_output(vec![]).shapes);
     // A row under Paste to replace; the items are in its submenu, not in the menu itself.
     let y = |s: &str| text_center(&shapes, s).y;
@@ -62,6 +64,7 @@ fn copy_as_item(u: &mut Ui, f: figcraft_doc::NodeId, item: &str) -> (Pos2, bool)
     u.app.ui.context_menu = None;
     u.frame(vec![]);
     u.app.ui.context_menu = Some((Pos2::new(700.0, 300.0), vec![f]));
+    u.frame(vec![]);
     u.frame(vec![]);
     let at = text_center(&flat(&u.frame_output(vec![]).shapes), "Copy as");
     u.button(at, true);

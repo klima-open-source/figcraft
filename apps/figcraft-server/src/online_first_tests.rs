@@ -302,3 +302,53 @@ fn a_kept_copy_opens_at_once_and_catches_up() {
     assert_eq!((x_of(&mut d, &mine), x_of(&mut d, &theirs)), (10.0, 300.0));
     assert!(!d.docs.iter().any(|t| t.doc.name.ends_with("(offline copy)")), "nothing opened beside it");
 }
+
+/// An organization file's picture: sent while it changes (at once after Set as thumbnail),
+/// kept by the server, and given to whoever lists the file, again only when it changed.
+#[test]
+fn an_organization_files_picture_is_kept_and_shown() {
+    let (issuer, idp) = provider();
+    let (data, copies) = (TempDir::new("online-first-thumbs"), TempDir::new("online-first-thumbs-copies"));
+    let server = crate::start_with(&config(data.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = app(&idp, &copies);
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let project = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Plantas"}))["projects"][0]["project"].clone();
+    let made = ex(&mut a, "project.newFile", json!({"server": url, "org": org, "project": project, "name": "Plano"}));
+    let file = made["file"].as_str().unwrap().to_string();
+    pump(&mut [&mut a], "the file", |s| live(s[0]));
+    let frame =
+        ex(&mut a, "node.create", json!({"type": "frame", "x": 0, "y": 0, "width": 200, "height": 120, "props": {"fill": "#3366FF"}}))["id"].clone();
+    ex(&mut a, "shape.rectangle", json!({"x": 400, "y": 300, "width": 50, "height": 50}));
+    pump(&mut [&mut a], "the frame on the server", |s| confirmed(s[0]));
+
+    // Nothing listed has a picture yet.
+    let listed = ex(&mut a, "project.thumbnails", json!({"server": url, "files": [file]}));
+    assert_eq!(listed["files"][0]["hash"], "", "{listed}");
+    // The app sends one: the file changed.
+    let send = a.thumbnail_due(1_000.0).expect("a picture to send");
+    assert_eq!(send["file"], file.as_str());
+    ex(&mut a, "project.setThumbnail", send);
+    assert!(a.thumbnail_due(1_001.0).is_none(), "nothing changed since");
+    let listed = ex(&mut a, "project.thumbnails", json!({"server": url, "files": [file]}));
+    let hash = listed["files"][0]["hash"].as_str().unwrap().to_string();
+    assert!(!hash.is_empty());
+    let (_, png) = a.org_thumbnail(&url, &file).expect("its picture");
+    assert!(png.starts_with(b"\x89PNG"), "a PNG");
+    // Asked again: the same picture, not sent again.
+    let again = ex(&mut a, "project.thumbnails", json!({"server": url, "files": [file]}));
+    assert_eq!(again["files"][0]["hash"], hash.as_str());
+
+    // A cover (the frame alone, not the whole page): its picture goes at once, without waiting the minute.
+    ex(&mut a, "object.setThumbnail", json!({"id": frame}));
+    pump(&mut [&mut a], "the cover on the server", |s| confirmed(s[0]));
+    let send = a.thumbnail_due(1_002.0).expect("the cover's picture at once");
+    ex(&mut a, "project.setThumbnail", send);
+    let listed = ex(&mut a, "project.thumbnails", json!({"server": url, "files": [file]}));
+    assert_ne!(listed["files"][0]["hash"], hash.as_str(), "a new picture");
+
+    // Not a PNG: refused.
+    let bad = a.execute("project.setThumbnail", &json!({"server": url, "file": file, "png": "aGVsbG8="}));
+    assert!(bad.is_err_and(|e| e.to_string().contains("PNG")));
+}

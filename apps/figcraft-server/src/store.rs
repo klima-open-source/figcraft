@@ -69,6 +69,7 @@ mod projects;
 mod sharing;
 mod skills;
 pub(crate) mod team;
+mod thumbnails;
 
 pub use library::library_name;
 
@@ -228,6 +229,9 @@ struct Meta {
     /// Published without the key for the team list (`team_publish`): on the list while it is kept.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     team: bool,
+    /// The hash of its picture (`thumbnail.png` beside it), if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thumbnail: Option<String>,
 }
 
 impl Meta {

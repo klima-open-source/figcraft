@@ -198,6 +198,9 @@ pub struct Session {
     /// Organizations' design systems as last asked for, by server and organization, and when:
     /// agents read them on every call ([`crate::org_design`]).
     pub(crate) org_designs: std::collections::HashMap<(String, String), (web_time::Instant, figcraft_collab::message::OrgDesign)>,
+    /// Pictures of organization files: the server's, and when this app last sent one
+    /// ([`crate::sharing::thumbnails`]).
+    pub(crate) thumbnails: sharing::thumbnails::Thumbnails,
     /// Library files read for the open documents.
     pub libraries: library::Cache,
     /// Plugin modules loaded in this session and the last plugin run.

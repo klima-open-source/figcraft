@@ -378,6 +378,13 @@ comment, view or nothing. The organization's owners and admins always edit; gues
   `meta.json`. Logs: `event=project_created|project_deleted|file_moved|project_link`.
 - People open a project's file with their personal link (below), so leaving the organization, being
   made a guest or the project's access changing takes it away from them at once.
+- A project's file cards show its **picture**: its cover (**Object ▸ Set as thumbnail**, also in a
+  frame's right-click menu), else its first page, as a saved file's thumbnail is drawn. The app of
+  someone who may edit the file sends it while the file changes, at most every minute and at once
+  after a new cover (`project.setThumbnail`); the server keeps it beside the file as
+  `thumbnail.png` (a PNG of at most 512 KiB and 2048 px a side), its hash in `meta.json`, and gives
+  it to whoever may open the file (`project.thumbnails`), again only when it changed. Servers
+  older than files' pictures don't answer: the cards keep their icon.
 
 ### Sharing a file with people
 

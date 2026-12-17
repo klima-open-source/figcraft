@@ -208,6 +208,8 @@ impl eframe::App for App {
             if now >= *offline_next {
                 *offline_next = now + recovery::INTERVAL;
                 fig.session.keep_offline_copies();
+                // The pictures of open organization files' cards, when they changed.
+                fig.keep_org_thumbnails(ctx);
             }
         });
         // Last: closing the main window asks about unsaved changes (and keeps the app running

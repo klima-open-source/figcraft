@@ -147,6 +147,7 @@ impl Store {
             general: None,
             opened: 0,
             team,
+            thumbnail: None,
         };
         let dir = self.dir(&id);
         let written = fs::create_dir_all(&dir)
