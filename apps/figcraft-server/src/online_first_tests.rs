@@ -303,6 +303,33 @@ fn a_kept_copy_opens_at_once_and_catches_up() {
     assert!(!d.docs.iter().any(|t| t.doc.name.ends_with("(offline copy)")), "nothing opened beside it");
 }
 
+/// Opening a project's file that is open already brings its tab to the front: no second tab, from
+/// the foreground or in the background as Home opens it.
+#[test]
+fn opening_a_file_open_already_goes_to_its_tab() {
+    let (issuer, idp) = provider();
+    let (data, copies) = (TempDir::new("online-first-twice"), TempDir::new("online-first-twice-copies"));
+    let server = crate::start_with(&config(data.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = app(&idp, &copies);
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let project = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Sun Talk"}))["projects"][0]["project"].clone();
+    let made = ex(&mut a, "project.newFile", json!({"server": url, "org": org, "project": project, "name": "Sun Talk"}));
+    pump(&mut [&mut a], "the file", |s| live(s[0]));
+    let (tabs, at) = (a.docs.len(), a.active);
+    // Another tab in front, then the file opened again.
+    ex(&mut a, "file.new", json!({}));
+    let again = ex(&mut a, "project.open", json!({"server": url, "file": made["file"], "org": org, "project": project}));
+    assert_eq!(again["alreadyOpen"], true, "{again}");
+    assert_eq!((a.docs.len(), a.active), (tabs + 1, at), "no second tab: its tab is in front");
+    assert!(live(&a), "still live");
+    // From Home, in the background: the same.
+    ex(&mut a, "doc.switch", json!({"index": tabs}));
+    assert!(a.start_background("project.open", json!({"server": url, "file": made["file"], "org": org})).unwrap().is_some());
+    assert_eq!((a.docs.len(), a.active), (tabs + 1, at));
+}
+
 /// An organization file's picture: sent while it changes (at once after Set as thumbnail),
 /// kept by the server, and given to whoever lists the file, again only when it changed.
 #[test]
