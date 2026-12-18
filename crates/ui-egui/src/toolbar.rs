@@ -595,6 +595,7 @@ fn view_only_parts(why: &str) -> (&'static [(ToolId, Icon)], &'static str, Icon)
     const MOVING: [(ToolId, Icon); 3] = [(ToolId::Move, Icon::Move), (ToolId::Hand, Icon::Hand), (ToolId::Comment, Icon::Comment)];
     match why {
         figcraft_engine::live::PUBLISHING => (&MOVING[..2], tr("Publishing…"), Icon::Eye),
+        figcraft_engine::live::OPENING => (&MOVING[..2], tr("Opening…"), Icon::Eye),
         figcraft_engine::live::COMMENT_ONLY => (&MOVING[..], tr("Can comment"), Icon::Comment),
         _ => (&MOVING[..2], tr("View only"), Icon::Eye),
     }

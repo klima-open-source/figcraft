@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use crate::cmd::CommandSpec;
 use crate::offline::OrgFile;
 use crate::params::{get, req_string, string};
-use crate::{EngineError, Result, Session, bad, spec};
+use crate::{DocState, EngineError, Result, Session, bad, spec};
 
 /// Most organization files remembered as recent: opening another drops the oldest.
 pub const MAX_RECENT_ORG_FILES: usize = 30;
@@ -203,7 +203,7 @@ fn move_file(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Join file `file` on `server` with the link the server gave for it, marked as an organization
 /// file so its offline copy is kept ([`crate::offline`]).
-fn join_org_file(s: &mut Session, cmd: &str, server: &str, file: &str, org: Option<&str>, link: &NewLink) -> Result<Value> {
+fn join_org_file(s: &mut Session, cmd: &str, server: &str, file: &str, org: Option<&str>, name: Option<&str>, link: &NewLink) -> Result<Value> {
     let invite = format!("figcraft://join?server={server}&file={file}&token={}", link.token);
     let org_file = OrgFile { server: server.to_string(), file: file.to_string() };
     // Opened here before: its copy shows at once, and only what changed since comes over.
@@ -217,6 +217,12 @@ fn join_org_file(s: &mut Session, cmd: &str, server: &str, file: &str, org: Opti
     }
     let id = crate::live::start_join(s, cmd, &invite, None, None, None)?;
     s.live.mark_org_file(id, org_file);
+    // Its tab shows at once, standing in for the file until it arrives (read-only meanwhile).
+    let stand_in = DocState::new(figcraft_doc::Document::new(name.unwrap_or("…")), None);
+    let uid = stand_in.uid;
+    s.active = s.docs.len();
+    s.docs.push(stand_in);
+    s.live.stand_in(id, uid);
     // Once it arrives, it follows its organization's design system.
     if let Some(org) = org {
         s.org_design_pending.push((id, server.to_string(), org.to_string()));
@@ -252,7 +258,11 @@ fn open_file(s: &mut Session, cmd: &str, server: &str, file: &str, org: Option<&
     let token = s.account_access(cmd, &server)?;
     match crate::account::ask(s, &server, &token, Some(Admin::OpenProjectFile { file: file.clone() })) {
         Ok((_, Some(AdminReply::Link(link)))) => {
-            let out = join_org_file(s, cmd, &server, &file, org, &link)?;
+            // Its name for the tab standing in for it: as given, else as the recent files know it.
+            let shown = name.filter(|n| !n.trim().is_empty()).map(str::to_string).or_else(|| {
+                s.prefs.recent_org_files.iter().find(|r| r.server == server && r.file == file).map(|r| r.name.clone()).filter(|n| !n.is_empty())
+            });
+            let out = join_org_file(s, cmd, &server, &file, org, shown.as_deref(), &link)?;
             s.opened_org_file(&server, &file, org, project, name);
             Ok(out)
         }

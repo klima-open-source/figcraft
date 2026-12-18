@@ -379,3 +379,40 @@ fn an_organization_files_picture_is_kept_and_shown() {
     let bad = a.execute("project.setThumbnail", &json!({"server": url, "file": file, "png": "aGVsbG8="}));
     assert!(bad.is_err_and(|e| e.to_string().contains("PNG")));
 }
+
+/// A project's file opened for the first time has its tab at once, standing in for it (read-only,
+/// saying it is on its way), and arrives in that tab.
+#[test]
+fn a_file_opened_has_its_tab_at_once_and_arrives_in_it() {
+    let (issuer, idp) = provider();
+    let (data, copies) = (TempDir::new("online-first-standin"), TempDir::new("online-first-standin-copies"));
+    let server = crate::start_with(&config(data.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = app(&idp, &copies);
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    let project = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Plantas"}))["projects"][0]["project"].clone();
+    let made = ex(&mut a, "project.newFile", json!({"server": url, "org": org, "project": project, "name": "Plano"}));
+    pump(&mut [&mut a], "the file", |s| live(s[0]));
+    ex(&mut a, "shape.rectangle", json!({"x": 10, "y": 10, "width": 40, "height": 30}));
+    pump(&mut [&mut a], "on the server", |s| confirmed(s[0]));
+    let prefs = a.prefs.clone();
+    ex(&mut a, "collab.leave", json!({}));
+
+    // Another computer (no copy kept) opens it.
+    let mut b = app(&idp, &TempDir::new("online-first-standin-other"));
+    b.prefs = prefs;
+    let tabs = b.docs.len();
+    ex(&mut b, "project.open", json!({"server": url, "file": made["file"], "name": "Plano"}));
+    assert_eq!((b.docs.len(), b.active), (tabs + 1, tabs), "its tab, in front, at once");
+    let uid = b.ds().unwrap().uid;
+    assert_eq!(b.ds().unwrap().doc.name, "Plano");
+    assert_eq!(b.live_read_only(uid), Some(figcraft_engine::live::OPENING), "read-only, on its way");
+    assert!(b.live().is_opening(), "its canvas says it is opening");
+    pump(&mut [&mut b], "the file", |s| live(s[0]));
+    assert!(!b.live().is_opening(), "and stops once it is here");
+    assert_eq!(b.docs.len(), tabs + 1, "in that tab");
+    assert_eq!(b.ds().unwrap().uid, uid);
+    assert_eq!(b.live_read_only(uid), None, "editable now");
+    assert!(b.ds().unwrap().doc.nodes().any(|n| matches!(n.kind, figcraft_doc::NodeKind::Rectangle)), "with what the file has");
+}

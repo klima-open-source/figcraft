@@ -199,6 +199,9 @@ pub struct Live {
     /// The organization file this session is (`project.open`, `project.newFile`): a copy of it is
     /// kept on this computer for working offline ([`crate::offline`]).
     pub org_file: Option<crate::offline::OrgFile>,
+    /// Its tab stands in for the file until it arrives (`project.open`): shown at once, empty and
+    /// read-only, the file comes into it.
+    pub(crate) opening: bool,
 }
 
 /// What's kept of a session you joined once it can't go on by itself. The tab stays yours to work
@@ -214,6 +217,12 @@ struct Stranded {
 }
 
 impl Live {
+    /// Its tab stands in for a file still on its way from the server (`project.open`): nothing to
+    /// show or edit until it arrives.
+    pub fn is_opening(&self) -> bool {
+        self.opening && self.status.active()
+    }
+
     pub fn role(&self) -> Option<Role> {
         self.info.as_ref().map(|i| i.role)
     }
@@ -540,6 +549,15 @@ impl Lives {
     }
 
     /// Mark session `id` as organization file `file` (its offline copy is kept from now on).
+    /// Session `id`'s file comes into tab `uid`, which stands in for it until it arrives.
+    pub(crate) fn stand_in(&mut self, id: SessionId, uid: u64) {
+        if let Some(l) = self.sessions.get_mut(&id) {
+            l.doc_uid = Some(uid);
+            l.tab = Some(uid);
+            l.opening = true;
+        }
+    }
+
     pub(crate) fn mark_org_file(&mut self, id: SessionId, file: crate::offline::OrgFile) {
         if let Some(l) = self.sessions.get_mut(&id) {
             l.org_file = Some(file);
@@ -678,6 +696,9 @@ pub fn tool_left(why: &str, tool: ToolId) -> bool {
 }
 /// Why an edit of a file on its way to a server is refused.
 pub const PUBLISHING: &str = "The file is being published: you can edit it again once it is on the server";
+
+/// Why a tab that stands in for a file on its way from the server can't be edited yet.
+pub const OPENING: &str = "The file is on its way from the server: it shows here once it arrives";
 
 /// A gesture, version preview or live text preview shows a document that isn't the edit to
 /// sync yet.

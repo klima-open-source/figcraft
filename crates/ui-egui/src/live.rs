@@ -642,6 +642,31 @@ pub fn spotlight_banner(app: &mut FigApp, ctx: &egui::Context, canvas: Rect) {
     }
 }
 
+/// Over the canvas of a tab that stands in for a file on its way from the server: a spinner and
+/// what is happening, until the file arrives (a large one takes a while).
+pub fn opening_overlay(app: &FigApp, ctx: &egui::Context, canvas: Rect) {
+    if !app.session.live().is_opening() {
+        return;
+    }
+    let t = Tokens::get(ctx);
+    let name = app.session.doc().map(|d| d.name.clone()).unwrap_or_default();
+    let title = trf("Opening {name}…", &[("name", &name)]);
+    egui::Area::new(egui::Id::unique("live_opening"))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_CENTER)
+        .fixed_pos(canvas.center())
+        .interactable(false)
+        .show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add(egui::Spinner::new().size(28.0).color(t.accent));
+                ui.add_space(12.0);
+                let resp = ui.label(egui::RichText::new(&title).font(semibold(13.0)).color(t.text));
+                a11y::announce(&resp, &title);
+                ui.label(egui::RichText::new(tr("The file is coming from the server.")).font(regular(11.0)).color(t.text_secondary));
+            });
+        });
+}
+
 /// A frame around the canvas in the followed person's colour, with their name at the top.
 fn follow_frame(painter: &egui::Painter, canvas: Rect, name: &str, fill: Color32) {
     painter.rect_stroke(canvas.shrink(1.0), CornerRadius::ZERO, Stroke::new(2.0, fill), egui::StrokeKind::Inside);

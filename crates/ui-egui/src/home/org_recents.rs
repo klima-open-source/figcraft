@@ -103,7 +103,14 @@ pub(crate) fn row(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     });
     if let Some(f) = open {
         let params = json!({"server": server, "file": f.file, "org": f.org, "project": f.project, "name": f.name});
-        app.run_background(ui.ctx(), "project.open", params, Box::new(|app, _, _| app.ui.home = false));
+        app.run_background(
+            ui.ctx(),
+            "project.open",
+            params,
+            // Its tab is there now (open already, from its kept copy, or standing in for it until
+            // it arrives): it shows at once.
+            Box::new(|app, _, _| app.ui.home = false),
+        );
     }
     if let Some(file) = forget {
         app.run("project.forgetRecent", json!({"server": server, "file": file}));

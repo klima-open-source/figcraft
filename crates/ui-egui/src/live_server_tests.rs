@@ -232,3 +232,51 @@ fn a_comment_link_shows_its_badge_and_leaves_the_comment_tool() {
     assert!(has_text(&shapes, "127.0.0.1:47900 · Can comment"));
     assert!(has_text(&shapes, "Can comment: you see every change as it happens and can comment, but can't edit. Leave to keep a copy you can edit."));
 }
+
+/// A file opened from Home's projects leaves Home once it is live, also when no other file was
+/// open (Home then shows by itself, whatever `home` says).
+#[test]
+fn a_file_opened_from_home_shows_once_it_is_live() {
+    let (mut h, _) = Harness::new();
+    h.app.ui.home = true;
+    h.app.ui.home_view.section = crate::home::Section::OrgProjects;
+    h.frames(2);
+    // What Home keeps from `project.open`: the session on its way.
+    joined_waiting(&mut h);
+    h.frames(2);
+    assert!(h.app.ui.home, "still on its way: Home stays");
+    finish_join(&mut h, Access::Edit);
+    h.frames(2);
+    assert!(!h.app.ui.home, "live: the file shows");
+}
+
+/// A join on its way, as `project.open` leaves Home with it.
+fn joined_waiting(h: &mut Harness) {
+    let r =
+        h.app.session.execute("collab.join", &json!({"link": "figcraft://join?host=127.0.0.1:47900&file=f&token=AbCdEfGhIjKlMnOpQrStUv"})).unwrap();
+    h.app.ui.live.home_join = r["session"].as_u64();
+}
+
+/// The server's welcome for the join on its way: the file arrives in a tab of its own.
+fn finish_join(h: &mut Harness, access: Access) {
+    let mut server = Server::new(figcraft_doc::Document::new("Plano"), "", Limits::default());
+    let ClientMsg::Hello(me) = Client::hello("f", "", "Ada", "") else { panic!("no hello") };
+    let (id, outs) = server.join_as(me, access).unwrap();
+    let w = outs.into_iter().find_map(|o| if let Outgoing::To(_, w @ ServerMsg::Welcome { .. }) = o { Some(w) } else { None }).unwrap();
+    let info = SessionInfo {
+        role: Role::Guest,
+        me: id,
+        name: "Ada".into(),
+        color: "#14AE5C".into(),
+        file_name: String::new(),
+        pages: vec![],
+        link: String::new(),
+        url: String::new(),
+        address: "127.0.0.1:47900".into(),
+        network: false,
+        access,
+        view: None,
+        comment: None,
+    };
+    h.send(vec![LiveEvent::Welcome { info, peers: vec![] }, LiveEvent::Sync(w)]);
+}
