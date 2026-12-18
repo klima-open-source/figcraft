@@ -152,6 +152,13 @@ pub fn specs() -> Vec<CommandSpec> {
             info
         ),
         spec!(
+            "sharing.link",
+            "Copy link",
+            "{file, server?} → {link (figcraft://join?server=…&file=…&account=1: opens the file as the account of whoever follows it, for what they may do with it; no secret in it), url (the server's browser build with the link in the address's fragment, where the page offers the app; null when the server names none), why (when url is null)}",
+            false,
+            crate::team::file_link
+        ),
+        spec!(
             "sharing.add",
             "Share with someone",
             "{file, email, access? (edit|comment|view; default edit), server?} → as sharing.info: the file's owner and editors; lowering someone's access disconnects them",

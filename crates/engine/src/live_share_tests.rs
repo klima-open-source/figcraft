@@ -525,6 +525,24 @@ fn only_a_browser_link_to_a_shared_file_gives_a_link() {
 }
 
 #[test]
+fn a_file_link_opens_as_your_account_and_names_only_its_file() {
+    use crate::team::{account_link, account_link_target, escaped};
+    let link = account_link("wss://share.example/?key=k", "abc");
+    assert!(!link.contains("key="), "{link}");
+    assert_eq!(account_link_target(&link), Some(("wss://share.example/".to_string(), "abc".to_string())));
+    // A link with a secret, or another kind, isn't one.
+    assert_eq!(account_link_target(&format!("{link}&token=t")), None);
+    assert_eq!(account_link_target("figcraft://join?server=wss://share.example/&file=abc&team=1"), None);
+    assert_eq!(account_link_target("figcraft://join?server=wss://share.example/&file=a/b&account=1"), None);
+    // Joining with it (or its browser link) needs an account there: nothing joins without one.
+    let (mut s, script) = session();
+    for typed in [link.clone(), format!("https://share.example/app/#join={}", escaped(&link))] {
+        assert!(s.execute("collab.join", &json!({"code": typed})).is_err(), "{typed}");
+    }
+    assert!(script.lock().unwrap().joined.is_empty());
+}
+
+#[test]
 fn a_local_network_link_has_no_browser_link() {
     let (mut s, _) = session();
     let r = ex(&mut s, "collab.browserLink", json!({"link": HOST.link()}));

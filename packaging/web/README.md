@@ -141,6 +141,10 @@ The page with `#join=<invite link, escaped>` (what Share ▸ Copy link copies wh
 the Kligma app**, which hands the link itself (`figcraft://join?…`) to the system: with the app
 installed, it opens there; without it nothing happens, and the dialog says to join in the browser.
 A browser can't tell whether the app is installed, so the page asks instead of trying on its own.
+After that, while the file is open in the browser, a banner over the canvas keeps offering **Open
+in the Kligma app** until **Not now**. A file's link (`figcraft://join?server=…&file=…&account=1`,
+Share ▸ Copy link on a file of an organization or shared with people) opens as the account of
+whoever follows it: the page asks them to sign in first.
 **Always open links in the app** makes the page open such links in the app at once from then on
 (kept in the site's local storage as `figcraft.linksInApp`; unticking it in the dialog undoes it).
 

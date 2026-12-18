@@ -231,21 +231,34 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "project.open";
     let file = req_string(CMD, p, "file")?;
     let server = crate::account::server_param(CMD, s, p)?;
+    let org = string(p, "org").map(|o| o.trim().to_string()).filter(|o| !o.is_empty());
+    open_file(s, CMD, &server, &file, org.as_deref(), string(p, "project").as_deref(), string(p, "name").as_deref())
+}
+
+/// Open `file` on `server` as your account there (a file link, [`crate::team::account_link`]):
+/// as `project.open` does.
+pub(crate) fn open_with_account(s: &mut Session, cmd: &str, server: &str, file: &str) -> Result<Value> {
+    open_file(s, cmd, server, file, None, None, None)
+}
+
+/// Open organization or shared `file` on `server` for command `cmd`: the tab it is in already, else
+/// your personal link to it, else the copy kept on this computer when the server can't be reached.
+fn open_file(s: &mut Session, cmd: &str, server: &str, file: &str, org: Option<&str>, project: Option<&str>, name: Option<&str>) -> Result<Value> {
+    let (server, file) = (server.to_string(), file.to_string());
     // Open already in a tab: that tab comes to the front, and nothing opens twice.
     if let Some(out) = bring_open_tab(s, &OrgFile { server: server.clone(), file: file.trim().to_string() }) {
         return Ok(out);
     }
-    let token = s.account_access(CMD, &server)?;
+    let token = s.account_access(cmd, &server)?;
     match crate::account::ask(s, &server, &token, Some(Admin::OpenProjectFile { file: file.clone() })) {
         Ok((_, Some(AdminReply::Link(link)))) => {
-            let org = string(p, "org").map(|o| o.trim().to_string()).filter(|o| !o.is_empty());
-            let out = join_org_file(s, CMD, &server, &file, org.as_deref(), &link)?;
-            s.opened_org_file(&server, &file, org.as_deref(), string(p, "project").as_deref(), string(p, "name").as_deref());
+            let out = join_org_file(s, cmd, &server, &file, org, &link)?;
+            s.opened_org_file(&server, &file, org, project, name);
             Ok(out)
         }
         Ok((_, Some(AdminReply::Failed { reason }))) => Err(EngineError::Other(reason)),
         Ok((_, None)) => Err(EngineError::Other(format!("{server} didn't answer"))),
-        Ok(_) => Err(bad(CMD, format!("{server} doesn't keep projects (update the server)"))),
+        Ok(_) => Err(bad(cmd, format!("{server} doesn't keep projects (update the server)"))),
         // Asked in the background: the answer is on its way, so the copy must not open meanwhile
         // (the live file opens when it arrives, in a tab of its own).
         Err(EngineError::Waiting) => Err(EngineError::Waiting),

@@ -57,6 +57,37 @@ pub fn web_link(web: &str, server: &str, file: &str) -> String {
     format!("{web}#join={}", escaped(&team_link(server, file)))
 }
 
+/// The link that opens file `file` on `server` for whoever follows it, as their account there (an
+/// organization's file, or one shared with people): it carries no secret, and the server lets in
+/// only people with access, each for what they may do with it.
+pub fn account_link(server: &str, file: &str) -> String {
+    format!("figcraft://join?server={}&file={file}&account=1", plain_server(server))
+}
+
+/// The server and file an [`account_link`] opens; `None` for any other link.
+pub fn account_link_target(link: &str) -> Option<(String, String)> {
+    use crate::org_design::link_query;
+    let link = link.trim();
+    if !link.to_ascii_lowercase().starts_with("figcraft://join?") || link_query(link, "account") != Some("1") || link_query(link, "token").is_some() {
+        return None;
+    }
+    let server = plain_server(link_query(link, "server")?);
+    let file = link_query(link, "file").filter(|f| valid_id(f))?;
+    (!server.is_empty()).then(|| (server, file.to_string()))
+}
+
+/// `sharing.link`: the link to give for a file on a server (its [`account_link`]) and, when the
+/// server names its browser build, the address that opens it in the browser.
+pub(crate) fn file_link(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "sharing.link";
+    let file = crate::params::req_string(CMD, p, "file")?.trim().to_string();
+    if !valid_id(&file) {
+        return Err(crate::bad(CMD, "`file` must be a file id"));
+    }
+    let server = crate::account::server_param(CMD, s, p)?;
+    browser_link(s, &json!({"link": account_link(&server, &file)}))
+}
+
 /// The link inside `typed` when it is a browser link to a shared file, `<web>#join=<link,
 /// escaped>` as [`web_link`] and `collab.browserLink` make them: pasted into the app, it joins as
 /// the link itself does. `None` for anything else.
