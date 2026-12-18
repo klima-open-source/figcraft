@@ -655,7 +655,7 @@ fn dropping_a_native_file_on_the_home_screen_opens_it() {
     assert_eq!(u.app.ui.pending_opens.len(), 1);
     assert!(u.app.session.docs.is_empty(), "nothing opens in the frame of the drop");
     let s = flat(&u.frame_output(vec![]).shapes);
-    assert!(has_text(&s, "Opening as a new file") && has_text(&s, "Opening the file…") && has_text(&s, "Dropped.figcraft"), "the card shows");
+    assert!(has_text(&s, "Opening Dropped.figcraft") && has_text(&s, "Opening the file…"), "the card shows, naming the file");
     assert_eq!(u.app.ui.pending_opens.len(), 1);
     assert!(u.app.session.docs.is_empty(), "the card is drawn first");
     assert_eq!(u.app.inspect()["pendingOpens"], 1);
@@ -717,7 +717,7 @@ fn dropping_a_document_on_canvas_opens_it_as_a_new_file() {
     let s = drop_file(&mut u, &path);
     assert!(has_text(&s, "Drop to open"), "dragging a document over the canvas says it opens");
     let s = flat(&u.frame_output(vec![]).shapes);
-    assert!(has_text(&s, "Opening as a new file"), "the card says so too");
+    assert!(has_text(&s, "Opening Dropped.figcraft"), "the card says so too");
     u.frame(vec![]);
     assert!(u.app.ui.pending_opens.is_empty());
     assert_eq!(u.app.session.docs.len(), 2, "a tab of its own");

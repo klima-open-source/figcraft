@@ -598,8 +598,11 @@ fn recent_menu(app: &mut FigApp, ui: &mut Ui, prefix: &str, key: &str, label: &s
         picked
     });
     let Some(params) = picked else { return false };
-    // Through the user path, so an import report shows; `file.openRecent` also drops a file that is gone.
-    if app.run_user("file.openRecent", params).is_some_and(|r| r.get("index").is_some()) {
+    // A file opens behind the card that says it is opening (a large one takes a while); through the
+    // user path either way, so an import report shows. `file.openRecent` also drops a file that is gone.
+    if params.get("path").is_some() {
+        crate::pending_open::open_file(app, "file.openRecent", params, None);
+    } else if app.run_user("file.openRecent", params).is_some_and(|r| r.get("index").is_some()) {
         app.ui.home = false;
     }
     true

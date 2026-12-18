@@ -48,6 +48,24 @@ pub(crate) fn open_dropped(app: &mut FigApp, f: &egui::DroppedFileHandle) {
     app.ui.pending_opens.push(PendingOpen { label: name, params, command: "file.open", target: None, read, opened: None });
 }
 
+/// Queues the file `params` names for `command` (`file.open` with `path`, or `name` and `data`;
+/// `file.openRecent` with `path`) to open as a document of its own behind the card, like a dropped
+/// file: File ▸ Open, Open recent, the home screen's files and the system's. `opened` is told the
+/// tab it opened as.
+pub fn open_file(app: &mut FigApp, command: &'static str, params: Value, opened: Option<Opened>) {
+    let label = params["path"]
+        .as_str()
+        .map(|p| std::path::Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned()))
+        .or_else(|| params["name"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    app.ui.pending_opens.push(PendingOpen { label, params, command, target: None, read: None, opened });
+}
+
+/// Whether `command` opens a document of its own (its tab is the file's).
+fn opens_a_tab(command: &str) -> bool {
+    matches!(command, "file.open" | "file.openRecent")
+}
+
 fn run_pending(app: &mut FigApp, pending: PendingOpen) -> Option<Value> {
     let target = match pending.target {
         Some(target) => target,
@@ -156,11 +174,11 @@ pub fn pending_opens(app: &mut FigApp, ctx: &egui::Context) {
             let page = pending.target.as_ref().map(|t| (t.uid, t.page));
             let opened = pending.opened.take();
             let result = run_pending(app, pending);
-            if result.is_some() && command == "file.open" {
+            if result.as_ref().is_some_and(|r| command == "file.open" || r.get("index").is_some()) && opens_a_tab(command) {
                 app.ui.home = false;
             }
             if let Some(opened) = opened {
-                let index = result.as_ref().filter(|_| command == "file.open").and_then(|r| r.get("index")?.as_u64());
+                let index = result.as_ref().filter(|_| opens_a_tab(command)).and_then(|r| r.get("index")?.as_u64());
                 let uid = index.and_then(|i| app.session.docs.get(usize::try_from(i).ok()?)).map(|d| d.uid);
                 opened(app, uid);
             }
@@ -195,6 +213,8 @@ pub fn pending_opens(app: &mut FigApp, ctx: &egui::Context) {
                 .unwrap_or_default();
             trf("Adding to {name}", &[("name", &name)])
         }
+        // One file (File ▸ Open, a recent file, one dropped): its name.
+        _ if app.ui.pending_opens.len() == 1 => trf("Opening {name}", &[("name", &app.ui.pending_opens[0].label)]),
         _ => trn("Opening {n} files as new files", app.ui.pending_opens.len(), &[]),
     };
     let t = Tokens::get(ctx);
