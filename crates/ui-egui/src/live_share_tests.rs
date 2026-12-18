@@ -316,8 +316,15 @@ fn sharing_online_shows_the_code_copies_it_and_stops() {
     // Copying.
     let shapes = click(&mut h, &shapes, "Copy code");
     let shapes = click(&mut h, &shapes, "Copy link");
-    // The link is one made for others, not the owner's own.
-    assert_eq!(script.lock().unwrap().copied, ["K7M-2QX-9TD", "figcraft://join?server=wss://share.example:443/&file=f1&token=ShareeditShareedit00"]);
+    // The link is one made for others, not the owner's own, in the server's browser build (which
+    // offers the app).
+    let copied = script.lock().unwrap().copied.clone();
+    assert_eq!(copied[0], "K7M-2QX-9TD");
+    assert!(copied[1].starts_with("https://share.example/app/#join="), "{}", copied[1]);
+    assert_eq!(
+        figcraft_engine::team::from_browser_link(&copied[1]).as_deref(),
+        Some("figcraft://join?server=wss://share.example:443/&file=f1&token=ShareeditShareedit00")
+    );
     // Someone joins: they are listed.
     script.lock().unwrap().events.push(LiveEvent::PeerJoined(Peer { client_id: 2, name: "Hana".into(), color: "#9747FF".into() }));
     let shapes_now = h.frames(2);
@@ -327,7 +334,7 @@ fn sharing_online_shows_the_code_copies_it_and_stops() {
     assert!(has_text(&shapes, "4FH-J8R-2WN") && !has_text(&shapes, "K7M-2QX-9TD"));
     assert!(has_text(&shapes, "Anyone with this code can look at the file, not change it."));
     let shapes = click(&mut h, &shapes, "Copy link");
-    assert!(script.lock().unwrap().copied.last().unwrap().ends_with("token=ShareviewShareview00"));
+    assert!(link_in(script.lock().unwrap().copied.last().unwrap()).ends_with("token=ShareviewShareview00"));
     let shapes = click(&mut h, &shapes, "Can edit");
     assert!(has_text(&shapes, "K7M-2QX-9TD"));
     // Stop: the others' links are revoked; the file stays on the server and you stay in it.
@@ -374,6 +381,12 @@ fn copy_embed_code_offers_the_file_a_frame_or_the_prototype_and_copies_an_iframe
     assert!(code.contains("ShareviewShareview00") && !code.contains("Shareedit"), "the view link, never the edit link: {code}");
 }
 
+/// The invite link a copied link carries: the link itself, or the one inside a browser link (the
+/// test server names its browser build).
+fn link_in(copied: &str) -> String {
+    figcraft_engine::team::from_browser_link(copied).unwrap_or_else(|| copied.to_string())
+}
+
 #[test]
 fn a_server_with_comment_links_offers_a_comment_code() {
     let (mut h, script) = harness();
@@ -397,7 +410,7 @@ fn a_server_with_comment_links_offers_a_comment_code() {
     assert!(has_text(&shapes, "Anyone with this code can look at the file and comment on it, not change it."));
     assert_eq!(crate::live::inspect(&h.app)["share"]["access"], "comment");
     let shapes = click(&mut h, &shapes, "Copy link");
-    assert!(script.lock().unwrap().copied.last().unwrap().ends_with("token=ShareCommentShareComm00"));
+    assert!(link_in(script.lock().unwrap().copied.last().unwrap()).ends_with("token=ShareCommentShareComm00"));
     let shapes = click(&mut h, &shapes, "Can view");
     assert!(has_text(&shapes, "4FH-J8R-2WN") && has_text(&shapes, "Anyone with this code can look at the file, not change it."));
     // Stopping takes the comment link away with the others.
@@ -547,7 +560,7 @@ fn without_a_code_the_link_is_shared_instead() {
     ));
     assert!(!has_text(&shapes, "Copy code"));
     let shapes = click(&mut h, &shapes, "Copy");
-    assert!(script.lock().unwrap().copied[0].ends_with("token=ShareeditShareedit00"));
+    assert!(link_in(&script.lock().unwrap().copied[0]).ends_with("token=ShareeditShareedit00"));
     // Stopping works without codes too (links are older than codes).
     click(&mut h, &shapes, "Stop sharing");
     let shapes = h.frames(3);

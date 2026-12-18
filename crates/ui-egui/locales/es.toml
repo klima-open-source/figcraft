@@ -2811,6 +2811,7 @@ status = "draft — needs native review"
 "Sign in to open this file: it opens for the people it is shared with" = "Inicia sesión para abrir este archivo: se abre para las personas con quienes está compartido"
 "Anyone with access to this file can open it with its link." = "Cualquiera con acceso a este archivo puede abrirlo con su link."
 "Share with people…" = "Compartir con personas…"
+"Opening {name}" = "Abriendo {name}"
 
 [commands]
 "account.setPhoto" = "Cambiar foto de perfil"

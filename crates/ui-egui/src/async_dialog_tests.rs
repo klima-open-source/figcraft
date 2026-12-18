@@ -27,10 +27,19 @@ fn open_dialog_finishes_after_the_async_picker_returns() {
     assert!(app.session.docs.is_empty(), "opening waits for the picker result");
 
     app.poll_dialog(&egui::Context::default());
+    open_queued(&mut app);
     assert_eq!(app.session.docs.len(), 1);
     assert_eq!(app.session.docs[0].path.as_deref(), Some(path.to_string_lossy().as_ref()));
     assert!(!app.ui.home);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The picked file waits behind the card that says it is opening (a large one takes a while):
+/// nothing opened yet. Open it as the card does once it has been on screen.
+fn open_queued(app: &mut FigApp) {
+    assert!(app.session.docs.is_empty() && app.ui.pending_opens.len() == 1, "the card shows before the file opens");
+    app.ui.pending_open_frames = 2;
+    crate::pending_open::pending_opens(app, &egui::Context::default());
 }
 
 /// Every picker answers `self.0`.
@@ -138,6 +147,7 @@ fn open_dialog_opens_picked_contents_as_a_new_unsaved_document() {
     app.open_dialog();
     assert!(app.session.docs.is_empty(), "opening waits for the picker result");
     app.poll_dialog(&egui::Context::default());
+    open_queued(&mut app);
     assert_eq!(app.session.docs.len(), 1);
     assert_eq!(app.session.docs[0].path, None, "no path to save over");
     assert_eq!(app.session.docs[0].doc.name, "Picked");
