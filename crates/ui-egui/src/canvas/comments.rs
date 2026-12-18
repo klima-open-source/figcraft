@@ -31,6 +31,9 @@ const BUBBLE: CornerRadius = CornerRadius { nw: 14, ne: 14, se: 14, sw: 0 };
 
 /// Comment UI state.
 pub struct CommentUi {
+    /// The server `org.people` was asked about (once a run each): the members of your
+    /// organizations there, whom @mentions in its organization files offer.
+    pub org_people_asked: Option<String>,
     /// The open thread.
     pub open: Option<u64>,
     /// A new comment being written at a page point.
@@ -55,6 +58,7 @@ pub struct CommentUi {
 impl Default for CommentUi {
     fn default() -> Self {
         Self {
+            org_people_asked: None,
             open: None,
             draft: None,
             draft_area: None,
@@ -199,6 +203,17 @@ pub fn rich_text(text: &str, people: &[&str], color: Color32, mention_color: Col
 
 // ---------------------------------------------------------------------------------------------
 // Pins.
+
+/// In an organization's file, ask once (quietly, in the background) for the members of your
+/// organizations on its server, so @mentions offer them (`org.people`).
+pub(crate) fn ask_org_people(app: &mut FigApp, ctx: &egui::Context) {
+    let Some(server) = app.session.org_people_missing() else { return };
+    if app.session.waiting_for("org.people") || app.ui.comments.org_people_asked.as_deref() == Some(server.as_str()) {
+        return;
+    }
+    app.ui.comments.org_people_asked = Some(server.clone());
+    app.run_background_quiet(ctx, "org.people", json!({"server": server}), Box::new(|_, ctx, _| ctx.request_repaint()));
+}
 
 /// The user's name (comments are signed with it).
 fn me(app: &FigApp) -> String {
@@ -976,7 +991,8 @@ fn escape(app: &mut FigApp, ctx: &egui::Context) -> bool {
 fn draft_composer(app: &mut FigApp, ctx: &egui::Context, at: Pos2, bounds: Rect, target: Option<(NodeId, NodeId)>) {
     let Some((x, y, mut text)) = app.ui.comments.draft.clone() else { return };
     let t = Tokens::get(ctx);
-    let people = app.session.doc().map(|d| d.comment_people()).unwrap_or_default();
+    ask_org_people(app, ctx);
+    let people = app.session.mention_names();
     let me = me(app);
     let mut pick = std::mem::take(&mut app.ui.comments.mention);
     let mut post = false;
@@ -1032,13 +1048,14 @@ pub fn popovers(app: &mut FigApp, ctx: &egui::Context) {
 /// reply field. Showing it reads the thread.
 pub fn thread(app: &mut FigApp, ctx: &egui::Context, id: u64, anchor: Pos2, bounds: Rect) {
     let t = Tokens::get(ctx);
+    ask_org_people(app, ctx);
+    let people = app.session.mention_names();
     let Ok(ds) = app.session.ds() else { return };
     let previewing = ds.preview.is_some();
     let Some(c) = ds.doc.comment(id).cloned() else {
         app.ui.comments.close();
         return;
     };
-    let people = ds.doc.comment_people();
     let me = me(app);
     if c.is_unread(&me) && !previewing {
         app.run("comment.markRead", json!({"id": id}));

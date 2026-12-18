@@ -34,6 +34,7 @@ impl Session {
             message: None,
             org_design_pending: Vec::new(),
             doc_orgs: std::collections::HashMap::new(),
+            org_people: std::collections::HashMap::new(),
             org_designs: std::collections::HashMap::new(),
             thumbnails: Default::default(),
             libraries: library::Cache::default(),

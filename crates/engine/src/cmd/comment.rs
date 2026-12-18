@@ -577,7 +577,7 @@ fn open(s: &mut Session, id: u64, how: &str, who: &str) -> crate::Result<Value> 
     s.request_ui("comment.open", json!({"id": id}));
     let doc = s.doc()?;
     let c = doc.comment(id).ok_or_else(|| bad("comment.open", "no comment"))?;
-    let people = doc.comment_people();
+    let people = s.mention_names();
     Ok(comment_json(doc, c, who, &mentionable(&people, who), legacy))
 }
 
@@ -939,7 +939,7 @@ pub fn specs() -> Vec<CommandSpec> {
             |s, p| {
                 let dir = num(p, "dir").unwrap_or(1.0);
                 let who = author(s, p);
-                let people = s.doc()?.comment_people();
+                let people = s.mention_names();
                 let ids: Vec<u64> = listed("comment.next", s, p, &who, &mentionable(&people, &who))?.iter().map(|c| c.id).collect();
                 let at = id(p, "id").and_then(|i| ids.iter().position(|x| *x == i.0));
                 let next = match at {
@@ -992,7 +992,7 @@ pub fn specs() -> Vec<CommandSpec> {
             |s, p| {
                 let doc = s.doc()?;
                 let who = author(s, p);
-                let people = doc.comment_people();
+                let people = s.mention_names();
                 let people = mentionable(&people, &who);
                 let legacy = legacy_default(s, &who);
                 let list: Vec<Value> =
@@ -1058,7 +1058,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 };
                 let count = selected.len();
                 let (text, truncated) = prompt_text(doc, path.as_deref(), &selected);
-                let people = doc.comment_people();
+                let people = s.mention_names();
                 let people = mentionable(&people, &who);
                 let comments: Vec<Value> =
                     selected.iter().take(PROMPT_MAX_THREADS).map(|c| comment_brief_json(doc, c, &who, &people, legacy)).collect();

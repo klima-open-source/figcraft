@@ -2818,6 +2818,10 @@ only: a host stops hosting it, a guest leaves it.
   it. `url` is null (and `why` says why) when the server names no browser build, is older than
   browser addresses or can't be reached, or the link is for the local network. `collab.join` takes
   such an address as the link inside it.
+- `org.people {server?, refresh?}` → `{server, people}`: the members of every organization you are
+  in on the server (their name, else their email address; invitations not yet taken left out),
+  once each, sorted, kept for this run. In that server's organization files, @mentions in comments
+  and on boards offer them, and `comment.list` counts their mentions as `known`.
 - `sharing.link {file, server?}` → `{link, url, why}`: the link of a file of an organization, or
   shared with people: `figcraft://join?server=…&file=…&account=1`, with no secret in it, which
   opens the file as the account of whoever follows it, for what they may do with it (the Share
