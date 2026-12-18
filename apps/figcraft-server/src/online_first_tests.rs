@@ -416,3 +416,32 @@ fn a_file_opened_has_its_tab_at_once_and_arrives_in_it() {
     assert_eq!(b.live_read_only(uid), None, "editable now");
     assert!(b.ds().unwrap().doc.nodes().any(|n| matches!(n.kind, figcraft_doc::NodeKind::Rectangle)), "with what the file has");
 }
+
+#[test]
+fn everyone_in_the_organization_can_be_mentioned_in_its_files() {
+    let (issuer, idp) = provider();
+    let (data, copies) = (TempDir::new("online-first-mention"), TempDir::new("online-first-mention-copies"));
+    let server = crate::start_with(&config(data.path()), Some(verifier_for(&issuer))).unwrap();
+    let url = format!("ws://{}/", server.addr());
+    let mut a = app(&idp, &copies);
+    ex(&mut a, "account.signIn", json!({"server": url}));
+    let org = ex(&mut a, "org.create", json!({"server": url, "name": "Unergy"}))["org"].clone();
+    ex(&mut a, "org.invite", json!({"server": url, "org": org, "email": "bob@example.test"}));
+    ex(&mut a, "org.invite", json!({"server": url, "org": org, "email": "carol@example.test"}));
+    // Bob has signed in since and opened Kligma (his organizations listed: the invitation is his);
+    // Carol's invitation still waits.
+    let mut bob = crate::accounts_tests::signed_in(server.addr(), &crate::accounts_tests::token_from(&issuer, "bob", json!({})));
+    crate::accounts_tests::ask(&mut bob, figcraft_collab::message::Admin::Orgs);
+    let project = ex(&mut a, "project.create", json!({"server": url, "org": org, "name": "Plantas"}))["projects"][0]["project"].clone();
+    ex(&mut a, "project.newFile", json!({"server": url, "org": org, "project": project, "name": "Plano"}));
+    pump(&mut [&mut a], "the file", |s| live(s[0]));
+    // Bob never wrote in this file: he is offered once the organization's members were asked for.
+    assert!(!a.mention_names().iter().any(|n| n == "bob"));
+    let people = ex(&mut a, "org.people", json!({"server": url}));
+    assert_eq!(people["people"], json!(["ada", "bob"]), "the members who signed in, not an invitation");
+    assert!(a.mention_names().iter().any(|n| n == "bob"));
+    ex(&mut a, "comment.add", json!({"x": 10, "y": 10, "text": "@bob mira el plano"}));
+    let listed = ex(&mut a, "comment.list", json!({}));
+    assert_eq!(listed["comments"][0]["mentions"][0]["name"], "bob");
+    assert_eq!(listed["comments"][0]["mentions"][0]["known"], true, "a person of the file");
+}

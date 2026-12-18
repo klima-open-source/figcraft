@@ -195,6 +195,9 @@ pub struct Session {
     /// The organization each open document was opened from, and its server, by document uid
     /// ([`crate::org_skills`]).
     pub(crate) doc_orgs: std::collections::HashMap<u64, (String, String)>,
+    /// The members of your organizations on each server, as `org.people` last asked (this run
+    /// only): who an @mention offers in that server's organization files.
+    pub(crate) org_people: std::collections::HashMap<String, Vec<String>>,
     /// Organizations' design systems as last asked for, by server and organization, and when:
     /// agents read them on every call ([`crate::org_design`]).
     pub(crate) org_designs: std::collections::HashMap<(String, String), (web_time::Instant, figcraft_collab::message::OrgDesign)>,

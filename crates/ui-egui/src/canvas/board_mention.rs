@@ -168,6 +168,8 @@ fn roster(app: &FigApp) -> u64 {
     for (id, p) in &app.session.live().peers {
         (id, &p.name).hash(&mut h);
     }
+    // The organization's members, once they arrive (`org.people`).
+    app.session.org_people_here().hash(&mut h);
     h.finish()
 }
 
@@ -259,6 +261,8 @@ pub fn key(app: &mut FigApp, key: Key, m: Modifiers) -> bool {
 
 /// The picker under the caret, while it offers names.
 pub fn show(app: &mut FigApp, ctx: &Context) {
+    // An organization's file: its members come once a run, before the first `@` is typed.
+    crate::comments::ask_org_people(app, ctx);
     update(app);
     // The caret is laid out only while the picker shows.
     let caret = if app.ui.board_mention.active() { crate::shortcuts::ime_cursor_rect(app) } else { None };
