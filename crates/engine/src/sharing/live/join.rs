@@ -16,6 +16,16 @@ fn join(s: &mut Session, p: &Value) -> Result<Value> {
     // A browser link to a shared file (`<web>#join=<link>`) joins as the link inside it.
     let typed = crate::team::from_browser_link(&typed).unwrap_or(typed);
     let (typed, layer) = link_and_layer(&typed);
+    // A file link (no secret in it): the file opens as your account on its server.
+    if let Some((server, file)) = crate::team::account_link_target(typed) {
+        let out = crate::org_projects::open_with_account(s, CMD, &server, &file)?;
+        if let (Some(id), Some(layer)) = (out["session"].as_u64(), layer)
+            && let Some(live) = s.live.sessions.get_mut(&id)
+        {
+            live.open_on = Some(layer);
+        }
+        return Ok(out);
+    }
     let link = join_target(&s.prefs.publish_server, typed).map_err(|e| bad(CMD, e))?;
     let id = start_join(s, CMD, &link, None, None, None)?;
     if let Some(live) = s.live.sessions.get_mut(&id) {
@@ -239,7 +249,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "collab.join",
             "Join live session",
-            "{code | link (a join code: K7M-2QX-9TD from a server, asked at the server in Preferences; a longer one for the local network; spaces, dashes and case don't matter, O reads as 0 and I or L as 1; or an invite link: figcraft://join?host=…&file=…&token=…, figcraft://join?server=ws(s)://…&file=…&token=… or ws(s)://host:port/?file=…&token=…, or a browser link to one, https://…#join=<the link, escaped> (`collab.browserLink`), from a session an app hosts or a server's share link; either key takes either; either may end with `&node=<layer id>`, never sent to the server: once the file is ready it opens on that layer's page, the layer selected and zoomed to, or on that page for a page's id; an id that isn't there or doesn't read as one opens the file as usual)} → the new session: {session, status: \"connecting\", …}; its file opens in a tab of its own (other files' sessions go on) and `collab.peers` tells when it's live (`sessions` lists it until then, and if it fails)",
+            "{code | link (a join code: K7M-2QX-9TD from a server, asked at the server in Preferences; a longer one for the local network; spaces, dashes and case don't matter, O reads as 0 and I or L as 1; or an invite link: figcraft://join?host=…&file=…&token=…, figcraft://join?server=ws(s)://…&file=…&token=… or ws(s)://host:port/?file=…&token=…, or a file link, figcraft://join?server=…&file=…&account=1 (`sharing.link`: the file opens as your account there, as `project.open` does), or a browser link to either, https://…#join=<the link, escaped> (`collab.browserLink`), from a session an app hosts or a server's share link; either key takes either; either may end with `&node=<layer id>`, never sent to the server: once the file is ready it opens on that layer's page, the layer selected and zoomed to, or on that page for a page's id; an id that isn't there or doesn't read as one opens the file as usual)} → the new session: {session, status: \"connecting\", …}; its file opens in a tab of its own (other files' sessions go on) and `collab.peers` tells when it's live (`sessions` lists it until then, and if it fails)",
             false,
             join
         ),
