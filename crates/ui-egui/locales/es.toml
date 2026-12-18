@@ -2814,6 +2814,7 @@ status = "draft — needs native review"
 "Share with people…" = "Compartir con personas…"
 "Opening {name}…" = "Abriendo {name}…"
 "The file is coming from the server." = "El archivo está llegando del servidor."
+"Opening {name}" = "Abriendo {name}"
 
 [commands]
 "account.setPhoto" = "Cambiar foto de perfil"

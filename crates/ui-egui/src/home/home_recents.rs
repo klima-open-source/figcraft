@@ -644,11 +644,8 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens, query: &str) -> usize 
 /// Do what was asked on a file list of the home screen section `section` (whose view it keeps).
 pub(crate) fn apply(app: &mut FigApp, action: Action, section: &str) {
     match action {
-        Action::Open(path) => {
-            if app.run_user("file.open", json!({"path": path})).is_some() {
-                app.ui.home = false;
-            }
-        }
+        // Behind the card that says it is opening: a large file takes a while.
+        Action::Open(path) => crate::pending_open::open_file(app, "file.open", json!({"path": path}), None),
         Action::Reveal(path) => app.services.reveal_path(Path::new(&path)),
         Action::Remove(path) => {
             app.run("file.openRecent", json!({"remove": path}));
@@ -664,10 +661,12 @@ pub(crate) fn apply(app: &mut FigApp, action: Action, section: &str) {
         }
         Action::MoveToProject(path) => {
             // The window moves the open tab's file: open it first (or go to its tab).
-            if app.run_user("file.open", json!({"path": path})).is_some() {
-                app.ui.home = false;
-                crate::dialogs::move_to_project::open_for_tab(app);
-            }
+            let then: crate::pending_open::Opened = Box::new(|app, tab| {
+                if tab.is_some() {
+                    crate::dialogs::move_to_project::open_for_tab(app);
+                }
+            });
+            crate::pending_open::open_file(app, "file.open", json!({"path": path}), Some(then));
         }
     }
 }

@@ -482,14 +482,15 @@ fn the_team_list_of_the_preferences_server_shows_and_a_row_joins_its_file() {
     }
     let inspect = h.app.inspect();
     assert_eq!((&inspect["online"]["team"]["state"], &inspect["online"]["team"]["files"][1]["name"]), (&json!("listed"), &json!("Pricing")));
-    // The row's menu copies the links that open the file: for the app, and for the browser build.
+    // The row's menu copies the links that open the file: the browser build's, which offers the
+    // app, and the app's own.
     let shapes = menu(&mut h, "Pricing");
     click(&mut h, &shapes, "Copy link");
     let shapes = menu(&mut h, "Pricing");
-    click(&mut h, &shapes, "Copy browser link");
+    click(&mut h, &shapes, "Copy app link");
     let link = format!("figcraft://join?server={SERVER}&file=t2&team=1");
     let browser = format!("{web}#join=figcraft%3A%2F%2Fjoin%3Fserver%3Dwss%3A%2F%2Fshare.example%2F%26file%3Dt2%26team%3D1");
-    assert_eq!(script.lock().unwrap().copied, [link, browser]);
+    assert_eq!(script.lock().unwrap().copied, [browser, link]);
     // A click joins the file by its team list link.
     let shapes = h.frames(1);
     click(&mut h, &shapes, "Homepage");

@@ -168,10 +168,9 @@ impl FigApp {
 
     pub fn open_dialog(&mut self) {
         // Opening needs no file in front: it goes ahead even if that file closed meanwhile.
+        // Behind the card that says it is opening: a large file takes a while.
         self.pick_file(i18n::tr("Open"), &super::open_extensions(), false, |app, file| {
-            if app.run_user("file.open", file).is_some() {
-                app.ui.home = false;
-            }
+            crate::pending_open::open_file(app, "file.open", file, None);
         });
     }
 

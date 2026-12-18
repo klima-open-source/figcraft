@@ -443,6 +443,9 @@ fn the_context_menu_opens_shows_in_the_folder_and_removes() {
     click_with(&mut u, text_center(&s, "pic"), PointerButton::Secondary);
     let s = flat(&u.frame_output(vec![]).shapes);
     click(&mut u, text_center(&s, "Open"));
+    // It opens behind the card that says so, which is on screen first.
+    assert_eq!(u.app.ui.pending_opens.len(), 1, "the card shows before the file opens");
+    settle(&mut u);
     assert!(!u.app.ui.home);
     assert_eq!(u.app.session.ds().unwrap().path.as_deref(), Some(paths[0].as_str()));
 }
@@ -477,6 +480,7 @@ fn a_design_file_moves_to_a_project_from_its_menu_once_signed_in() {
     click_with(&mut u, text_center(&s, "pic"), PointerButton::Secondary);
     let s = flat(&u.frame_output(vec![]).shapes);
     click(&mut u, text_center(&s, "Move to project…"));
+    settle(&mut u);
     assert!(!u.app.ui.home, "the file opens");
     assert_eq!(u.app.session.ds().unwrap().path.as_deref(), Some(paths[0].as_str()));
     assert!(u.app.ui.move_to_project.is_some(), "and the window asks which project");

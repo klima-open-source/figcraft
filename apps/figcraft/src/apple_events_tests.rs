@@ -21,8 +21,13 @@ fn documents_from_finder_open_and_leave_the_home_screen() {
 
     let mut app = FigApp::new(Session::empty(), Box::new(NoServices));
     app.ui.home = true;
-    // A file that can't be read is reported and doesn't keep the others from opening.
+    // They wait behind the card that says they are opening, then open once it has been on screen.
     open_documents(&mut app, vec![dir.join("Missing.figcraft"), file.clone()]);
+    assert_eq!(app.ui.pending_opens.len(), 2, "the card shows before anything opens");
+    assert!(app.session.docs.is_empty());
+    app.ui.pending_open_frames = 2;
+    figcraft_ui_egui::pending_open::pending_opens(&mut app, &egui::Context::default());
+    // A file that can't be read is reported and doesn't keep the others from opening.
     let paths: Vec<_> = app.session.docs.iter().map(|d| d.path.clone().map(PathBuf::from)).collect();
     assert_eq!(paths, [Some(file)]);
     assert!(!app.ui.home, "the opened document shows");
