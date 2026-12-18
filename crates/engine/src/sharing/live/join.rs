@@ -13,7 +13,19 @@ fn join(s: &mut Session, p: &Value) -> Result<Value> {
         Some(code) => code,
         None => req_string(CMD, p, "link").map_err(|_| bad(CMD, "give the join `code` you were told, or the invite `link`"))?,
     };
+    // A browser link to a shared file (`<web>#join=<link>`) joins as the link inside it.
+    let typed = crate::team::from_browser_link(&typed).unwrap_or(typed);
     let (typed, layer) = link_and_layer(&typed);
+    // A file link (no secret in it): the file opens as your account on its server.
+    if let Some((server, file)) = crate::team::account_link_target(typed) {
+        let out = crate::org_projects::open_with_account(s, CMD, &server, &file)?;
+        if let (Some(id), Some(layer)) = (out["session"].as_u64(), layer)
+            && let Some(live) = s.live.sessions.get_mut(&id)
+        {
+            live.open_on = Some(layer);
+        }
+        return Ok(out);
+    }
     let link = join_target(&s.prefs.publish_server, typed).map_err(|e| bad(CMD, e))?;
     let id = start_join(s, CMD, &link, None, None, None)?;
     if let Some(live) = s.live.sessions.get_mut(&id) {
@@ -237,7 +249,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "collab.join",
             "Join live session",
-            "{code | link (a join code: K7M-2QX-9TD from a server, asked at the server in Preferences; a longer one for the local network; spaces, dashes and case don't matter, O reads as 0 and I or L as 1; or an invite link: figcraft://join?host=…&file=…&token=…, figcraft://join?server=ws(s)://…&file=…&token=… or ws(s)://host:port/?file=…&token=…, from a session an app hosts or a server's share link; either key takes either; either may end with `&node=<layer id>`, never sent to the server: once the file is ready it opens on that layer's page, the layer selected and zoomed to, or on that page for a page's id; an id that isn't there or doesn't read as one opens the file as usual)} → the new session: {session, status: \"connecting\", …}; its file opens in a tab of its own (other files' sessions go on) and `collab.peers` tells when it's live (`sessions` lists it until then, and if it fails)",
+            "{code | link (a join code: K7M-2QX-9TD from a server, asked at the server in Preferences; a longer one for the local network; spaces, dashes and case don't matter, O reads as 0 and I or L as 1; or an invite link: figcraft://join?host=…&file=…&token=…, figcraft://join?server=ws(s)://…&file=…&token=… or ws(s)://host:port/?file=…&token=…, or a file link, figcraft://join?server=…&file=…&account=1 (`sharing.link`: the file opens as your account there, as `project.open` does), or a browser link to either, https://…#join=<the link, escaped> (`collab.browserLink`), from a session an app hosts or a server's share link; either key takes either; either may end with `&node=<layer id>`, never sent to the server: once the file is ready it opens on that layer's page, the layer selected and zoomed to, or on that page for a page's id; an id that isn't there or doesn't read as one opens the file as usual)} → the new session: {session, status: \"connecting\", …}; its file opens in a tab of its own (other files' sessions go on) and `collab.peers` tells when it's live (`sessions` lists it until then, and if it fails)",
             false,
             join
         ),
@@ -275,6 +287,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "{target?: file (default: the file, on the page it opens on) | frame (the layer `id`, default the one selected, zoomed to) | prototype (played from frame `id`, default where Present starts), id?} → {code (an `<iframe>` to paste into another page), url}: for a file shared online (`collab.share`) or published; the iframe shows the server's browser build (its `web_url`, asked of the server) with the file's view link, read-only and following every edit, and nothing to edit with. Refused when the file has no view link on a server, the server names no browser build, or is older than embed codes",
             false,
             super::embed::embed_code
+        ),
+        spec!(
+            "collab.browserLink",
+            "Copy browser link",
+            "{link (an invite link of a server, figcraft://join?server=…)} → {link, url (the server's browser build with the link in the address's fragment: it opens the file in the browser, which offers to open it in the app; null when the server names no browser build, is older than browser addresses, can't be reached, or the link is for the local network), why (when url is null)}",
+            false,
+            crate::team::browser_link
         ),
         spec!(
             "collab.manageFile",

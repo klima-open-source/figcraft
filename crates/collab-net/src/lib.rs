@@ -48,7 +48,6 @@ pub mod manage;
 pub mod net;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod oauth;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod password;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tls;

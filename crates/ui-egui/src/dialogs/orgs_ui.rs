@@ -116,6 +116,15 @@ pub(crate) fn load_share(app: &mut FigApp, ctx: &Context, file: &str) {
     app.run_background(ctx, "sharing.info", json!({"server": server, "file": file}), Box::new(shared));
 }
 
+/// Open the Share window for `file` on `server` from anywhere (the Share button of an open file):
+/// the organizations' state is made for that server first when it is for another or none.
+pub(crate) fn share_file(app: &mut FigApp, ctx: &Context, server: &str, file: &str) {
+    if !app.ui.orgs.as_ref().is_some_and(|o| figcraft_engine::online::same_server(&o.server, server)) {
+        start(app, ctx, server);
+    }
+    load_share(app, ctx, file);
+}
+
 /// Who a file is shared with, as the server sent it back: show it.
 fn shared(app: &mut FigApp, _: &Context, v: Value) {
     if let Some(o) = app.ui.orgs.as_mut() {
@@ -390,6 +399,8 @@ pub(crate) fn context(app: &FigApp) -> (bool, String) {
 struct ShareActs {
     run: Option<(&'static str, Value)>,
     close: bool,
+    /// Copy the file's link.
+    copy_link: Option<String>,
     transfer_to: Option<(String, String)>,
 }
 
@@ -423,6 +434,11 @@ pub(super) fn share_dialog(app: &mut FigApp, ctx: &Context) {
     }
     if let Some((file, email)) = acts.transfer_to {
         transfer(app, ctx, &file, &email);
+    }
+    if let Some(file) = acts.copy_link
+        && let Some(server) = app.ui.orgs.as_ref().map(|o| o.server.clone())
+    {
+        crate::live::copy_file_link(app, ctx, &server, &file);
     }
 }
 
@@ -528,6 +544,12 @@ fn draw_share(ui: &mut egui::Ui, t: &Tokens, state: &mut OrgsUi, sh: &Value, wai
     ui.horizontal(|ui| {
         if crate::widgets::button(ui, tr("Done"), true, true).clicked() {
             acts.close = true;
+        }
+        if crate::widgets::button(ui, tr("Copy link"), false, !file.is_empty())
+            .on_hover_text(tr("Anyone with access to this file can open it with its link."))
+            .clicked()
+        {
+            acts.copy_link = Some(file.clone());
         }
         if waiting {
             crate::widgets::label(ui, tr("Asking the server…"), t.text_secondary);

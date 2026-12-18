@@ -217,8 +217,7 @@ fn row(app: &mut FigApp, ui: &mut Ui, t: &Tokens, f: &OnlineFile, busy: bool) {
         if let Some(s) = shared
             && item(ui, tr("Copy link"), true)
         {
-            app.clipboard_set_text(&s.edit.link);
-            app.toast(tr("Invite link copied"));
+            crate::live::copy_link(app, &ctx, &s.edit.link);
             ui.close();
         }
         widgets::separator(ui);
@@ -313,14 +312,21 @@ fn team_row(app: &mut FigApp, ui: &mut Ui, t: &Tokens, server: &str, web: &str, 
             open_team(app, server, f);
             ui.close();
         }
+        // With the server's browser build, the link opens the file in the browser, which offers
+        // the app; the app's own link stays one item away.
         if crate::right::menu_item(ui, tr("Copy link"), "") {
-            app.clipboard_set_text(&team_link(server, &f.file));
-            app.toast(tr("Link copied: it opens the file in Kligma"));
+            if web.is_empty() {
+                app.clipboard_set_text(&team_link(server, &f.file));
+                app.toast(tr("Link copied: it opens the file in Kligma"));
+            } else {
+                app.clipboard_set_text(&web_link(web, server, &f.file));
+                app.toast(tr("Link copied: it opens the file in the browser or in Kligma"));
+            }
             ui.close();
         }
-        if !web.is_empty() && crate::right::menu_item(ui, tr("Copy browser link"), "") {
-            app.clipboard_set_text(&web_link(web, server, &f.file));
-            app.toast(tr("Link copied: it opens the file in the browser"));
+        if !web.is_empty() && crate::right::menu_item(ui, tr("Copy app link"), "") {
+            app.clipboard_set_text(&team_link(server, &f.file));
+            app.toast(tr("Link copied: it opens the file in Kligma"));
             ui.close();
         }
     });

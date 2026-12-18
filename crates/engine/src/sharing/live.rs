@@ -217,6 +217,12 @@ struct Stranded {
 }
 
 impl Live {
+    /// Its tab stands in for a file still on its way from the server (`project.open`): nothing to
+    /// show or edit until it arrives.
+    pub fn is_opening(&self) -> bool {
+        self.opening && self.status.active()
+    }
+
     pub fn role(&self) -> Option<Role> {
         self.info.as_ref().map(|i| i.role)
     }

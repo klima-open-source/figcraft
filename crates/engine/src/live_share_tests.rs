@@ -508,6 +508,49 @@ fn a_local_share_can_start_with_its_view_or_comment_code() {
 }
 
 #[test]
+fn only_a_browser_link_to_a_shared_file_gives_a_link() {
+    use crate::team::{from_browser_link, team_link, web_link};
+    let link = team_link("wss://share.example/", "abc");
+    assert_eq!(from_browser_link(&web_link("https://share.example/app/", "wss://share.example/", "abc")).as_deref(), Some(link.as_str()));
+    for typed in [
+        link.as_str(),
+        "https://share.example/app/",
+        "https://share.example/app/#present=a.figcraft",
+        "https://share.example/app/#join=",
+        "https://share.example/app/#join=figcraft%3A%2F%2Fjoin%3Fx%ZZ",
+        "ftp://share.example/#join=figcraft%3A%2F%2Fjoin",
+    ] {
+        assert_eq!(from_browser_link(typed), None, "{typed}");
+    }
+}
+
+#[test]
+fn a_file_link_opens_as_your_account_and_names_only_its_file() {
+    use crate::team::{account_link, account_link_target, escaped};
+    let link = account_link("wss://share.example/?key=k", "abc");
+    assert!(!link.contains("key="), "{link}");
+    assert_eq!(account_link_target(&link), Some(("wss://share.example/".to_string(), "abc".to_string())));
+    // A link with a secret, or another kind, isn't one.
+    assert_eq!(account_link_target(&format!("{link}&token=t")), None);
+    assert_eq!(account_link_target("figcraft://join?server=wss://share.example/&file=abc&team=1"), None);
+    assert_eq!(account_link_target("figcraft://join?server=wss://share.example/&file=a/b&account=1"), None);
+    // Joining with it (or its browser link) needs an account there: nothing joins without one.
+    let (mut s, script) = session();
+    for typed in [link.clone(), format!("https://share.example/app/#join={}", escaped(&link))] {
+        assert!(s.execute("collab.join", &json!({"code": typed})).is_err(), "{typed}");
+    }
+    assert!(script.lock().unwrap().joined.is_empty());
+}
+
+#[test]
+fn a_local_network_link_has_no_browser_link() {
+    let (mut s, _) = session();
+    let r = ex(&mut s, "collab.browserLink", json!({"link": HOST.link()}));
+    assert!(r["url"].is_null() && r["why"].is_string(), "{r}");
+    assert!(err(&mut s, "collab.browserLink", json!({"link": "https://share.example/"})).contains("invite link"));
+}
+
+#[test]
 fn joining_takes_a_code_of_either_kind_or_a_link() {
     let (mut s, script) = session();
     ex(&mut s, "pref.publishServer", json!({"url": "wss://share.example/"}));
@@ -515,7 +558,9 @@ fn joining_takes_a_code_of_either_kind_or_a_link() {
     let local = HOST.link();
     let link = "figcraft://join?host=10.0.0.5:47900&file=abc&token=AbCdEfGhIjKlMnOpQrStUv";
     let shown = code::grouped(&HOST.code());
-    let table: [(Value, &str); 8] = [
+    // The browser link to it (`collab.browserLink`) joins as the link inside.
+    let browser = format!("https://share.example/app/#join={}", crate::team::escaped(link));
+    let table: [(Value, &str); 9] = [
         (json!({"code": "K7M-2QX-9TD"}), asks),
         (json!({"code": "  k7m 2qx 9td \n"}), asks),
         (json!({"code": "k7m2qx9td"}), asks),
@@ -525,6 +570,7 @@ fn joining_takes_a_code_of_either_kind_or_a_link() {
         (json!({"link": link}), link),
         // The one field takes either: a link where a code is expected.
         (json!({"code": format!("  {link} ")}), link),
+        (json!({"code": browser}), link),
     ];
     for (params, want) in table {
         let r = ex(&mut s, "collab.join", params.clone());

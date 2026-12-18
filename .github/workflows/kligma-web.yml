@@ -1,0 +1,131 @@
+# Kligma for the web: when a Kligma release is published, build the browser version
+# (packaging/web/package.sh: trunk, the size gate, the zip with hosting notes) and add its zip to
+# that release, with its line in SHA256SUMS.txt. The server's operator serves the zip's folder as a
+# static site (packaging/web/README.md) and sets the server's `web_url` to it.
+# Run it again by hand for a release that already exists (Actions > Kligma for the web > tag).
+name: Kligma for the web
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload to, e.g. v0.20.10"
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: kligma-web-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  package:
+    name: package (wasm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Check out craft-fonts
+        # The browser has no system fonts: without craft-fonts the web build can't draw text
+        # (#885). The revision FigCraft's release uses.
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: 24784f1552471dad877558495d2f3acfc50430c5
+      - name: Check out craft-i18n
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - id: rust
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: step-security/dtolnay-rust-toolchain@v1.0.0
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          targets: ${{ steps.rust.outputs.targets }}
+          components: ${{ steps.rust.outputs.components }}
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: kligma-web
+      - uses: storytold/craft-common-actions/actions/install-trunk@main
+        with:
+          trunk-version: 0.21.14
+      # Linking the wasm and wasm-opt can use more than the runner's memory: add a swap file, as
+      # the shared release workflow does (up to 16 GiB, leaving 20 GiB free on /).
+      - name: Add swap for the wasm build
+        run: |
+          set -euo pipefail
+          size=$(( $(df --output=avail -B1G / | tail -n 1 | tr -dc '0-9') - 20 ))
+          if [ "$size" -gt 16 ]; then size=16; fi
+          if [ "$size" -lt 2 ]; then
+            echo "::warning::too little free space on / for a swap file; building without one"
+            exit 0
+          fi
+          sudo fallocate -l "${size}G" /kligma-web-swap
+          sudo chmod 600 /kligma-web-swap
+          sudo mkswap /kligma-web-swap >/dev/null
+          sudo swapon /kligma-web-swap
+          swapon --show
+      - name: Build and zip
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: '1'
+          # The gate's 25 MiB is Cloudflare's per-file cap. Kligma's site is served by its own
+          # nginx (no such cap, and gzip on the way), so it only guards against runaway growth here.
+          FIGCRAFT_WASM_MAX_BYTES: '41943040'
+        run: packaging/web/package.sh
+      - name: Check the zip
+        run: |
+          set -euo pipefail
+          ls -l dist/release
+          for zip in dist/release/*-web-*.zip; do
+            unzip -l "$zip" | grep -q '/index.html$' || { echo "$zip has no index.html" >&2; exit 1; }
+            unzip -l "$zip" | grep -q '_bg\.wasm$' || { echo "$zip has no wasm" >&2; exit 1; }
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kligma-web
+          path: dist/release/*-web-*.zip
+          if-no-files-found: error
+
+  upload:
+    name: add to the release
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: kligma-web
+          path: dist
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/{kligma,figcraft}-web-*.zip)
+          [ ${#files[@]} -gt 0 ] || { echo "package.sh left no web zip" >&2; exit 1; }
+          # The release's SHA256SUMS.txt gets these files' lines (replacing older ones for them).
+          sums="$RUNNER_TEMP/SHA256SUMS.txt"
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP" --clobber 2>/dev/null || : >"$sums"
+          printf '%s\n' "${files[@]##*/}" >"$RUNNER_TEMP/names"
+          # A CR (a line written on Windows) would read as part of the file name.
+          awk 'NR == FNR { skip[$0] = 1; next } { sub(/\r$/, "") } NF && !($2 in skip)' "$RUNNER_TEMP/names" "$sums" >"$sums.new"
+          (cd dist && sha256sum "${files[@]##*/}") >>"$sums.new"
+          mv "$sums.new" "$sums"
+          gh release upload "$TAG" "${files[@]}" "$sums" --clobber
+          ls -l "${files[@]}"

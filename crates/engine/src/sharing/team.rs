@@ -57,6 +57,77 @@ pub fn web_link(web: &str, server: &str, file: &str) -> String {
     format!("{web}#join={}", escaped(&team_link(server, file)))
 }
 
+/// The link that opens file `file` on `server` for whoever follows it, as their account there (an
+/// organization's file, or one shared with people): it carries no secret, and the server lets in
+/// only people with access, each for what they may do with it.
+pub fn account_link(server: &str, file: &str) -> String {
+    format!("figcraft://join?server={}&file={file}&account=1", plain_server(server))
+}
+
+/// The server and file an [`account_link`] opens; `None` for any other link.
+pub fn account_link_target(link: &str) -> Option<(String, String)> {
+    use crate::org_design::link_query;
+    let link = link.trim();
+    if !link.to_ascii_lowercase().starts_with("figcraft://join?") || link_query(link, "account") != Some("1") || link_query(link, "token").is_some() {
+        return None;
+    }
+    let server = plain_server(link_query(link, "server")?);
+    let file = link_query(link, "file").filter(|f| valid_id(f))?;
+    (!server.is_empty()).then(|| (server, file.to_string()))
+}
+
+/// `sharing.link`: the link to give for a file on a server (its [`account_link`]) and, when the
+/// server names its browser build, the address that opens it in the browser.
+pub(crate) fn file_link(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "sharing.link";
+    let file = crate::params::req_string(CMD, p, "file")?.trim().to_string();
+    if !valid_id(&file) {
+        return Err(crate::bad(CMD, "`file` must be a file id"));
+    }
+    let server = crate::account::server_param(CMD, s, p)?;
+    browser_link(s, &json!({"link": account_link(&server, &file)}))
+}
+
+/// The link inside `typed` when it is a browser link to a shared file, `<web>#join=<link,
+/// escaped>` as [`web_link`] and `collab.browserLink` make them: pasted into the app, it joins as
+/// the link itself does. `None` for anything else.
+pub fn from_browser_link(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let scheme = typed.split_once("://")?.0.to_ascii_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let (_, fragment) = typed.split_once('#')?;
+    // `join` takes the rest of the fragment, as the browser build reads it.
+    let start = if fragment.starts_with("join=") { 0 } else { fragment.find("&join=")? + 1 };
+    unescaped(fragment.get(start + "join=".len()..)?).filter(|link| !link.trim().is_empty())
+}
+
+/// `collab.browserLink`: the address that opens a server's invite link in the server's browser
+/// build, where the browser offers to open it in the app instead.
+pub(crate) fn browser_link(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "collab.browserLink";
+    let link = crate::params::req_string(CMD, p, "link")?.trim().to_string();
+    if !link.to_ascii_lowercase().starts_with("figcraft://join?") {
+        return Err(crate::bad(CMD, "`link` must be an invite link, figcraft://join?…"));
+    }
+    // A session an app hosts on the local network has no server, and so no browser build.
+    let Some(server) = crate::org_design::link_query(&link, "server").map(plain_server).filter(|s| !s.is_empty()) else {
+        return Ok(json!({"link": link, "url": null, "why": "the link is for the local network: it has no browser address"}));
+    };
+    let req = NetRequest::Hosting { server, file: String::new(), owner: String::new(), req: Some(Admin::Web) };
+    let web = match s.net(req)?.0 {
+        NetReply::Hosting(Ok((_, Some(AdminReply::Web { web })))) => web.trim().to_string(),
+        // A server older than browser addresses can't read the question.
+        NetReply::Hosting(Err(why)) if !why.contains("couldn't be read") => return Ok(json!({"link": link, "url": null, "why": why})),
+        _ => String::new(),
+    };
+    if web.is_empty() || !valid_web(&web) || web.contains('?') {
+        return Ok(json!({"link": link, "url": null, "why": "the server doesn't say where its browser build is: its operator sets `web_url`"}));
+    }
+    Ok(json!({"link": link, "url": format!("{web}#join={}", escaped(&link)), "why": null}))
+}
+
 /// `s` with every byte but the unreserved ones percent-escaped (a link put in an address).
 pub(crate) fn escaped(s: &str) -> String {
     s.bytes()
@@ -65,6 +136,24 @@ pub(crate) fn escaped(s: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+/// `s` with its percent escapes undone; `None` when one is broken or the result isn't text.
+fn unescaped(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = s.get(i + 1..i + 3).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// A file id as servers make them (and nothing a link could be bent with).

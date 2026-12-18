@@ -778,6 +778,8 @@ pub fn show(app: &mut FigApp, ui: &mut Ui, worker: &mut Worker) {
     // The other banners float below the strip that says the session is disconnected.
     let banners = rect.with_min_y(rect.min.y + crate::live::connection_banner(app, &ctx, rect));
     crate::live::spotlight_banner(app, &ctx, banners);
+    crate::live::opening_overlay(app, &ctx, rect);
+    crate::live::app_banner(app, &ctx, banners);
     crate::comments::popovers(app, &ctx);
     crate::board_mention::show(app, &ctx);
     crate::versions::preview_banner(app, &ctx, banners);

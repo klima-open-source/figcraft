@@ -408,7 +408,9 @@ fn a_file_opened_has_its_tab_at_once_and_arrives_in_it() {
     let uid = b.ds().unwrap().uid;
     assert_eq!(b.ds().unwrap().doc.name, "Plano");
     assert_eq!(b.live_read_only(uid), Some(figcraft_engine::live::OPENING), "read-only, on its way");
+    assert!(b.live().is_opening(), "its canvas says it is opening");
     pump(&mut [&mut b], "the file", |s| live(s[0]));
+    assert!(!b.live().is_opening(), "and stops once it is here");
     assert_eq!(b.docs.len(), tabs + 1, "in that tab");
     assert_eq!(b.ds().unwrap().uid, uid);
     assert_eq!(b.live_read_only(uid), None, "editable now");

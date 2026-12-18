@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use figcraft_collab::message::{
-    self, Admin, AdminReply, ClientMsg, HostInfo, LibraryReply, LibraryReq, Manage, OpenHosting, OpenLibrary, OpenPlugins, PROTOCOL, PluginReads,
-    PluginReply, PluginReq, ServerMsg, ServerReads,
+    self, Accounts, Admin, AdminReply, ClientMsg, HostInfo, LibraryReply, LibraryReq, Manage, OpenAccount, OpenHosting, OpenLibrary, OpenPlugins,
+    PROTOCOL, PluginReads, PluginReply, PluginReq, ServerMsg, ServerReads,
 };
 use figcraft_engine::live::{Event, NetReply, NetRequest, Shared, Status};
 
@@ -56,6 +56,9 @@ pub(crate) struct Answers {
     pub(crate) plugins: Option<PluginReply>,
     /// The server's answer about a file of its team list: the file and its link's token.
     pub(crate) team: Option<(String, String)>,
+    /// What the server said about its accounts on an account connection (and who it is, opened
+    /// with a valid token).
+    pub(crate) accounts: Option<Accounts>,
 }
 
 /// What follows an exchange's answers (or why it failed).
@@ -104,6 +107,13 @@ impl Exchange {
         Self::opened(server, ClientMsg::OpenPlugins(open), VecDeque::from([ClientMsg::Plugins(req)]))
     }
 
+    /// An account connection to `server` with access token `token` (empty: only asking where
+    /// people sign in), then `requests` as that account, as `manage::account` does.
+    pub(crate) fn account(server: Endpoint, token: &str, requests: Vec<Admin>) -> Self {
+        let open = OpenAccount { protocol: PROTOCOL, client_version: message::client_version(), token: token.to_string() };
+        Self::opened(server, ClientMsg::OpenAccount(open), requests.into_iter().map(ClientMsg::Admin).collect())
+    }
+
     fn opened(server: Endpoint, open: ClientMsg, requests: VecDeque<ClientMsg>) -> Self {
         Self {
             server,
@@ -138,6 +148,9 @@ impl Exchange {
         match self.open {
             ClientMsg::OpenHosting(_) if !self.ready => requests::hosting_error(&self.server, e),
             ClientMsg::OpenPlugins(_) if !self.ready => requests::directory_error(&self.server, e),
+            ClientMsg::OpenAccount(_) if !self.ready && e.contains("couldn't be read") => {
+                format!("{} doesn't let you sign in: it has no accounts", self.server.display())
+            }
             _ => e,
         }
     }
@@ -174,6 +187,14 @@ impl Exchange {
                 self.ready = true;
                 self.reads = ServerReads::of(&words);
                 self.answers.hosting = Some(*info);
+            }
+            ServerMsg::Accounts(a) if !self.ready && matches!(self.open, ClientMsg::OpenAccount(_)) => {
+                self.ready = true;
+                self.answers.accounts = Some(*a);
+            }
+            ServerMsg::AccountsWithPassword(a) if !self.ready && matches!(self.open, ClientMsg::OpenAccount(_)) => {
+                self.ready = true;
+                self.answers.accounts = Some(Accounts::from(*a));
             }
             ServerMsg::Library(r) if self.asked => self.answers.library = Some(*r),
             ServerMsg::Library(r) if !self.ready => match *r {
@@ -413,12 +434,29 @@ pub(crate) fn background(job: u64, req: NetRequest) -> Option<Next> {
                 )
             }
         },
-        // Signing in needs the desktop app for now (the browser build would sign in through a page
-        // of its own).
+        NetRequest::Account { server, token, req } => match Endpoint::parse(&server) {
+            Err(e) => answer(NetReply::Account(Err(e))),
+            // A sign-in is never sent where the network could read it (as `manage::account`).
+            Ok((server, _)) if !token.is_empty() && !server.secure && !server.loopback() => answer(NetReply::Account(Err(
+                "a sign-in is only sent over wss:// (or ws:// to this machine): it would be readable on the network".into(),
+            ))),
+            Ok((server, _)) => Next::Ask(
+                Box::new(Exchange::account(server, &token, req.into_iter().collect())),
+                Box::new(move |a| {
+                    let r = a.and_then(|a| match a.accounts {
+                        Some(info) => Ok((info, a.replies.into_iter().next())),
+                        None => Err("the server didn't say about its accounts".to_string()),
+                    });
+                    answer(NetReply::Account(r))
+                }),
+            ),
+        },
+        // Signing in with the provider's page needs the desktop app (the browser build signs in
+        // with a password: `web.rs` asks the sign-in service itself), and the rest are the
+        // desktop's.
         NetRequest::Upload(_)
         | NetRequest::Web { .. }
         | NetRequest::Http { .. }
-        | NetRequest::Account { .. }
         | NetRequest::SignIn { .. }
         | NetRequest::Refresh { .. }
         | NetRequest::Revoke { .. }

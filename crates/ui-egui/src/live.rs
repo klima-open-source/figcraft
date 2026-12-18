@@ -115,6 +115,15 @@ pub struct LiveUi {
     busy: bool,
     /// The Join dialog's link field (open when `Some`).
     pub join: Option<String>,
+    /// The browser build opened with a link (`#join=`): the Join dialog also offers the Kligma app.
+    pub app_offer: Option<AppOffer>,
+    /// The link the browser build was opened with: a banner over the canvas offers the app until
+    /// it is dismissed (`page_link_dismissed`).
+    pub page_link: Option<String>,
+    page_link_dismissed: bool,
+    /// The browser link of the shared file's invite link, as the server gave it (`collab.browserLink`):
+    /// the link it was asked for, and the address (`None`: on its way, or the server names none).
+    browser: Option<(String, Option<String>)>,
     /// Put the keyboard in the Join dialog's field on its next frame.
     focus_join: bool,
     /// Share on the local network (else online, through the server in Preferences).
@@ -160,6 +169,18 @@ pub struct LiveUi {
     chat_seen: BTreeMap<u32, (String, f64)>,
     /// Your cursor chat (open when `Some`).
     pub chat: Option<ChatBox>,
+}
+
+/// What the browser build offers when it was opened with a link: the same file in the Kligma app,
+/// which the link opens through the system (`figcraft://`) when the app is installed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppOffer {
+    /// The invite link the page was opened with.
+    pub link: String,
+    /// The app was asked to open it (the dialog then says what to do when nothing happened).
+    pub opened: bool,
+    /// Open such links in the app from now on, without asking (the page keeps it).
+    pub always: bool,
 }
 
 /// What the Publish to server dialog asks for.
@@ -621,6 +642,31 @@ pub fn spotlight_banner(app: &mut FigApp, ctx: &egui::Context, canvas: Rect) {
     }
 }
 
+/// Over the canvas of a tab that stands in for a file on its way from the server: a spinner and
+/// what is happening, until the file arrives (a large one takes a while).
+pub fn opening_overlay(app: &FigApp, ctx: &egui::Context, canvas: Rect) {
+    if !app.session.live().is_opening() {
+        return;
+    }
+    let t = Tokens::get(ctx);
+    let name = app.session.doc().map(|d| d.name.clone()).unwrap_or_default();
+    let title = trf("Opening {name}…", &[("name", &name)]);
+    egui::Area::new(egui::Id::unique("live_opening"))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_CENTER)
+        .fixed_pos(canvas.center())
+        .interactable(false)
+        .show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add(egui::Spinner::new().size(28.0).color(t.accent));
+                ui.add_space(12.0);
+                let resp = ui.label(egui::RichText::new(&title).font(semibold(13.0)).color(t.text));
+                a11y::announce(&resp, &title);
+                ui.label(egui::RichText::new(tr("The file is coming from the server.")).font(regular(11.0)).color(t.text_secondary));
+            });
+        });
+}
+
 /// A frame around the canvas in the followed person's colour, with their name at the top.
 fn follow_frame(painter: &egui::Painter, canvas: Rect, name: &str, fill: Color32) {
     painter.rect_stroke(canvas.shrink(1.0), CornerRadius::ZERO, Stroke::new(2.0, fill), egui::StrokeKind::Inside);
@@ -831,7 +877,13 @@ pub fn share_popover(app: &mut FigApp, anchor: &egui::Response) {
                     paint_upload_bar(ui.painter(), r, Some(done), &t);
                 }
             }
+            let org_file = app.session.live().org_file.clone();
             match (&status, role, &share) {
+                // A file of an organization, or shared with people: its link, and who has access.
+                (_, _, None) if let Some(f) = org_file => {
+                    org_file_ui(app, ui, &t, &f.server, &f.file);
+                    guest_ui(app, ui, &t);
+                }
                 (Status::Off | Status::Failed { .. }, ..) => start_ui(app, ui, &t),
                 (Status::Live, _, Some(share)) if share.links.is_none() => private_ui(app, ui, &t, share),
                 (_, _, Some(share)) => share_ui(app, ui, &t, share),
@@ -975,7 +1027,7 @@ pub fn join_field(app: &mut FigApp, ui: &mut Ui, typed: &mut String, id: egui::I
     let filled = !typed.trim().is_empty() && !join_pending(app);
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     let go = widgets::button(ui, tr("Join"), true, filled).clicked() || enter;
-    let session = if go && filled { start_join(app, typed.trim()) } else { None };
+    let session = if go && filled { start_join(app, ui.ctx(), typed.trim()) } else { None };
     if session.is_some() {
         typed.clear();
     }
@@ -984,7 +1036,32 @@ pub fn join_field(app: &mut FigApp, ui: &mut Ui, typed: &mut String, id: egui::I
 
 /// Join with `typed` (a code or an invite link); the Join dialog follows the join. Its session, if
 /// it started.
-fn start_join(app: &mut FigApp, typed: &str) -> Option<SessionId> {
+fn start_join(app: &mut FigApp, ctx: &egui::Context, typed: &str) -> Option<SessionId> {
+    // A file link opens the file as your account on its server: signed in there first, and asked
+    // without the window waiting (the dialog follows the join once the server answered).
+    let target = figcraft_engine::team::from_browser_link(typed).unwrap_or_else(|| typed.to_string());
+    if let Some((server, _)) = figcraft_engine::team::account_link_target(target.split("&node=").next().unwrap_or_default()) {
+        let signed_in = app.session.prefs.accounts.iter().any(|a| figcraft_engine::online::same_server(&a.server, &server));
+        if !signed_in {
+            app.toast(tr("Sign in to open this file: it opens for the people it is shared with"));
+            crate::dialogs::sign_in::open(app, ctx, &server);
+            return None;
+        }
+        let typed = typed.to_string();
+        app.run_background(
+            ctx,
+            "collab.join",
+            json!({"code": typed}),
+            Box::new(move |app, _, v| {
+                if let Some(session) = v["session"].as_u64() {
+                    app.ui.live.join = None;
+                    app.ui.live.app_offer = None;
+                    app.ui.live.joining = Some((session, typed));
+                }
+            }),
+        );
+        return None;
+    }
     let session = app.run("collab.join", json!({"code": typed})).and_then(|j| j["session"].as_u64())?;
     app.ui.live.joining = Some((session, typed.to_string()));
     Some(session)
@@ -992,7 +1069,8 @@ fn start_join(app: &mut FigApp, typed: &str) -> Option<SessionId> {
 
 /// A join started from a join field is on its way (not ready and not failed).
 fn join_pending(app: &FigApp) -> bool {
-    app.ui.live.joining.as_ref().and_then(|(id, _)| app.session.live.get(*id)).is_some_and(|l| !l.syncing() && l.status.active())
+    app.session.waiting_for("collab.join")
+        || app.ui.live.joining.as_ref().and_then(|(id, _)| app.session.live.get(*id)).is_some_and(|l| !l.syncing() && l.status.active())
 }
 
 /// Call off the join the Join dialog follows (it may have failed: it is forgotten).
@@ -1045,7 +1123,7 @@ fn joining_dialog(app: &mut FigApp, ctx: &egui::Context) -> bool {
         });
     });
     if retry {
-        retry_join(app);
+        retry_join(app, ctx);
     } else if cancel || !open {
         cancel_join(app);
     }
@@ -1054,9 +1132,9 @@ fn joining_dialog(app: &mut FigApp, ctx: &egui::Context) -> bool {
 
 /// Join again with what the failed join was started with; the failed one goes once the new one
 /// is on its way.
-fn retry_join(app: &mut FigApp) {
+fn retry_join(app: &mut FigApp, ctx: &egui::Context) {
     let Some((old, typed)) = app.ui.live.joining.clone() else { return };
-    if start_join(app, &typed).is_some() {
+    if start_join(app, ctx, &typed).is_some() {
         app.run("collab.leave", json!({"session": old}));
     }
 }
@@ -1310,6 +1388,7 @@ fn share_ui(app: &mut FigApp, ui: &mut Ui, t: &Tokens, share: &Share) {
     let me = live.info.as_ref().map(|i| i.name.clone()).unwrap_or_default();
     let names: Vec<String> = std::iter::once(trf("{name} (you)", &[("name", &me)])).chain(live.peers.values().map(|p| p.name.clone())).collect();
     let hosting = live.hosting.clone();
+    let web = if online { browser_url(app, ui.ctx(), &link) } else { None };
     match share.code() {
         Some(code) => {
             ui.vertical_centered(|ui| {
@@ -1322,15 +1401,29 @@ fn share_ui(app: &mut FigApp, ui: &mut Ui, t: &Tokens, share: &Share) {
                     app.clipboard_set_text(&code);
                     app.toast(tr("Join code copied"));
                 }
-                if widgets::button(ui, tr("Copy link"), false, true).on_hover_text(tr("An invite link that opens Kligma and joins")).clicked() {
-                    app.clipboard_set_text(&link);
-                    app.toast(tr("Invite link copied"));
+                let hint = if web.is_some() {
+                    tr("A link that opens the file in the browser, which offers to open it in Kligma")
+                } else {
+                    tr("An invite link that opens Kligma and joins")
+                };
+                if widgets::button(ui, tr("Copy link"), false, true).on_hover_text(hint).clicked() {
+                    match &web {
+                        Some(url) => {
+                            app.clipboard_set_text(url);
+                            app.toast(tr("Link copied: it opens the file in the browser or in Kligma"));
+                        }
+                        None => {
+                            app.clipboard_set_text(&link);
+                            app.toast(tr("Invite link copied"));
+                        }
+                    }
                 }
             });
         }
         None => {
             widgets::label(ui, tr(NO_CODE_NOTE), t.text_secondary);
-            link_rows(app, ui, &[(tr("Invite link"), &link, tr("Invite link copied"))]);
+            let shown = web.as_ref().unwrap_or(&link);
+            link_rows(app, ui, &[(tr("Invite link"), shown, tr("Invite link copied"))]);
         }
     }
     if online && share.links.as_ref().is_some_and(|l| l.view.is_some()) {
@@ -1527,6 +1620,118 @@ fn report_ui(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
 }
 
 /// Links to copy: a label, the link (elided, monospace) and a Copy button each.
+/// A file of an organization, or shared with people (it opens as each person's account): its link,
+/// which opens it for whoever has access, and the Share window to give people access.
+fn org_file_ui(app: &mut FigApp, ui: &mut Ui, t: &Tokens, server: &str, file: &str) {
+    widgets::label(ui, tr("Anyone with access to this file can open it with its link."), t.text_secondary);
+    let ctx = ui.ctx().clone();
+    ui.horizontal(|ui| {
+        if widgets::button(ui, tr("Copy link"), true, !app.session.waiting_for("sharing.link"))
+            .on_hover_text(tr("A link that opens the file in the browser, which offers to open it in Kligma"))
+            .clicked()
+        {
+            copy_file_link(app, &ctx, server, file);
+        }
+        if widgets::button(ui, tr("Share with people…"), false, true).clicked() {
+            crate::dialogs::orgs_ui::share_file(app, &ctx, server, file);
+        }
+    });
+}
+
+/// Copy the link of `file` on `server` (`sharing.link`): the browser's when the server has a
+/// browser build, else the app's, saying which.
+pub(crate) fn copy_file_link(app: &mut FigApp, ctx: &egui::Context, server: &str, file: &str) {
+    app.run_background(
+        ctx,
+        "sharing.link",
+        json!({"server": server, "file": file}),
+        Box::new(|app, _, v| match (v["url"].as_str(), v["link"].as_str()) {
+            (Some(url), _) => {
+                app.clipboard_set_text(url);
+                app.toast(tr("Link copied: it opens the file in the browser or in Kligma"));
+            }
+            (None, Some(link)) => {
+                app.clipboard_set_text(link);
+                app.toast(tr("Link copied: it opens the file in Kligma"));
+            }
+            (None, None) => {}
+        }),
+    );
+}
+
+/// In the browser build opened with a link: a banner over the canvas offers the same file in the
+/// Kligma app, until it is dismissed.
+pub fn app_banner(app: &mut FigApp, ctx: &egui::Context, canvas: Rect) {
+    let live = &app.ui.live;
+    if live.page_link_dismissed || live.join.is_some() || live.joining.is_some() {
+        return;
+    }
+    let Some(link) = live.page_link.clone() else { return };
+    let t = Tokens::get(ctx);
+    let (open, dismiss) = widgets::canvas_banner(ctx, egui::Id::unique("live_app_banner"), canvas, |ui| {
+        ui.label(egui::RichText::new(tr("Have the Kligma app? Open this file there.")).font(regular(11.0)).color(t.text));
+        (widgets::button(ui, tr("Open in the Kligma app"), true, true).clicked(), widgets::button(ui, tr("Not now"), false, true).clicked())
+    });
+    if open {
+        app.services.open_url_here(&link);
+    }
+    if dismiss {
+        app.ui.live.page_link_dismissed = true;
+    }
+}
+
+/// The browser link of `link` (an online invite link), once the server said where its browser
+/// build is; asked once per link, quietly (`None` meanwhile, or when it names none: the invite
+/// link itself is given then).
+fn browser_url(app: &mut FigApp, ctx: &egui::Context, link: &str) -> Option<String> {
+    const CMD: &str = "collab.browserLink";
+    if link.is_empty() {
+        return None;
+    }
+    if let Some((asked, url)) = &app.ui.live.browser
+        && asked == link
+    {
+        return url.clone();
+    }
+    app.ui.live.browser = Some((link.to_string(), None));
+    let asked = link.to_string();
+    app.run_background_quiet(
+        ctx,
+        CMD,
+        json!({"link": link}),
+        Box::new(move |app, ctx, v| {
+            if let Some(url) = v["url"].as_str()
+                && app.ui.live.browser.as_ref().is_some_and(|(l, _)| *l == asked)
+            {
+                app.ui.live.browser = Some((asked, Some(url.to_string())));
+                ctx.request_repaint();
+            }
+        }),
+    );
+    None
+}
+
+/// Copy the browser link of `link` (an online invite link) when its server has a browser build,
+/// else `link` itself, saying which.
+pub(crate) fn copy_link(app: &mut FigApp, ctx: &egui::Context, link: &str) {
+    let fallback = link.to_string();
+    app.run_background(
+        ctx,
+        "collab.browserLink",
+        json!({"link": link}),
+        Box::new(move |app, _, v| match v["url"].as_str() {
+            Some(url) => {
+                app.clipboard_set_text(url);
+                app.toast(tr("Link copied: it opens the file in the browser or in Kligma"));
+            }
+            None => {
+                app.clipboard_set_text(&fallback);
+                app.toast(tr("Invite link copied"));
+            }
+        }),
+    );
+}
+
 fn link_rows(app: &mut FigApp, ui: &mut Ui, rows: &[(&str, &String, &str)]) {
     for (label, value, what) in rows {
         ui.horizontal(|ui| {
@@ -1561,6 +1766,22 @@ pub fn open_invite(app: &mut FigApp, link: &str) {
     open_join(app, link.trim());
 }
 
+/// The browser build opened with an invite link (`#join=`): the Join dialog opens with it, and
+/// offers to open the file in the Kligma app instead. `always`: the page was told to open such
+/// links in the app, which is asked at once.
+pub fn open_invite_in_browser(app: &mut FigApp, link: &str, always: bool) {
+    let link = link.trim();
+    open_invite(app, link);
+    if !link.to_ascii_lowercase().starts_with("figcraft://") {
+        return;
+    }
+    app.ui.live.app_offer = Some(AppOffer { link: link.to_string(), opened: always, always });
+    app.ui.live.page_link = Some(link.to_string());
+    if always {
+        app.services.open_url_here(link);
+    }
+}
+
 /// Escape closes the Join or Publish dialog, and calls off the join the Join dialog follows
 /// (before the canvas's shortcuts see it: it doesn't deselect).
 pub fn dialog_keys(app: &mut FigApp, ctx: &egui::Context) {
@@ -1569,6 +1790,7 @@ pub fn dialog_keys(app: &mut FigApp, ctx: &egui::Context) {
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         app.ui.live.join = None;
+        app.ui.live.app_offer = None;
         app.ui.live.publish = None;
         cancel_join(app);
     }
@@ -1600,13 +1822,36 @@ pub fn join_dialog(app: &mut FigApp, ctx: &egui::Context) {
         if !app.session.live.can_host() {
             widgets::label(ui, tr(BROWSER_NOTE), t.text_secondary);
         }
+        app_offer_ui(app, ui, &t);
     });
+    if go || !open || cancel {
+        app.ui.live.app_offer = None;
+    }
     if go {
         return;
     }
     if open && !cancel {
         app.ui.live.join = Some(link);
     }
+}
+
+/// The Join dialog's part for a page opened with a link: open the file in the Kligma app instead,
+/// and whether to do that from now on.
+fn app_offer_ui(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
+    let Some(mut offer) = app.ui.live.app_offer.take() else { return };
+    widgets::separator(ui);
+    widgets::label(ui, tr("Have the Kligma app? Open this file there."), t.text);
+    if widgets::button(ui, tr("Open in the Kligma app"), false, true).clicked() {
+        app.services.open_url_here(&offer.link);
+        offer.opened = true;
+    }
+    if widgets::checkbox(ui, offer.always, tr("Always open links in the app")) {
+        offer.always = !offer.always;
+    }
+    if offer.opened {
+        widgets::label(ui, tr("If Kligma didn't open, it isn't installed on this computer: join here instead."), t.text_secondary);
+    }
+    app.ui.live.app_offer = Some(offer);
 }
 
 /// Open the Publish to server dialog for the open file: it goes to Kligma's server, as your

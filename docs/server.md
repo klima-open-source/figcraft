@@ -204,8 +204,9 @@ someone in, so keep it off on a server open to anyone.
   and only for someone who reaches the server. Opening it asks the server for the file's **team
   link** (labelled `Team (edit)`, made the first time someone asks, then the same for everyone)
   and joins with that. With `web_url` set to where your browser build is served
-  (`https://figcraft.example.com/app/`), **Copy browser link** copies
-  `<web_url>#join=<the link, escaped>`, which opens the file in the browser.
+  (`https://figcraft.example.com/app/`), **Copy link** copies
+  `<web_url>#join=<the link, escaped>` instead, which opens the file in the browser (the page
+  offers to open it in the app), and **Copy app link** copies the link itself.
 - **Stopping.** When the last of a file's links with a code is revoked (Stop sharing does), its
   team link is revoked with it and whoever joined with it is disconnected, as with the other
   links. Turning the list off, or changing `team_files`, refuses the old team links at once, and
@@ -310,6 +311,14 @@ accounts_workspace_domains = "unergy.io"             # these sign in with the id
   (`{base}/accounts/password/reset/`). Scripts use `account.signInPassword {email, password}`; the
   password is in no result or log. The refresh token renews the sign-in (`/auth/token/refresh/`);
   signing out forgets it on the computer (the service can't be told; it expires by itself).
+- **In the browser build.** It signs in with an email address and a password only (continuing with
+  the identity provider's page needs the desktop app). The page sends them to the sign-in service
+  with `fetch`, so the service must let the page's site call it: add the site the build is served
+  from to its CORS origins (for `authentication-system`,
+  `CORS_ALLOWED_ORIGINS=…,https://<kligma server>`). Without that the browser refuses the answer
+  and the window says the service can't be reached. The browser has no password store, so there is
+  no "Remember my password", and the sign-in lasts as long as the page: its tokens are kept in
+  memory only, and opening the page again asks for the password again.
 - **What the server checks.** It can't check the service's tokens itself (they are signed with the
   service's own secret), so it asks the service who a token is (`GET /auth/user/`), on the
   connection's own thread before the hub sees it, and keeps the answer five minutes (a refused token
@@ -920,7 +929,7 @@ are errors):
 | `messages_per_second` | 200 | Open: messages an address may send a second (a burst of four seconds' worth) |
 | `team_files` | (none) | The [team list](#the-team-list): everyone who reaches the server sees the files shared from it now and opens them with this access, `edit`, `comment` or `view` |
 | `team_publish` | false | Everyone who reaches the server publishes without the key, straight to the team list, and those files never expire ([a workspace for the team](#a-workspace-for-the-team)); needs `team_files = "edit"`, refused with `open_publish` |
-| `web_url` | (none) | Where your browser build is served (`https://figcraft.example.com/app/`): the team list's browser links point there |
+| `web_url` | (none) | Where your browser build is served (`https://figcraft.example.com/app/`): the links Share ▸ Copy link and the team list copy point there |
 | `mail_smtp` | (none) | The SMTP server [invitation mails](#invitation-mails) go through: `smtps://host:465`, or `smtp://host:587?tls=required` (plain `smtp://` only to this machine) |
 | `mail_user`, `mail_password` | (none) | Its user and password, together (the password best as `FIGCRAFT_SERVER_MAIL_PASSWORD`; it is never logged or printed) |
 | `mail_from` | (none) | The sender, `Kligma <kligma@example.com>`; needed with `mail_smtp` |
@@ -937,7 +946,7 @@ are errors):
 | `mcp_listen` | (none) | Where the [remote MCP server](#remote-mcp-server-ai-assistants-on-the-web) listens (`127.0.0.1:8092`, behind the reverse proxy); needs `accounts_password_base` |
 | `mcp_url` | (none) | The remote MCP server's public address (`https://kligma.example.com/mcp`), what people give their assistant |
 | `mcp_max_sessions` | 16 | Most remote MCP sessions at once (each a design session in memory) |
-| `web_url` | (none) | Where your browser build is served (`https://figcraft.example.com/app/`): the team list's browser links and [embed codes](#embedding-a-file-in-another-page) point there |
+| `web_url` | (none) | Where your browser build is served (`https://figcraft.example.com/app/`): the links Share ▸ Copy link and the team list copy, and [embed codes](#embedding-a-file-in-another-page), point there |
 
 Each key can also come from the environment, as `FIGCRAFT_SERVER_` and the key in capitals
 (`public_url` is `FIGCRAFT_SERVER_PUBLIC_URL`, `max_file_mb` is `FIGCRAFT_SERVER_MAX_FILE_MB`):
@@ -1365,7 +1374,7 @@ the `figcraft` user with `--config /etc/figcraft-server/server.toml`.
 
 **Browser editor on the same hostname (optional).** The steps above install the collaboration
 server. To also serve the editor, copy the complete contents of the matching
-`figcraft-web-<version>/` release directory into `/srv/figcraft-web`, with `index.html` directly
+`kligma-web-<version>/` release directory into `/srv/figcraft-web`, with `index.html` directly
 inside it; keep subdirectories such as `snippets/`. Use the commented browser-and-server block
 in [`packaging/server/Caddyfile`](../packaging/server/Caddyfile) in place of its active server-only
 block. Keep the loopback `listen`, `public_url` and `trusted_proxy` settings from steps 2 and 4.
