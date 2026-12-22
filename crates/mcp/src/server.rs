@@ -98,6 +98,10 @@ impl Backend for AsAgent<'_> {
         self.inner.has_ui()
     }
 
+    fn is_running(&self) -> bool {
+        self.inner.is_running()
+    }
+
     fn describe(&self) -> String {
         self.inner.describe()
     }

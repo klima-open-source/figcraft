@@ -242,6 +242,55 @@ fn the_closed_app_choice_comes_from_the_saved_preferences() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// MCP clients list tools, prompts and resources whenever they connect. With the app closed that must
+// neither start it nor settle on a session without a window, which would keep later calls out of a
+// window opened meanwhile. A tool call still starts the app, and an open window is still asked.
+#[test]
+fn connecting_a_client_does_not_open_the_app() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = folder("connect");
+    let ask = |server: &mut figcraft_mcp::Server, method: &str, params: Value| {
+        let line = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
+        serde_json::from_str::<Value>(&server.handle_line(&line).unwrap()).unwrap()
+    };
+    let connect = |server: &mut figcraft_mcp::Server| {
+        ask(server, "initialize", json!({}));
+        for list in ["tools", "prompts", "resources", "resources/templates"] {
+            let answer = ask(server, &format!("{list}/list"), json!({}));
+            assert!(answer.get("error").is_none(), "{answer}");
+        }
+    };
+    let call = json!({"name": "inspect_document", "arguments": {}});
+
+    let starts = Arc::new(AtomicUsize::new(0));
+    let mut o = options(&dir, true);
+    let counted = starts.clone();
+    o.when_closed = Some(WhenAppClosed::Launch);
+    o.launch = Some(Box::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Err("not in a test".to_string())
+    }));
+    let mut server = figcraft_mcp::Server::new(Box::new(LiveBackend::new(o)));
+    connect(&mut server);
+    assert_eq!(starts.load(Ordering::SeqCst), 0, "connecting started the app");
+    ask(&mut server, "tools/call", call.clone());
+    assert_eq!(starts.load(Ordering::SeqCst), 1, "a tool call starts it");
+
+    let mut o = options(&dir, true);
+    o.when_closed = Some(WhenAppClosed::Headless);
+    let mut server = figcraft_mcp::Server::new(Box::new(LiveBackend::new(o)));
+    connect(&mut server);
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    publish(&dir, window_of(TOKEN, &dir, Probe::Answers, ran.clone()), TOKEN);
+    ask(&mut server, "tools/call", call);
+    assert!(!ran.lock().unwrap().is_empty(), "a window opened after connecting gets the calls");
+
+    ran.lock().unwrap().clear();
+    connect(&mut figcraft_mcp::Server::new(Box::new(LiveBackend::new(options(&dir, true)))));
+    assert!(!ran.lock().unwrap().is_empty(), "an open window is asked for its documents");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // The launcher's switch off: the app publishes no window (it removes its file then), and the call
 // runs headless in the folders given to the command.
 #[test]
