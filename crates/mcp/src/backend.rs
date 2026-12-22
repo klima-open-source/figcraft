@@ -18,6 +18,12 @@ pub trait Backend {
     /// True when a real UI window is attached (`ui.screenshot` captures the window).
     fn has_ui(&self) -> bool;
 
+    /// Whether a call would be answered by what is running now. False when it would first have to
+    /// start the app or a session: a client's listing on connecting must not do that.
+    fn is_running(&self) -> bool {
+        true
+    }
+
     /// Short human description ("headless", "attached to 127.0.0.1:7979").
     fn describe(&self) -> String;
 

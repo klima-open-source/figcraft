@@ -73,7 +73,8 @@ pub fn design_documents(b: &mut dyn Backend) -> Result<Vec<DesignDocument>, Stri
 }
 
 /// The fixed resources, then one per design-language document. A backend that cannot answer
-/// (no file open) lists the fixed ones only.
+/// (no file open) lists the fixed ones only, and so does one that isn't running: MCP clients list
+/// resources whenever they connect, which must not open the app.
 pub fn list(b: &mut dyn Backend) -> Value {
     let mut resources = vec![
         json!({"uri": DOC_URI, "name": "document", "title": "Active document", "description": "The active document as JSON (current page's layer tree, pages, styles, selection, history), like inspect_document.", "mimeType": "application/json"}),
@@ -81,6 +82,9 @@ pub fn list(b: &mut dyn Backend) -> Value {
         json!({"uri": COMMENTS_URI, "name": "comments", "title": "Open comments", "description": "Every open comment thread on every page, as JSON (the same objects as comment.list).", "mimeType": "application/json"}),
         json!({"uri": DESIGN_SYSTEM_URI, "name": "design-system", "title": "Organization design system", "description": "In a file of an organization, the design system to always follow: its documentation, guidelines, and official library (components, styles, variables) (org.standards). `org` is null for other files.", "mimeType": "application/json"}),
     ];
+    if !b.is_running() {
+        return json!({"resources": resources});
+    }
     match design_documents(b) {
         Ok(docs) => resources.extend(docs.iter().map(|d| {
             json!({"uri": format!("{MARKDOWN_PREFIX}{}", d.id), "name": d.name, "title": d.name, "description": format!("Design-language document on the page \"{}\": the team's rules for this design, as Markdown.", d.page), "mimeType": "text/markdown"})

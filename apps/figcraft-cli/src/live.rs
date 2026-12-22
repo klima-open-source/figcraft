@@ -169,6 +169,8 @@ fn checks_within(a: &mut Attached) -> Result<(), String> {
 
 /// The MCP backend that routes each call ([`Options`]).
 pub struct LiveBackend {
+    /// The app's settings folder, where its connection file is.
+    config_dir: PathBuf,
     live: Live<WindowRoute, Session>,
 }
 
@@ -180,7 +182,7 @@ impl LiveBackend {
         let headless_default = default_folder.clone();
         let mut cfg = LiveConfig::new(
             APP_NAME,
-            config_dir,
+            config_dir.clone(),
             move |dir: &Path| {
                 let (saved_consent, settings) = saved(dir);
                 Consent::new(consent(saved_consent), settings)
@@ -203,7 +205,7 @@ impl LiveBackend {
         cfg.default_folder = default_folder;
         cfg.launch = launch;
         cfg.when_closed = when_closed;
-        Self { live: Live::new(cfg) }
+        Self { config_dir, live: Live::new(cfg) }
     }
 
     /// Run `window` or `headless` on the route the next call takes.
@@ -227,6 +229,11 @@ impl Backend for LiveBackend {
 
     fn has_ui(&self) -> bool {
         matches!(self.live.current(), Some(Route::Window(_)))
+    }
+
+    /// An open window, or the session without one that earlier calls settled on.
+    fn is_running(&self) -> bool {
+        matches!(self.live.current(), Some(Route::Headless(_))) || matches!(agents::find_window(&self.config_dir, APP_NAME), Ok(Some(_)))
     }
 
     fn describe(&self) -> String {

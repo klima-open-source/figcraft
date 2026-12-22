@@ -53,7 +53,8 @@ with automation roots of its own, which apply instead; agents can't change these
 *When FigCraft is closed* (on the same page with the `AI-MCP` flag; start it by default): `launch`
 starts it and waits for it, `headless` serves a session without a window instead (in the agent
 folders, or the automation roots given to `mcp`), and `error` answers with an error that asks to
-open FigCraft. `--when-closed launch|headless|error` overrides the saved setting. The channel takes requests of
+open FigCraft. Connecting an agent never opens it: only a call does, so while it is closed
+`resources/list` leaves out the open file's design documents. `--when-closed launch|headless|error` overrides the saved setting. The channel takes requests of
 up to 1 MiB and answers with up to 8 MiB: put large images in a file in the agent folder and open it
 rather than sending them inline. A Nightly never listens, and neither does a window started with
 `--control` (that channel stays the script's, see below).
