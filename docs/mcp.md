@@ -539,6 +539,16 @@ the file. Clients that take a remote server by URL in a configuration file use t
   like a resize they set a fixed size and let go of a size bound to a variable. They refuse a text
   layer (its box follows its text), a box its auto layout won't let it take (a minimum or maximum
   size) and a ratio too far out to draw, and then change nothing.
+  `image.removeBackground {ids?, index?, method? (auto|color|subject), tolerance? (0–1, default
+  0.05), holes?}` makes the background around the subject of each layer's image fill transparent,
+  softening the subject's edge, and keeps the fill's mode, crop and adjustments. `color` clears a
+  plain background, whose colours are those along the image's outline; `holes` also clears them
+  where the subject encloses them (inside a letter). `subject` finds the subject over any
+  background with a small neural network bundled in the app: nothing leaves the computer. `auto`
+  (the default) cuts by colour when the background is plain and that spares the subject, else by
+  subject; `tolerance` or `holes` make it `color`. An image with no clear subject is refused, as
+  are videos, animated GIFs and images already cut out, and then no layer changes. The browser
+  version has `color` only. One undo step. Returns `{changed: [{id, index, image, method}]}`.
   `image.vectorize {ids?, colors? (1–32, default 8), detail? (0–1, default 0.5), keepOriginal?}`
   traces each layer's visible image fills, as they draw in its box, into a group of filled vector
   layers in its place, one per colour, the largest area at the bottom and each reaching under the

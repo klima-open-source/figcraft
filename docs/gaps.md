@@ -752,7 +752,7 @@ No alpha blockers: the alpha gate in [`roadmap.md`](roadmap.md#alpha-gate) passe
   edits the open file through the MCP tools with a model the person connects (OpenAI- or
   Anthropic-style endpoints), with suggestions for the selection (rewrite, translate, layout).
 - **Missing:** the one-click tools of the reference tool's AI: first draft from a prompt as a
-  dedicated flow, rename layers from their content in one step, image tools (remove background,
+  dedicated flow, rename layers from their content in one step, image tools (`image.removeBackground` landed;
   boost resolution, erase an object, expand an image, generate one), visual search of files and
   libraries by a sketch or image, and generating a working prototype from a prompt (out of scope
   as a separate product). From the releases of June to December 2026 also: several image options
