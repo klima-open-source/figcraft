@@ -51,3 +51,9 @@ egui's default fonts (compiled into the `egui`/`epaint` crates) keep their own l
 | Path | Contributor | Source | Licence | Review |
 |---|---|---|---|---|
 | `crates/ui-egui/locales/ar.toml` | @hussain-hz with OpenAI Codex (AI-assisted) | Original Arabic wording from FigCraft's English catalog and engine command labels; no proprietary localisation consulted | MIT OR Apache-2.0 | Draft; native-speaker review and maintainer approval pending |
+
+## Patched dependency
+
+| Path | Author | Source | Licence | Notes |
+|---|---|---|---|---|
+| `vendor/craft-update/` | ArtCraft Team | [`storytold/craft-libs`](https://github.com/storytold/craft-libs) `crates/update` at `6086036ba1adcaca4dc460da2810a870b02a837a` | MIT OR Apache-2.0, files beside it | Without its tests; changed so the app names the Apple team that signs its updates and the update is found under its former names |

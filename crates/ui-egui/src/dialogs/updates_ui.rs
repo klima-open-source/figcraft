@@ -219,6 +219,40 @@ mod tests {
     use super::*;
     use crate::layers_drag_tests::Ui;
 
+    /// The update finds Kligma's files by the name they carry (`kligma-…`, not the id's `figcraft-…`): it gets as far as
+    /// refusing the made-up link, before anything is downloaded.
+    #[test]
+    fn an_update_finds_the_files_named_kligma() {
+        use craft_update::self_update::{Install, prepare_update};
+        use craft_update::{Arch, Asset, Http, Os, Platform, Release, version};
+
+        let dir = std::env::temp_dir().join(format!("kligma-update-names-{}", std::process::id()));
+        let http = Http::new("Kligma-Test").unwrap();
+        for (install, os, arch, file) in [
+            (Install::MacApp(dir.clone()), Os::MacOs, Arch::Arm64, "macos-universal.dmg"),
+            (Install::Msi(dir.clone()), Os::Windows, Arch::X64, "windows-x64.msi"),
+            (Install::AppImage(dir.clone()), Os::Linux, Arch::X64, "linux-x86_64.AppImage"),
+        ] {
+            let update_from = |stem: &str| {
+                let name = format!("{stem}-99.0.0-{file}");
+                let release = Release {
+                    tag: "v99.0.0".into(),
+                    version: version::parse("99.0.0"),
+                    assets: vec![Asset { url: format!("https://example.invalid/{name}"), name, size: 1, sha256: None }],
+                    ..Release::default()
+                };
+                let paths = Paths::under(&dir);
+                let last = || Err("the download was reached".to_string());
+                let stop = Default::default();
+                prepare_update(&crate::UPDATE_APP, &install, &release, Platform { os, arch }, &http, &paths, &stop, &mut |_| {}, &last, None)
+                    .unwrap_err()
+            };
+            let (ours, other) = (update_from("kligma"), update_from("another"));
+            assert!(other.contains(" has no "), "{other}");
+            assert!(!ours.contains(" has no ") && !ours.contains("was reached"), "{file}: {ours}");
+        }
+    }
+
     /// Escape closes the result of a requested check, which is modal, and the notice of the last update, which is not
     /// and need not have the focus. The modal result's Escape is its own: the layers stay selected.
     #[test]
