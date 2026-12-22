@@ -1,7 +1,8 @@
 //! Remove background (`image.removeBackground`): what surrounds an image's subject made
 //! transparent, on this computer, in one of two ways. A plain background goes by its colour: the
 //! colours along the image's outline are the background, and it is cleared inwards from there until
-//! the picture changes colour, which keeps every detail of a logo or a product. Over any other
+//! the picture changes colour, which keeps every detail of a product; a logo or lettering in a few
+//! plain colours is taken apart pixel by pixel instead ([`super::flat`]). Over any other
 //! background a small neural network finds the subject ([`super::subject`]; not in the browser).
 
 use std::collections::HashMap;
@@ -38,10 +39,11 @@ pub fn remove_background(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => TOLERANCE,
         Some(_) => num(p, "tolerance").filter(|t| (0.0..=1.0).contains(t)).ok_or_else(|| bad(CMD, "tolerance: a number from 0 to 1"))?,
     };
+    let given_tolerance = get(p, "tolerance").is_some_and(|v| !v.is_null());
     let holes = boolean(p, "holes");
     let method = match string(p, "method").as_deref() {
         // The options of a cut by colour ask for one.
-        None | Some("auto") if holes.is_some() || get(p, "tolerance").is_some_and(|v| !v.is_null()) => Method::Color,
+        None | Some("auto") if holes.is_some() || given_tolerance => Method::Color,
         None | Some("auto") => Method::Auto,
         Some("color") => Method::Color,
         Some("subject") => Method::Subject,
@@ -69,7 +71,11 @@ pub fn remove_background(s: &mut Session, p: &Value) -> Result<Value> {
             // Untagged PNGs are sRGB, so the pixels are read as sRGB whatever the file's profile.
             let pix =
                 images::get(&img.image, data, &ImageFilters::NONE, ColorProfile::Srgb).ok_or_else(|| refuse("has an image that can't be read"))?;
+            // Flat artwork goes by colour whatever is in the gaps it encloses, unless those are to
+            // stay or a tolerance is set.
+            let flat = if matches!(method, Method::Subject) || holes == Some(false) || given_tolerance { None } else { super::flat::cut_out(&pix) };
             let (out, by) = match method {
+                _ if let Some(out) = flat => Ok((out, COLOR)),
                 Method::Color => cut_out(&pix, tolerance, holes.unwrap_or(false)).map(|(out, _)| (out, COLOR)),
                 Method::Subject => by_subject(&pix, None).map(|out| (out, SUBJECT)),
                 Method::Auto => best_cut(&pix, tolerance),
@@ -144,15 +150,15 @@ fn by_subject(_: &Pixmap, _: Option<&Pixmap>) -> std::result::Result<Pixmap, &'s
     Err("needs the desktop app: in the browser only a plain background can be removed")
 }
 
-type Rgb = [f32; 3];
+pub(super) type Rgb = [f32; 3];
 
 /// How far apart two colours are, 0..1 (black to white).
-fn distance(a: Rgb, b: Rgb) -> f32 {
+pub(super) fn distance(a: Rgb, b: Rgb) -> f32 {
     (a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() / 3.0).sqrt() / 255.0
 }
 
 /// The mean of `colors`; none of them, none.
-fn mean(colors: impl Iterator<Item = Rgb>) -> Option<Rgb> {
+pub(super) fn mean(colors: impl Iterator<Item = Rgb>) -> Option<Rgb> {
     let (mut sum, mut n) = ([0.0; 3], 0.0);
     for c in colors {
         sum = [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]];
