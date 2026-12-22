@@ -51,6 +51,9 @@ ureq = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
 sha2 = { workspace = true }
+# Remove background: runs the bundled network that finds an image's subject (pure Rust).
+rten = { workspace = true }
+rten-tensor = { workspace = true }
 # A password kept for the next sign-in (`account.signInPassword` with `remember`), in the store
 # the app sets as default; without one (CLI, tests) nothing is kept and the result says so.
 keyring-core = { workspace = true }

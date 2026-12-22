@@ -9,6 +9,9 @@ use super::{CommandSpec, ok};
 use crate::params::{f64_of, get, req_index, req_string, req_targets, string, targets};
 use crate::{EngineError, Result, Session, bad, spec};
 
+mod background;
+#[cfg(not(target_arch = "wasm32"))]
+mod subject;
 mod vectorize;
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -85,6 +88,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "{ids? (one layer), index? (an image fill; default its top visible one)} → {width, height}: the layer's box takes the image's whole rectangle as it is scaled and placed in the crop, so nothing of it is cropped away and the picture stays where it is on the page",
             true,
             resize_to_fit
+        ),
+        spec!(
+            "image.removeBackground",
+            "Remove background",
+            "{ids?, index? (an image fill; default each layer's top visible one), method? (auto: by colour when the background is plain, else by subject | color | subject: a neural network on this computer finds it; not in the browser), tolerance? (0–1, default 0.05: how far a colour may be from the background's and still go), holes? (default false; true also clears the background's colours enclosed by the subject, such as inside a letter)} (tolerance and holes cut by colour) → {changed: [{id, index, image, method}]}: makes the background around the image's subject transparent, keeping the fill's mode, crop and adjustments. An image without a clear subject is refused, as are videos and animated GIFs; then no layer changes",
+            true,
+            background::remove_background
         ),
         spec!(
             "image.vectorize",

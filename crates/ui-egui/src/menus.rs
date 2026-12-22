@@ -780,7 +780,7 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                     .ok()
                     .filter(|doc| figcraft_engine::cmd::component::can_combine_variants(doc, &app.session.selection()))
                     .map(|_| i18n::command("component.combineVariants", "Combine as variants"));
-                // Layers with an image fill can be vectorized, and one of them cropped (judged on the
+                // Layers with an image fill can lose its background or be vectorized, and one of them cropped (judged on the
                 // selection, as above).
                 let sel = app.session.selection();
                 let images = app.session.doc().ok().is_some_and(|doc| {
@@ -855,6 +855,7 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                         entries.insert(at + 1, (tr("Edit in PhotoCraft"), "image.editInPhotoCraft"));
                     }
                     entries.insert(at + 1, (tr("Vectorize"), "image.vectorize"));
+                    entries.insert(at + 1, (tr("Remove background"), "image.removeBackground"));
                     if crop {
                         entries.insert(at + 1, (tr("Crop image"), "image.crop"));
                     }

@@ -177,6 +177,7 @@ pub static MENU: &[MenuItem] = &[
     m!("Object", "Set as thumbnail", "object.setThumbnail"),
     // FigCraft's own (in `OWN`): the way into crop mode that the Design panel also offers.
     m!("Object", "Crop image", "image.crop"),
+    m!("Object", "Remove background", "image.removeBackground"),
     m!("Object", "Vectorize", "image.vectorize"),
     m!("Object", "Edit in PhotoCraft", "image.editInPhotoCraft"),
     m!("Object", SEP, ""),

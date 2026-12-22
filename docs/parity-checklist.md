@@ -1,10 +1,10 @@
 # Parity checklist
 
-> **Generated:** 2026-12-14 by `cargo xtask parity`. Do not edit by hand.
+> **Generated:** 2026-12-18 by `cargo xtask parity`. Do not edit by hand.
 
-FigCraft commands registered for the incumbent's main menu and toolbar (864 commands in the engine).
+FigCraft commands registered for the incumbent's main menu and toolbar (870 commands in the engine).
 
-**218 / 219 menu items (99.5%)**
+**219 / 220 menu items (99.5%)**
 
 ## Missing
 
@@ -12,7 +12,7 @@ FigCraft commands registered for the incumbent's main menu and toolbar (864 comm
 
 ## Headless
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 213 yes, 2 no (window 0, os 2, engine-gap 0), 3 partial, 1 unknown.**
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 214 yes, 2 no (window 0, os 2, engine-gap 0), 3 partial, 1 unknown.**
 
 An item is `headless: yes` when its id is in the engine registry that `figcraft-cli` and the MCP server load. The UI-layer ids that light up a menu item above don't count. Other values are the hand marks in `HEADLESS` (`crates/engine/src/catalog.rs`), or `unknown`.
 
