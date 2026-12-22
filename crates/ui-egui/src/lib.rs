@@ -13,6 +13,11 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
     icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.figcraft.png")),
     accent: Some([0x8b, 0x5c, 0xf6]),
     developer: "Klima",
+    // The name its release files carry since 0.20.8 (`kligma-<version>-…`).
+    former_ids: &["kligma"],
+    // Unergy's Apple Developer team, which signs Kligma's macOS builds: an update signed by any
+    // other team is refused.
+    mac_team: "4ARKD8UHK5",
     ..craft_update::app::App::new("figcraft", "Kligma", "Interface design and prototyping", "klima-open-source/figcraft")
 };
 
