@@ -126,3 +126,49 @@ fn a_subject_over_a_busy_background_is_found() {
         assert!(pixel(&s, id, x, y)[3] < 15, "background at {x}, {y}");
     }
 }
+
+/// White line work on orange: a ring thinner than two pixels, and a solid bar.
+fn logo(x: u32, y: u32) -> [u8; 3] {
+    let r = (f64::from(x) - 40.0).hypot(f64::from(y) - 30.0);
+    let line = (0.8 - (r - 12.0).abs() + 0.5).clamp(0.0, 1.0);
+    let bar = f64::from(u8::from((20..60).contains(&x) && (55..65).contains(&y)));
+    let cover = line.max(bar);
+    [255.0, 105.0, 0.0].map(|c| (255.0 * cover + c * (1.0 - cover)).round() as u8)
+}
+
+#[test]
+fn a_logo_loses_its_background_inside_letters_and_around_thin_lines() {
+    let mut s = Session::new();
+    let id = place(&mut s, logo);
+    ex(&mut s, "image.removeBackground", json!({"ids": [id]}));
+    assert_eq!(pixel(&s, id, 40, 30)[3], 0, "inside the ring");
+    assert_eq!(pixel(&s, id, 2, 2)[3], 0);
+    assert_eq!(pixel(&s, id, 40, 60), [255, 255, 255, 255]);
+    let mut line = 0;
+    for (x, y) in (0..50).flat_map(|y| (0..SIDE).map(move |x| (x, y))) {
+        let [_, _, b, a] = pixel(&s, id, x, y);
+        // A nearly clear pixel's colour is rounded too far to tell.
+        assert!(a < 40 || b > 235, "orange left at {x}, {y}: blue {b}, alpha {a}");
+        line += u32::from(a > 200);
+    }
+    assert!(line > 30, "the thin line is kept");
+
+    let kept = place(&mut s, logo);
+    ex(&mut s, "image.removeBackground", json!({"ids": [kept], "holes": false}));
+    assert_eq!(pixel(&s, kept, 40, 30)[3], 255, "asked to keep what is enclosed");
+}
+
+#[test]
+fn a_shaded_product_is_not_taken_for_a_logo() {
+    let mut s = Session::new();
+    // A pale ball on white: every shade of it is also a mix of its darkest one and the white.
+    let id = place(&mut s, |x, y| {
+        let r = (f64::from(x) - 40.0).hypot(f64::from(y) - 40.0);
+        [if r < 28.0 { (120.0 + (28.0 - r) * 3.0) as u8 } else { 255 }; 3]
+    });
+    ex(&mut s, "image.removeBackground", json!({"ids": [id]}));
+    assert_eq!(pixel(&s, id, 2, 2)[3], 0);
+    for x in 18..62 {
+        assert_eq!(pixel(&s, id, x, 40)[3], 255, "see-through at {x}");
+    }
+}

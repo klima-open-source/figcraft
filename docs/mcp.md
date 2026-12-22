@@ -542,8 +542,10 @@ the file. Clients that take a remote server by URL in a configuration file use t
   `image.removeBackground {ids?, index?, method? (auto|color|subject), tolerance? (0–1, default
   0.05), holes?}` makes the background around the subject of each layer's image fill transparent,
   softening the subject's edge, and keeps the fill's mode, crop and adjustments. `color` clears a
-  plain background, whose colours are those along the image's outline; `holes` also clears them
-  where the subject encloses them (inside a letter). `subject` finds the subject over any
+  plain background, whose colours are those along the image's outline. Flat artwork (a logo or
+  lettering in a few plain colours over one) also loses it where the artwork encloses it, such as
+  inside a letter; `holes: false` keeps those, and `holes: true` clears them in any image.
+  `subject` finds the subject over any
   background with a small neural network bundled in the app: nothing leaves the computer. `auto`
   (the default) cuts by colour when the background is plain and that spares the subject, else by
   subject; `tolerance` or `holes` make it `color`. An image with no clear subject is refused, as
